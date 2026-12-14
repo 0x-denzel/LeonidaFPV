@@ -1,0 +1,49 @@
+# Builds the release zip (dist\LarpFPV-v<version>.zip) from the last builds of the five DLLs.
+# Run after building libfpv, fpvhost, the analog receiver, the loader and the mod (see README.md, "Building").
+# -Version must be the version the DLLs were built as: loader\Cargo.toml, mod\Cargo.toml and
+# FPVHOST_VERSION in fpvhost\fpvhost.c, all checked below with the built files.
+param([Parameter(Mandatory = $true)][string]$Version)
+$ErrorActionPreference = 'Stop'
+$top = Split-Path $PSScriptRoot
+Set-Location $top
+
+# One version everywhere: the sources say it, and the built DLLs carry it.
+$sources = @{
+    'loader\Cargo.toml' = (Select-String -Path loader\Cargo.toml -Pattern '^version = "(.*)"' | Select-Object -First 1).Matches.Groups[1].Value
+    'mod\Cargo.toml'    = (Select-String -Path mod\Cargo.toml -Pattern '^version = "(.*)"' | Select-Object -First 1).Matches.Groups[1].Value
+    'fpvhost\fpvhost.c' = (Select-String -Path fpvhost\fpvhost.c -Pattern '^#define FPVHOST_VERSION "(.*)"' | Select-Object -First 1).Matches.Groups[1].Value
+}
+foreach ($s in $sources.GetEnumerator()) {
+    if ($s.Value -ne $Version) { throw "$($s.Key) says version '$($s.Value)', not $Version" }
+}
+$built = 'loader\target\release\LarpFPV.dll', 'build\fpvhost\fpvhost.dll', 'build\fpvhost\analog.dll', 'mod\target\x86_64-pc-windows-msvc\release\larp_fpv.dll'
+foreach ($dll in $built) {
+    $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Resolve-Path $dll)))
+    if (-not $text.Contains($Version)) { throw "$dll has no '$Version' in it: rebuild it after the version change" }
+}
+
+$root = "dist\LarpFPV-v$Version"
+if (Test-Path $root) { Remove-Item $root -Recurse -Force -Confirm:$false }
+$m = "$root\Larp\mods"
+New-Item -ItemType Directory -Force "$m\LarpFPV\mods", "$root\licenses" | Out-Null
+Copy-Item loader\target\release\LarpFPV.dll $m\
+Copy-Item build\fpvhost\fpvhost.dll, build\fpvhost\analog.dll, build\libfpv\libfpv.dll "$m\LarpFPV\"
+Copy-Item mod\target\x86_64-pc-windows-msvc\release\larp_fpv.dll, mod\larp_fpv.toml "$m\LarpFPV\mods\"
+Copy-Item LICENSE "$root\licenses\GPL-3.0.txt"
+Copy-Item tools\zdr\LICENSE.vicerpf "$root\licenses\vicerpf-MIT.txt"
+Copy-Item tools\quad\NOTICE.txt "$root\licenses\quad-dependencies.txt"
+Copy-Item tools\zdr\LICENSE.third-party "$root\licenses\vise-skate-MIT.txt"
+Copy-Item tools\quad\README.md "$root\licenses\quad-CC0.md"
+$expected = @('LarpFPV.dll','LarpFPV\analog.dll','LarpFPV\fpvhost.dll','LarpFPV\libfpv.dll','LarpFPV\mods\larp_fpv.dll','LarpFPV\mods\larp_fpv.toml')
+$base = (Resolve-Path $m).Path
+$actual = Get-ChildItem $base -File -Recurse -Force | ForEach-Object { $_.FullName.Substring($base.Length + 1) }
+if (Compare-Object $expected $actual) { throw "Unexpected files in the mod package" }
+Copy-Item refs\libfpv\LICENSE-MIT "$root\licenses\libfpv-MIT.txt"
+Copy-Item mod\movie\DejaVu-LICENSE "$root\licenses\DejaVu-LICENSE.txt"
+Copy-Item mod\movie\BFONT-README.md "$root\licenses\Betaflight-font.md"
+(Get-Content tools\README-release.txt -Raw).Replace('{VERSION}', $Version) | Set-Content "$root\README.txt" -Encoding utf8 -NoNewline
+
+$zip = "dist\LarpFPV-v$Version.zip"
+if (Test-Path $zip) { Remove-Item $zip -Confirm:$false }
+Compress-Archive -Path "$root\*" -DestinationPath $zip
+Get-Item $zip | Select-Object FullName, Length
