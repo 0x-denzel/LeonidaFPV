@@ -4,6 +4,8 @@
 
 # LeonidaFPV
 
+By DeraFPV.
+
 LeonidaFPV lets you fly a real FPV drone through Leonida with your own radio, from tight cinewhoop lines down Ocean Drive to full-send 5-inch dives off the tallest towers in Vice City.
 
 Under the hood it runs a real Betaflight flight controller, so your rates, PIDs and muscle memory carry over from the field and the sims you already fly.
@@ -34,14 +36,14 @@ Under the hood it runs a real Betaflight flight controller, so your rates, PIDs 
 
 There's no release to install yet. When there is, it will go here.
 
-To build from source, follow the instructions in [LARPFPV-README.md](LARPFPV-README.md#building) for now.
+To build from source, follow the [build instructions](LARPFPV-README.md#building) for now.
 
 ## Credits
 
-LeonidaFPV is a fork of [LarpFPV](https://github.com/Printathan/LarpFPV) by Printathan and contributors. It is built on [libfpv](https://github.com/hammerill/libfpv) by Hammerill, [SimITL](https://github.com/AJ92/SimITL) and [Betaflight](https://github.com/betaflight/betaflight). The original LarpFPV README is in [LARPFPV-README.md](LARPFPV-README.md).
+LeonidaFPV is made by DeraFPV. It is a fork of [LarpFPV](https://github.com/Printathan/LarpFPV) by Printathan and contributors, and is built on [libfpv](https://github.com/hammerill/libfpv) by Hammerill, [SimITL](https://github.com/AJ92/SimITL) and [Betaflight](https://github.com/betaflight/betaflight). The original project's README is kept [here](LARPFPV-README.md).
 
 LeonidaFPV is a fan project. It isn't affiliated with or endorsed by Rockstar Games, Take-Two Interactive or DJI.
 
 ## Licence
 
-GPL-3.0, the same as LarpFPV. See [LICENSE](LICENSE).
+GPL-3.0. See [LICENSE](LICENSE).
