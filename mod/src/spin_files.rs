@@ -1,12 +1,12 @@
-pub const CACHE: &str = r"Printathan\QuadCache\1021-boxer-v3";
+pub const CACHE: &str = r"LeonidaFPV\QuadCache\1021-avata2-v2";
 pub fn checksum(bytes: &[u8]) -> u32 {
     bytes
         .iter()
         .fold(2166136261u32, |v, &b| (v ^ b as u32).wrapping_mul(16777619))
 }
-pub const BOXER_INDEX: usize = 12;
+pub const BOXER_INDEX: usize = 16;
 pub const VISOR_INDEX: usize = BOXER_INDEX + 1;
-pub const FILES: [(&str, u64, u32, usize, u32); 15] = [
+pub const FILES: [(&str, u64, u32, usize, u32); 19] = [
     (
         "lfpv5_frame.zdr",
         0x588dc89e607718f0,
@@ -92,6 +92,34 @@ pub const FILES: [(&str, u64, u32, usize, u32); 15] = [
         0x3e4ee03f,
     ),
     (
+        "avata2_frame.zdr",
+        0xe9846a1cb4a176d1,
+        0x3f2a6245,
+        883296,
+        0,
+    ),
+    (
+        "avata2_rotor_a.zdr",
+        0xb7e09d41e9315dce,
+        0xdd489ef7,
+        96864,
+        0,
+    ),
+    (
+        "avata2_rotor_b.zdr",
+        0x31f7c3e34322cdfa,
+        0x0f2282aa,
+        96864,
+        0,
+    ),
+    (
+        "avata2_static.zdr",
+        0x877dab619b508758,
+        0x7df6b8f5,
+        948832,
+        0,
+    ),
+    (
         "lfpv_boxer.zdr",
         0x3b90ee2cc5f74823,
         0x6ac8895e,
@@ -110,6 +138,6 @@ pub const FILES: [(&str, u64, u32, usize, u32); 15] = [
         0x8160fd9bd1e3a7ef,
         0xf9e606c4,
         851984,
-        0xe12520a8,
+        0,
     ),
 ];

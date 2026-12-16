@@ -1,7 +1,7 @@
 //! FPV spots: good places to fly, as named markers on the game's map.
 //!
-//! The spots live in `spots.txt` in the LarpFPV folder (`Larp\mods\LarpFPV\`, next to
-//! `larpfpv.ini`), one per line: `x y z name`, where the name may have spaces. Lines starting with
+//! The spots live in `spots.txt` in the LeonidaFPV folder (`Larp\mods\LeonidaFPV\`, next to
+//! `leonidafpv.ini`), one per line: `x y z name`, where the name may have spaces. Lines starting with
 //! `#` are comments. The file can be edited while the game runs; it is read again within a few
 //! seconds of a change.
 //!
@@ -26,7 +26,7 @@ const CHECK_MS: u64 = 1000;
 /// save loads, so an id alone doesn't prove it).
 const OURS_WITHIN_M: f32 = 1.0;
 const FILE: &str = "spots.txt";
-const HEADER: &str = "# LarpFPV spots: good places to fly FPV. They show on the game's map.\n\
+const HEADER: &str = "# LeonidaFPV spots: good places to fly FPV. They show on the game's map.\n\
 # One spot per line: x y z name (the name may have spaces). Lines starting with # are ignored.\n\
 # In game, hold F3 (not while flying) to save a spot where you stand, or on the pause map to\n\
 # save the map waypoint. Hold F3 near a spot to remove it. Edits here show within a few seconds.\n";
@@ -56,7 +56,7 @@ struct State {
     refused: bool,
     /// spots.txt changed but could not be read whole: said once, retried every check.
     unreadable: bool,
-    /// The icon (sprite hash) our markers get. `None` until it is known: from larp_fpv.toml, or
+    /// The icon (sprite hash) our markers get. `None` until it is known: from leonida_fpv.toml, or
     /// copied from one of the game's own markers of the same type.
     sprite: Option<u32>,
     /// Look for the icon on the game's own markers of our type (no spots_sprite in the toml).
@@ -78,7 +78,7 @@ fn path() -> sys::WidePath {
     sys::WidePath::join(&[&sys::exe_dir()], FILE)
 }
 
-/// Reads `[mod] spots`, `spots_blip` and `spots_style` from larp_fpv.toml.
+/// Reads `[mod] spots`, `spots_blip` and `spots_style` from leonida_fpv.toml.
 pub fn configure(module: &mut Mod) {
     let on = module.setting_bool("spots").unwrap_or(true);
     let name = |module: &Mod, key: &str| {
@@ -109,7 +109,7 @@ pub fn configure(module: &mut Mod) {
         })
     };
     if !on {
-        zrox::log!("larp-fpv: map spots off ([mod] spots = false)");
+        zrox::log!("leonidafpv: map spots off ([mod] spots = false)");
     }
 }
 
@@ -118,7 +118,7 @@ pub fn configure(module: &mut Mod) {
 /// drone icon comes from the sprite (see `adopt_sprite`).
 const DRONE_RACE: BlipType = BlipType(0xBC12_FBED);
 
-/// A blip type from larp_fpv.toml: a `BLIP_STYLE_...` name, or a hash as `0x...`.
+/// A blip type from leonida_fpv.toml: a `BLIP_STYLE_...` name, or a hash as `0x...`.
 fn blip_type(s: &str) -> BlipType {
     match s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")).map(|h| u32::from_str_radix(h, 16)) {
         Some(Ok(h)) => BlipType(h),
@@ -148,7 +148,7 @@ fn parse(text: &str) -> Vec<Line> {
                     Line::Spot(Spot { at: Vec3::new(x, y, z), name: name.to_string(), blip: None })
                 }
                 _ => {
-                    zrox::log!("larp-fpv: spots.txt: not a spot, kept as is: {line}");
+                    zrox::log!("leonidafpv: spots.txt: not a spot, kept as is: {line}");
                     Line::Other(raw.to_string())
                 }
             }
@@ -320,7 +320,7 @@ fn adopt_sprite(game: &Game<'_>, st: &mut State, now: u64) {
     }
     st.next_sprite_scan = now + 5000;
     if !set_sprite_ok() {
-        zrox::log!("larp-fpv: spot icons: the game's set-icon code isn't what build 1.0.2.1 has; plain markers");
+        zrox::log!("leonidafpv: spot icons: the game's set-icon code isn't what build 1.0.2.1 has; plain markers");
         st.sprite_auto = false;
         return;
     }
@@ -329,12 +329,12 @@ fn adopt_sprite(game: &Game<'_>, st: &mut State, now: u64) {
     let Some((h, id, at)) = find_sprite(st.kind, &mine, &mut seen) else {
         if seen > 0 && !st.sprite_none_logged {
             st.sprite_none_logged = true;
-            zrox::log!("larp-fpv: spot icons: {seen} of the game's markers have our type, none at a known drone race with its own icon");
+            zrox::log!("leonidafpv: spot icons: {seen} of the game's markers have our type, none at a known drone race with its own icon");
         }
         return;
     };
     zrox::log!(
-        "larp-fpv: spot icons: {h:#010x}, copied from the game's marker {id:#x} at ({:.1}, {:.1}, {:.1}) (set spots_sprite = \"{h:#010x}\" to pin it)",
+        "leonidafpv: spot icons: {h:#010x}, copied from the game's marker {id:#x} at ({:.1}, {:.1}, {:.1}) (set spots_sprite = \"{h:#010x}\" to pin it)",
         at[0],
         at[1],
         at[2]
@@ -350,7 +350,7 @@ fn adopt_sprite(game: &Game<'_>, st: &mut State, now: u64) {
             let _ = game.set_blip_name(b, &s.name);
         }
     }
-    zrox::log!("larp-fpv: spot icons: set on {n} marker(s)");
+    zrox::log!("leonidafpv: spot icons: set on {n} marker(s)");
 }
 
 fn save(st: &mut State) -> bool {
@@ -358,7 +358,7 @@ fn save(st: &mut State) -> bool {
     let ok = sys::write_file_atomic(&p, render(&st.lines).as_bytes());
     st.stamp = sys::file_stamp(&p);
     if !ok {
-        zrox::log!("larp-fpv: spots.txt could not be written");
+        zrox::log!("leonidafpv: spots.txt could not be written");
     }
     ok
 }
@@ -387,7 +387,7 @@ fn reload(game: &Game<'_>, st: &mut State) -> bool {
             st.unreadable = true;
             let size = stamp.map_or(0, |s| s.0);
             zrox::log!(
-                "larp-fpv: spots.txt changed but could not be read whole ({size} bytes{}); keeping the spots we have, trying again",
+                "leonidafpv: spots.txt changed but could not be read whole ({size} bytes{}); keeping the spots we have, trying again",
                 if size > MAX_BYTES as u64 { ", over 1 MiB" } else { "" }
             );
         }
@@ -403,7 +403,7 @@ fn reload(game: &Game<'_>, st: &mut State) -> bool {
     st.lines = parse(&text);
     st.stamp = stamp;
     let n = spots(st).count();
-    zrox::log!("larp-fpv: spots.txt read: {n} spot(s)");
+    zrox::log!("leonidafpv: spots.txt read: {n} spot(s)");
     true
 }
 
@@ -435,9 +435,9 @@ pub fn tick(game: &Game<'_>) {
         }
     }
     if added > 0 {
-        zrox::log!("larp-fpv: {added} spot marker(s) put on the map");
+        zrox::log!("leonidafpv: {added} spot marker(s) put on the map");
         for s in spots(st).filter(|s| s.blip.is_some()) {
-            zrox::log!("larp-fpv: spot \"{}\" at ({:.1}, {:.1}, {:.1})", s.name, s.at.x, s.at.y, s.at.z);
+            zrox::log!("leonidafpv: spot \"{}\" at ({:.1}, {:.1}, {:.1})", s.name, s.at.x, s.at.y, s.at.z);
         }
     }
     if refused.is_none() {
@@ -447,7 +447,7 @@ pub fn tick(game: &Game<'_>) {
         // Before the map is up (loading) every blip is refused; that is not worth a line.
         Some(zrox::Error::NotInGame) => {}
         Some(e) if !st.refused => {
-            zrox::log!("larp-fpv: the game refused a spot marker: {e}");
+            zrox::log!("leonidafpv: the game refused a spot marker: {e}");
             st.refused = true;
         }
         Some(_) => {}
@@ -460,7 +460,7 @@ pub fn tick(game: &Game<'_>) {
 pub fn toggle(game: &Game<'_>, paused: bool) {
     let Some(st) = state() else { return };
     if !st.on {
-        let _ = game.notify("LarpFPV map spots are off (larp_fpv.toml: spots = false)");
+        let _ = game.notify("LeonidaFPV map spots are off (leonida_fpv.toml: spots = false)");
         return;
     }
     let from_waypoint = if paused { game.waypoint() } else { None };
@@ -472,7 +472,7 @@ pub fn toggle(game: &Game<'_>, paused: bool) {
         None => match game.player().and_then(|p| p.position()) {
             Ok(p) => p,
             Err(e) => {
-                zrox::log!("larp-fpv: spot: no character position: {e}");
+                zrox::log!("leonidafpv: spot: no character position: {e}");
                 return;
             }
         },
@@ -480,7 +480,7 @@ pub fn toggle(game: &Game<'_>, paused: bool) {
     // An edit made since the last check (up to a second ago) comes in first, so the save below
     // keeps it; a file we can't read whole is not overwritten.
     if !reload(game, st) {
-        let _ = game.notify("LarpFPV could not read spots.txt, so it was not changed (see zrox.log)");
+        let _ = game.notify("LeonidaFPV could not read spots.txt, so it was not changed (see zrox.log)");
         return;
     }
     let flat = |a: Vec3, b: Vec3| libm::hypotf(a.x - b.x, a.y - b.y);
@@ -488,7 +488,7 @@ pub fn toggle(game: &Game<'_>, paused: bool) {
     let msg = if let Some(i) = near {
         let Line::Spot(mut s) = st.lines.remove(i) else { return };
         take_down(game, &mut s);
-        zrox::log!("larp-fpv: spot \"{}\" removed", s.name);
+        zrox::log!("leonidafpv: spot \"{}\" removed", s.name);
         format!("FPV spot removed: {}", s.name)
     } else {
         let n = spots(st)
@@ -499,7 +499,7 @@ pub fn toggle(game: &Game<'_>, paused: bool) {
         let mut s = Spot { at, name: format!("FPV spot {n}"), blip: None };
         let shown = put_up(game, st.kind, st.style, st.sprite, &mut s).is_ok();
         zrox::log!(
-            "larp-fpv: spot \"{}\" saved at ({:.1}, {:.1}, {:.1}){}{}",
+            "leonidafpv: spot \"{}\" saved at ({:.1}, {:.1}, {:.1}){}{}",
             s.name,
             at.x,
             at.y,
@@ -512,7 +512,7 @@ pub fn toggle(game: &Game<'_>, paused: bool) {
         text
     };
     if !save(st) {
-        let _ = game.notify("LarpFPV could not write spots.txt (see zrox.log)");
+        let _ = game.notify("LeonidaFPV could not write spots.txt (see zrox.log)");
         return;
     }
     let _ = game.notify(&msg);

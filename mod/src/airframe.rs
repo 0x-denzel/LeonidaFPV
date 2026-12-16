@@ -9,6 +9,7 @@ pub enum Airframe {
     Five,
     Air65,
     Meteor75,
+    Avata2,
 }
 
 impl Airframe {
@@ -25,15 +26,18 @@ impl Airframe {
             Self::Air65
         } else if (p.radius - 0.022479).abs() <= 0.0002 {
             Self::Meteor75
+        } else if (p.radius - 0.0381).abs() <= 0.0005 {
+            Self::Avata2
         } else {
             return Self::Stock;
         };
-        let (spacing, _) = kind.hub();
+        let (hx, hy, _) = kind.hub_xy();
+        let tol = if kind == Self::Avata2 { 0.0005 } else { 0.0002 };
         let mut seen = 0u8;
         for i in 0..4 {
             let [x, y, z] = p.motor_offset(i);
             if !x.is_finite() || !y.is_finite() || !z.is_finite()
-                || (x.abs() - spacing).abs() > 0.0002 || (y.abs() - spacing).abs() > 0.0002
+                || (x.abs() - hx).abs() > tol || (y.abs() - hy).abs() > tol
             {
                 return Self::Stock;
             }
@@ -43,16 +47,18 @@ impl Airframe {
     }
 
     /// Both pilot tracking and glass inspection use the same native frames.
-    /// A whoop must match the confirmed preset and the live motor geometry.
+    /// A whoop or Avata 2 must match the confirmed preset and the live motor geometry.
     pub fn supports_los(self, p: &Props) -> bool {
         p.five_inch()
-            || (matches!(self, Self::Air65 | Self::Meteor75) && Self::candidate(p) == self)
+            || (matches!(self, Self::Air65 | Self::Meteor75 | Self::Avata2)
+                && Self::candidate(p) == self)
     }
 
     pub fn preset_key(self) -> Option<&'static str> {
         match self {
             Self::Air65 => Some("betafpv-air65-ii"),
             Self::Meteor75 => Some("betafpv-meteor75-pro"),
+            Self::Avata2 => Some("dji-avata2"),
             _ => None,
         }
     }
@@ -64,16 +70,18 @@ impl Airframe {
             Self::Five => Some(0),
             Self::Air65 => Some(4),
             Self::Meteor75 => Some(8),
+            Self::Avata2 => Some(12),
         }
     }
 
-    /// Half the lateral motor span and shaft height from the mesh origin, metres.
-    pub fn hub(self) -> (f32, f32) {
+    /// Half lateral/longitudinal motor span and shaft height from the mesh origin, metres.
+    pub fn hub_xy(self) -> (f32, f32, f32) {
         match self {
-            Self::Five => (0.079549514, 0.0303),
-            Self::Air65 => (0.023, 0.026),
-            Self::Meteor75 => (0.0286, 0.032),
-            Self::Stock => (0.0, 0.0),
+            Self::Five => (0.079549514, 0.079549514, 0.0303),
+            Self::Air65 => (0.023, 0.023, 0.026),
+            Self::Meteor75 => (0.0286, 0.0286, 0.032),
+            Self::Avata2 => (0.05875, 0.045, 0.0265),
+            Self::Stock => (0.0, 0.0, 0.0),
         }
     }
 
@@ -107,6 +115,7 @@ impl Airframe {
             Self::Five => 0.047,
             Self::Air65 => 0.038,
             Self::Meteor75 => 0.043,
+            Self::Avata2 => 0.0285,
         }
     }
 }

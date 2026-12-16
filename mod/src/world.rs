@@ -135,12 +135,34 @@ fn probe(
                 }
             }
             LAST_FLOOR.store(0.0f32.to_bits(), Ordering::Relaxed);
+            down_gap = Some(0.0);
             // Found below the centre: the straight-down ray only missed it (a seam); not sunk.
             if hit.position.z > at.z {
                 note_sunk(at, hit.position.z);
             }
         }
     }
+    GROUND_CLEARANCE.store(down_gap.unwrap_or(f32::NAN).to_bits(), Ordering::Relaxed);
+    let up_blocked = trace(game, at, Vec3::UP, 60.0, ignore, own).ok().flatten().is_some();
+    const SKY_DIRS: [(f32, f32); 4] = [(0.55, 0.0), (0.0, 0.55), (-0.55, 0.0), (0.0, -0.55)];
+    let (ox, oy) = SKY_DIRS[SKY_PHASE.fetch_add(1, Ordering::Relaxed) as usize % 4];
+    let diag_blocked = trace(game, at, unit(Vec3::new(ox, oy, 1.0)), 50.0, ignore, own).ok().flatten().is_some();
+    let target_sats: u32 = if up_blocked {
+        if diag_blocked { 2 } else { 4 }
+    } else if diag_blocked {
+        9
+    } else {
+        20
+    };
+    let cur_sats = SKY_SATS.load(Ordering::Relaxed);
+    let next_sats = if target_sats > cur_sats {
+        (cur_sats + 1).min(target_sats)
+    } else if target_sats < cur_sats {
+        cur_sats.saturating_sub(1).max(target_sats)
+    } else {
+        cur_sats
+    };
+    SKY_SATS.store(next_sats, Ordering::Relaxed);
 
     // Look for a jamb even when every centre probe sees daylight. Don't use
     // these offset hits for centre-based triggers or take-off calibration.
@@ -207,6 +229,7 @@ fn tip_tracks(p: &Props, [right, forward, up]: [Vec3; 3], v: Vec3, mut visit: im
         let (rim, body, top, roof) = match Airframe::candidate(p) {
             Airframe::Air65 => (0.017_f32, 0.020, 0.024, 0.037),
             Airframe::Meteor75 => (0.0245, 0.025, 0.025, 0.046),
+            Airframe::Avata2 => (0.0465, 0.0285, 0.010, 0.036),
             _ => return,
         };
         // Use the horizontal clearance direction even during a steep descent.
@@ -338,12 +361,26 @@ const SUNK_DOWN_GAP: f32 = 0.5;
 const SUNK_LOOK_FROM: f32 = 0.35;
 const SUNK_RADIUS: f32 = 0.35;
 static SUNK_LOGGED: AtomicU32 = AtomicU32::new(0);
+static GROUND_CLEARANCE: AtomicU32 = AtomicU32::new(0x7fc0_0000);
+static SKY_SATS: AtomicU32 = AtomicU32::new(20);
+static SKY_PHASE: AtomicU32 = AtomicU32::new(0);
+
+/// Last straight-down clearance below the drone centre (m), if a surface is within 40 m.
+pub fn ground_clearance() -> Option<f32> {
+    let d = f32::from_bits(GROUND_CLEARANCE.load(Ordering::Relaxed));
+    d.is_finite().then_some(d)
+}
+
+/// Estimated visible GNSS satellites (2..20) from upward sky occlusion around the drone.
+pub fn gnss_satellites() -> u32 {
+    SKY_SATS.load(Ordering::Relaxed)
+}
 
 fn note_sunk(at: Vec3, surface: f32) {
     let n = SUNK_LOGGED.fetch_add(1, Ordering::Relaxed);
     if n < 20 || n.is_multiple_of(100) {
         zrox::log!(
-            "larp-fpv: drone sank {:.2} m into the surface under it at ({:.1}, {:.1}, {:.1}); pushed back up ({} times)",
+            "leonidafpv: drone sank {:.2} m into the surface under it at ({:.1}, {:.1}, {:.1}); pushed back up ({} times)",
             surface - at.z, at.x, at.y, at.z, n + 1
         );
     }
@@ -397,7 +434,7 @@ static REFUSED: AtomicU32 = AtomicU32::new(0);
 fn note_refused() {
     let n = REFUSED.fetch_add(1, Ordering::Relaxed);
     if n < 10 || n.is_multiple_of(500) {
-        zrox::log!("larp-fpv: the game refused a probe; tried again ({} so far)", n + 1);
+        zrox::log!("leonidafpv: the game refused a probe; tried again ({} so far)", n + 1);
     }
 }
 
@@ -634,7 +671,7 @@ fn rejected(rows: [Vec3; 3]) -> Option<[f32; 4]> {
     if !BASIS_REJECTED.swap(true, Ordering::Relaxed) {
         let [r, f, u] = rows;
         zrox::log!(
-            "larp-fpv: basis rejected (degenerate or left-handed), no turn: right ({:.3}, {:.3}, {:.3}) forward ({:.3}, {:.3}, {:.3}) up ({:.3}, {:.3}, {:.3})",
+            "leonidafpv: basis rejected (degenerate or left-handed), no turn: right ({:.3}, {:.3}, {:.3}) forward ({:.3}, {:.3}, {:.3}) up ({:.3}, {:.3}, {:.3})",
             r.x, r.y, r.z, f.x, f.y, f.z, u.x, u.y, u.z
         );
     }

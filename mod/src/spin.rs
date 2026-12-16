@@ -110,9 +110,9 @@ fn motors(p: &crate::bridge::Props) -> Option<[usize; 4]> {
     Some(map)
 }
 fn hub(kind: Airframe, rows: [Vec3; 3], k: usize) -> Vec3 {
-    let (h, z) = kind.hub();
-    rows[0] * if k % 2 == 0 { -h } else { h }
-        + rows[1] * if k < 2 { h } else { -h }
+    let (hx, hy, z) = kind.hub_xy();
+    rows[0] * if k % 2 == 0 { -hx } else { hx }
+        + rows[1] * if k < 2 { hy } else { -hy }
         + rows[2] * z
 }
 impl Spin {

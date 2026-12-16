@@ -38,6 +38,7 @@ pub fn setback(
         Airframe::Five => five_reach(x, y, z),
         Airframe::Air65 => 0.0401 * (x.abs() + y) + 0.0381 * z.max(0.0),
         Airframe::Meteor75 => 0.0532 * (x.abs() + y) + 0.0424 * z.max(0.0),
+        Airframe::Avata2 => 0.106 * x.abs() + 0.0925 * y + 0.064 * z.max(0.0),
         Airframe::Stock => return None,
     };
     // The host can push the camera back from a wall after computing the rigid

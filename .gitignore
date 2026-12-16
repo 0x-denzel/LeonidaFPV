@@ -31,3 +31,9 @@ sandbox-*/
 *.rpf
 *.ttpf
 game_scarlett_master.exe
+
+# Private profiles left by the offline tests, and Python caches
+rates-test-*/
+smoke-*/
+__pycache__/
+leonidafpv.ini

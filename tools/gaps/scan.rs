@@ -89,6 +89,11 @@ impl Game<'_> {
 mod bridge {
     include!("bridge.inc");
 }
+mod boxer {
+    pub fn is_pilot_gear(_: usize) -> bool {
+        false
+    }
+}
 mod model {
     use super::*;
     pub fn spin_part(_: usize) -> bool {
@@ -141,6 +146,7 @@ pub unsafe extern "C" fn game_scan(
         let other = match kind {
             airframe::Airframe::Air65 => airframe::Airframe::Meteor75,
             airframe::Airframe::Meteor75 => airframe::Airframe::Air65,
+            airframe::Airframe::Avata2 => airframe::Airframe::Meteor75,
             _ => return u32::MAX,
         };
         if sweep.is_none() || world::sweep(Some(&p), other, *rotation).is_some()

@@ -9,12 +9,23 @@
 //! Vodka, a relative of Larp, provides GameInput the same way from `vodka.exe`.
 
 use core::ffi::c_void;
-use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 /// GameInput's `IGameInputReading::GetGamepadState`: slot 22 of the reading's table.
 const GAMEPAD_STATE_SLOT: usize = 22;
 /// `GameInputGamepadMenu`: the pause button (Start, Esc).
 const MENU: u32 = 0x1;
+/// Raw Microsoft `GameInputGamepadButtons` masks mirrored for the F12 menu while GameInput is blocked.
+pub const BTN_A: u32 = 0x0004;
+pub const BTN_B: u32 = 0x0008;
+pub const BTN_DPAD_UP: u32 = 0x0040;
+pub const BTN_DPAD_DOWN: u32 = 0x0080;
+pub const BTN_DPAD_LEFT: u32 = 0x0100;
+pub const BTN_DPAD_RIGHT: u32 = 0x0200;
+pub const BTN_LB: u32 = 0x0400;
+pub const BTN_RB: u32 = 0x0800;
+
+static LAST_BUTTONS: AtomicU32 = AtomicU32::new(0);
 const VK_ESCAPE: i32 = 0x1B;
 /// The programs that run the game and hold its GameInput. Larp is looked for first.
 const TRANSLATORS: [&str; 2] = ["larp.exe", "vodka.exe"];
@@ -50,6 +61,9 @@ type GetGamepadState = unsafe extern "system" fn(*const c_void, *mut PadState) -
 unsafe extern "system" fn gamepad_state(this: *const c_void, out: *mut PadState) -> bool {
     let original: GetGamepadState = core::mem::transmute(ORIGINAL.load(Ordering::Acquire));
     let ok = original(this, out);
+    if ok && !out.is_null() {
+        LAST_BUTTONS.store((*out).buttons, Ordering::Relaxed);
+    }
     let fresh = zrox_rt::sys::now_ms().saturating_sub(RENEWED.load(Ordering::Relaxed)) < BLOCK_HOLD_MS;
     if ok && !out.is_null() && BLOCKING.load(Ordering::Relaxed) && fresh {
         // Larp stops passing the keyboard on while a controller's sticks are in use, so Esc is
@@ -60,6 +74,93 @@ unsafe extern "system" fn gamepad_state(this: *const c_void, out: *mut PadState)
         out.write(PadState { buttons: menu, left_trigger: 0.0, right_trigger: 0.0, left_x: 0.0, left_y: 0.0, right_x: 0.0, right_y: 0.0 });
     }
     ok
+}
+
+/// Latest raw `GameInputGamepadButtons` mask seen before blocking.
+pub fn buttons() -> u32 {
+    LAST_BUTTONS.load(Ordering::Relaxed)
+}
+
+/// Passive controller family check (`"ps"` if a Sony DualSense/DualShock HID gamepad is present,
+/// otherwise `"xbox"`). Uses read-only `GetRawInputDeviceList` (cached 2 s) so it never opens
+/// devices or interferes with Vodka / DualSense Bluetooth HID reports.
+pub fn pad_family() -> &'static str {
+    static NEXT_CHECK_MS: AtomicU64 = AtomicU64::new(0);
+    static IS_PS: AtomicBool = AtomicBool::new(false);
+    let now = zrox_rt::sys::now_ms();
+    if now >= NEXT_CHECK_MS.load(Ordering::Relaxed) {
+        NEXT_CHECK_MS.store(now.saturating_add(2000), Ordering::Relaxed);
+        IS_PS.store(unsafe { detect_sony_hid_gamepad() }, Ordering::Relaxed);
+    }
+    if IS_PS.load(Ordering::Relaxed) { "ps" } else { "xbox" }
+}
+
+unsafe fn detect_sony_hid_gamepad() -> bool {
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct RawInputDeviceList {
+        h_device: *mut c_void,
+        dw_type: u32,
+    }
+    #[repr(C)]
+    struct RidDeviceInfoHid {
+        dw_vendor_id: u32,
+        dw_product_id: u32,
+        dw_version_number: u32,
+        us_usage_page: u16,
+        us_usage: u16,
+    }
+    #[repr(C)]
+    struct RidDeviceInfo {
+        cb_size: u32,
+        dw_type: u32,
+        hid: RidDeviceInfoHid,
+        _pad: [u32; 4],
+    }
+    type GetListFn = unsafe extern "system" fn(*mut RawInputDeviceList, *mut u32, u32) -> u32;
+    type GetInfoFn = unsafe extern "system" fn(*mut c_void, u32, *mut c_void, *mut u32) -> u32;
+
+    let Some(p_list) = zrox_rt::win32::resolve_proc("user32.dll", "GetRawInputDeviceList") else { return false };
+    let Some(p_info) = zrox_rt::win32::resolve_proc("user32.dll", "GetRawInputDeviceInfoW") else { return false };
+    let get_list: GetListFn = core::mem::transmute(p_list);
+    let get_info: GetInfoFn = core::mem::transmute(p_info);
+
+    let elem_sz = core::mem::size_of::<RawInputDeviceList>() as u32;
+    let mut count = 0u32;
+    if get_list(core::ptr::null_mut(), &mut count, elem_sz) != 0 || count == 0 {
+        return false;
+    }
+    let cap = (count as usize).min(64);
+    let mut list = [RawInputDeviceList { h_device: core::ptr::null_mut(), dw_type: 0 }; 64];
+    let mut n = cap as u32;
+    let got = get_list(list.as_mut_ptr(), &mut n, elem_sz);
+    if got == u32::MAX {
+        return false;
+    }
+    let got = (got as usize).min(cap);
+    for dev in &list[..got] {
+        // RIM_TYPEHID == 2
+        if dev.dw_type != 2 {
+            continue;
+        }
+        let mut info = RidDeviceInfo {
+            cb_size: core::mem::size_of::<RidDeviceInfo>() as u32,
+            dw_type: 0,
+            hid: RidDeviceInfoHid { dw_vendor_id: 0, dw_product_id: 0, dw_version_number: 0, us_usage_page: 0, us_usage: 0 },
+            _pad: [0; 4],
+        };
+        let mut sz = info.cb_size;
+        // RIDI_DEVICEINFO == 0x2000000B
+        if get_info(dev.h_device, 0x2000_000B, (&mut info as *mut RidDeviceInfo).cast(), &mut sz) != u32::MAX {
+            if info.hid.dw_vendor_id == 0x054C
+                && info.hid.us_usage_page == 0x01
+                && (info.hid.us_usage == 0x04 || info.hid.us_usage == 0x05)
+            {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Turns the block on (during a flight, or while libfpv's settings window is open) or off.
@@ -79,13 +180,13 @@ pub fn install() {
     if tries == 300 || tries == 3000 {
         // SAFETY: as in try_install.
         let base = zrox::hooks::game_base();
-        zrox::log!("larp-fpv: controller block: still waiting (stage {}, game at {base:#x}, translator {})", STAGE.load(Ordering::Relaxed), unsafe { translator() }.map_or("not found", |(name, _)| name));
+        zrox::log!("leonidafpv: controller block: still waiting (stage {}, game at {base:#x}, translator {})", STAGE.load(Ordering::Relaxed), unsafe { translator() }.map_or("not found", |(name, _)| name));
     }
     if tries > 6000 {
         STATE.store(2, Ordering::Relaxed);
         // SAFETY: as in try_install.
         let bound = unsafe { game_import("GameInputCreate") };
-        zrox::log!("larp-fpv: controller block: no GameInput reading found (GameInputCreate bound at {bound:?}); the character keeps the controller during flights");
+        zrox::log!("leonidafpv: controller block: no GameInput reading found (GameInputCreate bound at {bound:?}); the character keeps the controller during flights");
         return;
     }
     // SAFETY: reads the game's mapped PE headers and calls Larp's GameInput as the game does.
@@ -94,11 +195,11 @@ pub fn install() {
             STATE.store(1, Ordering::Relaxed);
             // SAFETY: only looks the module up.
             let name = unsafe { translator() }.map_or("?", |(name, _)| name);
-            zrox::log!("larp-fpv: controller block ready (GameInput GetGamepadState) in {name}");
+            zrox::log!("leonidafpv: controller block ready (GameInput GetGamepadState) in {name}");
         }
         Err(Some(e)) => {
             STATE.store(2, Ordering::Relaxed);
-            zrox::log!("larp-fpv: controller block: {e}");
+            zrox::log!("leonidafpv: controller block: {e}");
         }
         Err(None) => {} // no reading yet: next tick
     }

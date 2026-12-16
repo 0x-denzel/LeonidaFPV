@@ -533,21 +533,8 @@ impl Movie {
     /// Calls the ActionScript function at `path` (`"root.setTime"`) and returns what it returned.
     pub fn call(&self, path: &str, args: &[Arg<'_>]) -> Result<Out, CallError> {
         let root = self.root()?;
-        let path = CString::new(path).map_err(|_| CallError::BadPath)?;
-        let (vals, _strings) = values(args);
-        let mut out = Value::empty();
         // SAFETY: the AS3 root (checked by class); the arguments and result live across the call.
-        unsafe {
-            let invoke: extern "C" fn(usize, *const c_char, *mut Value, *const Value, u32) -> bool =
-                core::mem::transmute(rd::<usize>(rd::<usize>(root) + mv::VT_INVOKE));
-            let ok = self.locked(|| invoke(root, path.as_ptr(), &mut out, vals.as_ptr(), vals.len() as u32));
-            let got = out.take();
-            if ok {
-                Ok(got)
-            } else {
-                Err(CallError::Failed)
-            }
-        }
+        unsafe { call_at(self.mgr, root, path, args) }
     }
 
     /// Reads the ActionScript variable at `path` (`"root.score"`).
@@ -739,6 +726,25 @@ unsafe fn get_at(mgr: usize, root: usize, path: &str) -> Result<Out, CallError> 
     }
 }
 
+/// Invoke on an AS3 root.
+///
+/// # Safety
+/// As [`get_at`].
+unsafe fn call_at(mgr: usize, root: usize, path: &str, args: &[Arg<'_>]) -> Result<Out, CallError> {
+    let path = CString::new(path).map_err(|_| CallError::BadPath)?;
+    let (vals, _strings) = values(args);
+    let mut out = Value::empty();
+    let invoke: extern "C" fn(usize, *const c_char, *mut Value, *const Value, u32) -> bool =
+        core::mem::transmute(rd::<usize>(rd::<usize>(root) + mv::VT_INVOKE));
+    let ok = ui_locked(mgr, || invoke(root, path.as_ptr(), &mut out, vals.as_ptr(), vals.len() as u32));
+    let got = out.take();
+    if ok {
+        Ok(got)
+    } else {
+        Err(CallError::Failed)
+    }
+}
+
 /// SetVariable on an AS3 root.
 ///
 /// # Safety
@@ -783,6 +789,15 @@ pub fn game_movie_set(m: &GameMovie, path: &str, value: Arg<'_>) -> Result<(), C
     unsafe {
         let (mgr, root) = game_movie_root(m)?;
         set_at(mgr, root, path, value)
+    }
+}
+
+/// Calls an ActionScript function of one of the game's movies (`"root.UPDATE_APPS"`).
+pub fn game_movie_call(m: &GameMovie, path: &str, args: &[Arg<'_>]) -> Result<Out, CallError> {
+    // SAFETY: as in `game_movie_get`.
+    unsafe {
+        let (mgr, root) = game_movie_root(m)?;
+        call_at(mgr, root, path, args)
     }
 }
 

@@ -6,8 +6,8 @@ Push-Location $root
 try {
     . ./tools/env.ps1
     $lib = (Resolve-Path $Library).Path
-    $deps = (Resolve-Path "$ModTarget/x86_64-pc-windows-msvc/release/deps").Path
-    $math = Get-ChildItem "$deps/liblibm-*.rlib" | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    $rel = (Resolve-Path "$ModTarget/x86_64-pc-windows-msvc/release").Path
+    $math = Get-ChildItem $rel -Filter "liblibm-*.rlib" -Recurse | Sort-Object LastWriteTime -Descending | Select-Object -First 1
     if (!$math) { throw "Build mod/ in release mode first." }
     $out = New-Item -ItemType Directory -Force build/gap-check
     Set-Location $out

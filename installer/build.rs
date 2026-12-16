@@ -1,0 +1,167 @@
+use std::env;
+use std::fs;
+use std::io::Write;
+use std::path::PathBuf;
+
+use flate2::write::DeflateEncoder;
+use flate2::Compression;
+
+fn main() {
+    let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
+    let repo_root = manifest_dir.parent().unwrap();
+    let version = env::var("CARGO_PKG_VERSION").unwrap();
+    let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
+
+    // Locate the 6 mod payload files.
+    // Prefer LEONIDA_PAYLOAD_DIR if set (e.g. from package.ps1), else check dist/, else build outputs.
+    let dist_mods = repo_root
+        .join("dist")
+        .join(format!("LeonidaFPV-v{version}"))
+        .join("Larp")
+        .join("mods");
+
+    let payload_root = env::var("LEONIDA_PAYLOAD_DIR")
+        .ok()
+        .map(PathBuf::from)
+        .filter(|p| p.exists())
+        .or_else(|| dist_mods.exists().then_some(dist_mods));
+
+    let files: [(&str, &str, PathBuf); 6] = if let Some(ref dir) = payload_root {
+        [
+            ("PAYLOAD_LOADER_DLL", "loader_dll.deflate", dir.join("LeonidaFPV.dll")),
+            ("PAYLOAD_ANALOG_DLL", "analog_dll.deflate", dir.join("LeonidaFPV").join("analog.dll")),
+            ("PAYLOAD_FPVHOST_DLL", "fpvhost_dll.deflate", dir.join("LeonidaFPV").join("fpvhost.dll")),
+            ("PAYLOAD_LIBFPV_DLL", "libfpv_dll.deflate", dir.join("LeonidaFPV").join("libfpv.dll")),
+            ("PAYLOAD_MOD_DLL", "mod_dll.deflate", dir.join("LeonidaFPV").join("mods").join("leonida_fpv.dll")),
+            ("PAYLOAD_MOD_TOML", "mod_toml.deflate", dir.join("LeonidaFPV").join("mods").join("leonida_fpv.toml")),
+        ]
+    } else {
+        [
+            ("PAYLOAD_LOADER_DLL", "loader_dll.deflate", repo_root.join("loader/target/release/LeonidaFPV.dll")),
+            ("PAYLOAD_ANALOG_DLL", "analog_dll.deflate", repo_root.join("build/fpvhost/analog.dll")),
+            ("PAYLOAD_FPVHOST_DLL", "fpvhost_dll.deflate", repo_root.join("build/fpvhost/fpvhost.dll")),
+            ("PAYLOAD_LIBFPV_DLL", "libfpv_dll.deflate", repo_root.join("build/libfpv/libfpv.dll")),
+            ("PAYLOAD_MOD_DLL", "mod_dll.deflate", repo_root.join("mod/target/x86_64-pc-windows-msvc/release/leonida_fpv.dll")),
+            ("PAYLOAD_MOD_TOML", "mod_toml.deflate", repo_root.join("mod/leonida_fpv.toml")),
+        ]
+    };
+
+    for (env_key, out_name, path) in &files {
+        let abs = fs::canonicalize(path).unwrap_or_else(|e| {
+            panic!(
+                "Missing installer payload file {} ({}): {e}. Build the mod DLLs first.",
+                env_key,
+                path.display()
+            )
+        });
+        println!("cargo:rerun-if-changed={}", abs.display());
+
+        let raw = fs::read(&abs).unwrap_or_else(|e| panic!("Failed to read {}: {e}", abs.display()));
+        let mut encoder = DeflateEncoder::new(Vec::new(), Compression::best());
+        encoder.write_all(&raw).unwrap();
+        let compressed = encoder.finish().unwrap();
+
+        let compressed_path = out_dir.join(out_name);
+        fs::write(&compressed_path, compressed).unwrap();
+        println!("cargo:rustc-env={env_key}={}", compressed_path.display());
+    }
+
+    println!("cargo:rerun-if-env-changed=LEONIDA_PAYLOAD_DIR");
+
+    // Embed Saira & Saira Condensed fonts from mod/movie/ so the installer matches the in-game menu.
+    let font_dir = repo_root.join("mod").join("movie");
+    let fonts = [
+        ("FONT_SAIRA_COND_BOLD", "SairaCondensed-Bold.ttf"),
+        ("FONT_SAIRA_COND_SEMI", "SairaCondensed-SemiBold.ttf"),
+        ("FONT_SAIRA_REG", "Saira-Regular.ttf"),
+        ("FONT_SAIRA_SEMI", "Saira-SemiBold.ttf"),
+    ];
+    for (env_key, filename) in fonts {
+        let abs = fs::canonicalize(font_dir.join(filename))
+            .unwrap_or_else(|e| panic!("Missing font {filename}: {e}"));
+        println!("cargo:rustc-env={env_key}={}", abs.display());
+        println!("cargo:rerun-if-changed={}", abs.display());
+    }
+
+    // Embed Windows manifest (Common Controls v6 + PerMonitorV2 DPI + asInvoker).
+    let manifest_path = out_dir.join("LeonidaFPV-Setup.manifest");
+    let manifest_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <assemblyIdentity version="1.0.0.0" processorArchitecture="amd64" name="LeonidaFPV.Setup" type="win32"/>
+  <description>LeonidaFPV Mod Installer</description>
+  <dependency>
+    <dependentAssembly>
+      <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/>
+    </dependentAssembly>
+  </dependency>
+  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
+    <security>
+      <requestedPrivileges>
+        <requestedExecutionLevel level="asInvoker" uiAccess="false"/>
+      </requestedPrivileges>
+    </security>
+  </trustInfo>
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings>
+      <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/pm</dpiAware>
+      <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2</dpiAwareness>
+    </windowsSettings>
+  </application>
+</assembly>
+"#;
+    fs::write(&manifest_path, manifest_xml).unwrap();
+
+    if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        println!("cargo:rustc-link-arg=/MANIFEST:EMBED");
+        println!(
+            "cargo:rustc-link-arg=/MANIFESTINPUT:{}",
+            manifest_path.display()
+        );
+
+        // Compile and link the application icon resource (assets/installer.rc -> LeonidaFPV-Setup.ico).
+        let rc_file = manifest_dir.join("assets").join("installer.rc");
+        let ico_file = manifest_dir.join("assets").join("LeonidaFPV-Setup.ico");
+        println!("cargo:rerun-if-changed={}", rc_file.display());
+        println!("cargo:rerun-if-changed={}", ico_file.display());
+
+        let res_file = out_dir.join("installer.res");
+        if let Some(rc_exe) = find_rc_exe() {
+            let status = std::process::Command::new(&rc_exe)
+                .arg("/nologo")
+                .arg("/fo")
+                .arg(&res_file)
+                .arg(&rc_file)
+                .status()
+                .expect("failed to invoke rc.exe");
+            if !status.success() {
+                panic!("rc.exe failed to compile {}", rc_file.display());
+            }
+            println!("cargo:rustc-link-arg={}", res_file.display());
+        } else {
+            println!("cargo:warning=rc.exe not found; skipping .exe icon resource");
+        }
+    }
+}
+
+fn find_rc_exe() -> Option<PathBuf> {
+    if let Ok(path_var) = env::var("PATH") {
+        for dir in env::split_paths(&path_var) {
+            let cand = dir.join("rc.exe");
+            if cand.is_file() {
+                return Some(cand);
+            }
+        }
+    }
+    let kits = PathBuf::from(r"C:\Program Files (x86)\Windows Kits\10\bin");
+    if let Ok(entries) = fs::read_dir(&kits) {
+        let mut versions: Vec<PathBuf> = entries
+            .filter_map(|e| e.ok().map(|e| e.path().join("x64").join("rc.exe")))
+            .filter(|p| p.is_file())
+            .collect();
+        versions.sort();
+        if let Some(latest) = versions.pop() {
+            return Some(latest);
+        }
+    }
+    None
+}

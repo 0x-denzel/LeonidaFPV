@@ -28,8 +28,8 @@ pub fn install() {
     // SAFETY: game build 1.0.2.1 (the loader links only into it); the SDK checks that the site is
     // still a call of the stock getter, and the replacement has the getter's signature.
     match unsafe { hooks::redirect_with_tail_jumps(hooks::game_base(), SUPPORTED.size_of_image as usize, &[site], &[]) } {
-        Ok(status) => zrox::log!("larp-fpv: listener hook {status:?}"),
-        Err(e) => zrox::log!("larp-fpv: listener hook unavailable ({e}); the game is heard from the drone"),
+        Ok(status) => zrox::log!("leonidafpv: listener hook {status:?}"),
+        Err(e) => zrox::log!("leonidafpv: listener hook unavailable ({e}); the game is heard from the drone"),
     }
 }
 

@@ -1,4 +1,4 @@
-//! War mode (F4 > War mode, larpfpv.ini war_mode): fpvhost flies the war drone only (a 7" made 25%
+//! War mode (F4 > War mode, leonidafpv.ini war_mode): fpvhost flies the war drone only (a 7" made 25%
 //! heavier), and it explodes when it hits a vehicle or a person. A cinematic camera then shows the
 //! blast for a few seconds before the view goes back to the character; F2 takes off a new drone.
 //!
@@ -35,7 +35,7 @@ struct Shielded {
     ragdoll: bool,
 }
 
-/// `[mod]` settings `war_*` in larp_fpv.toml.
+/// `[mod]` settings `war_*` in leonida_fpv.toml.
 #[derive(Clone, Copy, Debug)]
 struct Tuning {
     /// `war_explosion`: the kind of explosion, an index into the game's explosion table.
@@ -129,23 +129,23 @@ pub fn configure(module: &mut Mod) {
     if let Some(s) = text("war_explosion") {
         match s.parse::<u32>() {
             Ok(k) if k <= 255 => t.kind = k,
-            _ => zrox::log!("larp-fpv: [mod] war_explosion = {s} is not 0 to 255; using {}", t.kind),
+            _ => zrox::log!("leonidafpv: [mod] war_explosion = {s} is not 0 to 255; using {}", t.kind),
         }
     }
     if let Some(s) = text("war_min_speed") {
         match s.parse::<f32>() {
             Ok(v) if v.is_finite() && v >= 0.0 => t.min_speed = v,
-            _ => zrox::log!("larp-fpv: [mod] war_min_speed = {s} is not a number; using {}", t.min_speed),
+            _ => zrox::log!("leonidafpv: [mod] war_min_speed = {s} is not a number; using {}", t.min_speed),
         }
     }
     if let Some(s) = text("war_camera_ms") {
         match s.parse::<u64>() {
             Ok(v) => t.camera_ms = v.min(30_000),
-            _ => zrox::log!("larp-fpv: [mod] war_camera_ms = {s} is not a whole number; using {}", t.camera_ms),
+            _ => zrox::log!("leonidafpv: [mod] war_camera_ms = {s} is not a whole number; using {}", t.camera_ms),
         }
     }
     zrox::log!(
-        "larp-fpv: war mode settings: explosion kind {}, from {:.1} m/s, camera {} ms",
+        "leonidafpv: war mode settings: explosion kind {}, from {:.1} m/s, camera {} ms",
         t.kind, t.min_speed, t.camera_ms
     );
 }
@@ -213,7 +213,7 @@ pub fn hit(game: &Game<'_>, at: Vec3, velocity: Vec3, rotation: [f32; 4], armed:
     }).filter(|c| !animal(game, s, c));
     if let Some(c) = front_now.or(front_last).or(front_knock) {
         zrox::log!(
-            "larp-fpv: war mode: the front trigger touched {} at {:.1} m/s{}",
+            "leonidafpv: war mode: the front trigger touched {} at {:.1} m/s{}",
             what(c.kind), (incoming - c.velocity).length(),
             if front_now.is_none() { " (knocked off its path)" } else { "" }
         );
@@ -234,7 +234,7 @@ pub fn hit(game: &Game<'_>, at: Vec3, velocity: Vec3, rotation: [f32; 4], armed:
         return None;
     }
     zrox::log!(
-        "larp-fpv: war mode: the drone hit {} ({:#x}) at {:.1} m/s{}",
+        "leonidafpv: war mode: the drone hit {} ({:#x}) at {:.1} m/s{}",
         what(c.kind), c.address, speed,
         if touching.is_none() { " (knocked off its path)" } else { "" }
     );
@@ -254,7 +254,7 @@ fn animal(game: &Game<'_>, s: &mut State, c: &Contact) -> bool {
     let is = c.kind == Touched::Ped && c.handle.is_some_and(|h| is_human(game, h) == Some(false));
     if is && s.last_animal != c.address {
         s.last_animal = c.address;
-        zrox::log!("larp-fpv: war mode: the drone met an animal ({:#x}); no explosion", c.address);
+        zrox::log!("leonidafpv: war mode: the drone met an animal ({:#x}); no explosion", c.address);
     }
     is
 }
@@ -276,8 +276,8 @@ pub fn detonate(game: &Game<'_>, at: Vec3, incoming: Vec3) {
     let t = s.tuning;
     shield_animals(game, s, at);
     match game.add_explosion(at, t.kind, 1.0, true, false, 1.0) {
-        Ok(()) => zrox::log!("larp-fpv: war mode: explosion (kind {}) at ({:.1}, {:.1}, {:.1})", t.kind, at.x, at.y, at.z),
-        Err(e) => zrox::log!("larp-fpv: war mode: no explosion: {e}"),
+        Ok(()) => zrox::log!("leonidafpv: war mode: explosion (kind {}) at ({:.1}, {:.1}, {:.1})", t.kind, at.x, at.y, at.z),
+        Err(e) => zrox::log!("leonidafpv: war mode: no explosion: {e}"),
     }
     // Stream the world around the blast while the camera looks at it.
     let _ = game.set_streaming_focus(Some(at), 2500);
@@ -304,18 +304,18 @@ pub fn detonate(game: &Game<'_>, at: Vec3, incoming: Vec3) {
     let camera = match game.create_camera(from, Rotation::default(), CAM_FOV) {
         Ok(c) => c,
         Err(e) => {
-            zrox::log!("larp-fpv: war mode: no cinematic camera: {e}");
+            zrox::log!("leonidafpv: war mode: no cinematic camera: {e}");
             return;
         }
     };
     let _ = camera.look_at(from, at);
     if let Err(e) = game.render_cameras(&camera, 0) {
-        zrox::log!("larp-fpv: war mode: the cinematic camera did not show: {e}");
+        zrox::log!("leonidafpv: war mode: the cinematic camera did not show: {e}");
         camera.destroy();
         return;
     }
     crate::camera_guard::begin(game.now_ms() + 1500);
-    zrox::log!("larp-fpv: war mode: cinematic camera {:.1} m from the blast for {} ms", distance, t.camera_ms);
+    zrox::log!("leonidafpv: war mode: cinematic camera {:.1} m from the blast for {} ms", distance, t.camera_ms);
     s.cinematic = Some(Cinematic { camera, blast: at, angle, distance, height: CAM_UP, started: game.now_ms() });
 }
 
@@ -355,7 +355,7 @@ fn shield_animals(game: &Game<'_>, s: &mut State, at: Vec3) {
     }
     s.shield_until = game.now_ms() + SHIELD_MS;
     if count > 0 {
-        zrox::log!("larp-fpv: war mode: {count} animal(s) within {SHIELD_RADIUS_M:.0} m kept from the blast");
+        zrox::log!("leonidafpv: war mode: {count} animal(s) within {SHIELD_RADIUS_M:.0} m kept from the blast");
     }
 }
 
@@ -372,7 +372,7 @@ fn unshield(game: &Game<'_>, s: &mut State) {
             let _ = p.set_can_ragdoll(a.ragdoll);
         }
     }
-    zrox::log!("larp-fpv: war mode: animals back to normal");
+    zrox::log!("leonidafpv: war mode: animals back to normal");
 }
 
 /// The mod unloads: the camera back, the animals as they were.
@@ -415,7 +415,7 @@ pub fn end(game: &Game<'_>) {
         c.camera.destroy();
     }
     let _ = game.set_streaming_focus(None, 0);
-    zrox::log!("larp-fpv: war mode: camera back to the character");
+    zrox::log!("leonidafpv: war mode: camera back to the character");
 }
 
 fn place(blast: Vec3, angle: f32, distance: f32, height: f32) -> Vec3 {

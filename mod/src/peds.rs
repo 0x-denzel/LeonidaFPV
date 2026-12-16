@@ -11,7 +11,7 @@
 //!
 //! The damage follows the impact energy, `0.5 * mass * speed^2` with the speed of the drone
 //! relative to the person: a share of the person's health of `scale * energy^exponent` percent,
-//! capped. Every number is a `[mod]` setting in larp_fpv.toml (see `Tuning`).
+//! capped. Every number is a `[mod]` setting in leonida_fpv.toml (see `Tuning`).
 
 use alloc::vec::Vec;
 use core::cell::UnsafeCell;
@@ -22,7 +22,7 @@ use zrox::{heading_of, DeathState, EntityKind, Game, Gait, Mod, ScriptHandle, Ta
 
 use crate::preset::{self, Quad};
 
-/// What the drone does to people; `[mod]` settings `peds_*` in larp_fpv.toml.
+/// What the drone does to people; `[mod]` settings `peds_*` in leonida_fpv.toml.
 #[derive(Clone, Copy, Debug)]
 pub struct Tuning {
     /// `peds`: the whole feature on or off.
@@ -212,13 +212,13 @@ fn state() -> &'static mut State {
 
 /// Reads the `peds_*` settings.
 pub fn configure(module: &mut Mod) {
-    zrox::log!("larp-fpv: pedestrians: release inactive routes, running limited to 5-inch and larger");
+    zrox::log!("leonidafpv: pedestrians: release inactive routes, running limited to 5-inch and larger");
     let mut t = Tuning::DEFAULT;
     let f = |m: &Mod, key: &str, v: &mut f32| {
         if let Some(s) = m.setting(key) {
             match s.trim().trim_matches('"').parse::<f32>() {
                 Ok(x) if x.is_finite() && x >= 0.0 => *v = x,
-                _ => zrox::log!("larp-fpv: [mod] {key} = {s} is not a number; using {v}"),
+                _ => zrox::log!("leonidafpv: [mod] {key} = {s} is not a number; using {v}"),
             }
         }
     };
@@ -226,7 +226,7 @@ pub fn configure(module: &mut Mod) {
         if let Some(s) = m.setting(key) {
             match s.trim().trim_matches('"').parse::<u64>() {
                 Ok(x) => *v = x,
-                _ => zrox::log!("larp-fpv: [mod] {key} = {s} is not a whole number; using {v}"),
+                _ => zrox::log!("leonidafpv: [mod] {key} = {s} is not a whole number; using {v}"),
             }
         }
     };
@@ -258,11 +258,11 @@ pub fn configure(module: &mut Mod) {
     ms(module, "peds_hit_cooldown_ms", &mut t.hit_cooldown_ms);
     t.max_damage_pct = t.max_damage_pct.min(100.0);
     zrox::log!(
-        "larp-fpv: pedestrians escape: from {:.1} m/s passes, the {}th pass in {} ms, {:.0} m around someone hurt; run {:.0} m or {} ms",
+        "leonidafpv: pedestrians escape: from {:.1} m/s passes, the {}th pass in {} ms, {:.0} m around someone hurt; run {:.0} m or {} ms",
         t.escape_speed, t.escape_buzzes, t.escape_buzz_window_ms, t.escape_witness, t.escape_distance, t.escape_ms
     );
     zrox::log!(
-        "larp-fpv: pedestrians {}: look {:.0} m, step away under {:.1} m, damage {}% x E^{} (from {} J, at most {}%), knock-over from {} g and {} J (push {}), hit cooldown {} ms",
+        "leonidafpv: pedestrians {}: look {:.0} m, step away under {:.1} m, damage {}% x E^{} (from {} J, at most {}%), knock-over from {} g and {} J (push {}), hit cooldown {} ms",
         if t.enabled { "react" } else { "off" },
         t.look_range, t.close_pass, t.damage_scale, t.damage_exponent, t.min_energy, t.max_damage_pct,
         t.ragdoll_min_mass_g, t.ragdoll_min_energy, t.ragdoll_push, t.hit_cooldown_ms
@@ -309,7 +309,7 @@ pub fn update(game: &Game<'_>, drone: Option<(Vec3, Vec3)>, reactions: Option<bo
         if !on {
             release_reactions(game, s, game.now_ms());
         }
-        zrox::log!("larp-fpv: NPC reactions {}", if on { "on" } else { "off" });
+        zrox::log!("leonidafpv: NPC reactions {}", if on { "on" } else { "off" });
     }
     if !s.tuning.enabled {
         return;
@@ -341,8 +341,8 @@ pub fn update(game: &Game<'_>, drone: Option<(Vec3, Vec3)>, reactions: Option<bo
             s.quad_stamp = stamp;
             let quad = preset::current();
             match &quad {
-                Some(q) => zrox::log!("larp-fpv: pedestrians: the drone is \"{}\", {:.0} g", q.name, q.mass * 1000.0),
-                None => zrox::log!("larp-fpv: pedestrians: could not read libfpv's preset; taking the drone as 500 g"),
+                Some(q) => zrox::log!("leonidafpv: pedestrians: the drone is \"{}\", {:.0} g", q.name, q.mass * 1000.0),
+                None => zrox::log!("leonidafpv: pedestrians: could not read libfpv's preset; taking the drone as 500 g"),
             }
             s.quad = quad;
         }
@@ -450,7 +450,7 @@ pub fn update(game: &Game<'_>, drone: Option<(Vec3, Vec3)>, reactions: Option<bo
                 let after = p.health().unwrap_or(before);
                 let dstate = p.death_state().unwrap_or(DeathState::Alive);
                 zrox::log!(
-                    "larp-fpv: ped hit: ped {:#x}/{}, drone \"{}\" {:.0} g, impact {:.1} m/s ({:.0} km/h), energy {:.1} J, damage {} HP ({:.2}% of {}), health {} -> {}, knocked over {}, now {:?}",
+                    "leonidafpv: ped hit: ped {:#x}/{}, drone \"{}\" {:.0} g, impact {:.1} m/s ({:.0} km/h), energy {:.1} J, damage {} HP ({:.2}% of {}), health {} -> {}, knocked over {}, now {:?}",
                     e.address(), e.slot(), quad.name, quad.mass * 1000.0,
                     speed, speed * 3.6, energy, hp, pct, max, before, after, if knock { "yes" } else { "no" }, dstate
                 );
@@ -501,7 +501,7 @@ pub fn update(game: &Game<'_>, drone: Option<(Vec3, Vec3)>, reactions: Option<bo
             continue;
         }
         if close && now >= s.people[i].next_walk {
-            zrox::log!("larp-fpv: ped {:#x}/{} steps away from the drone ({:.1} m, {:.1} m/s)", e.address(), e.slot(), dist, passing);
+            zrox::log!("leonidafpv: ped {:#x}/{} steps away from the drone ({:.1} m, {:.1} m/s)", e.address(), e.slot(), dist, passing);
             let gait = if large && passing > 6.0 { Gait::Run } else { Gait::Walk };
             walk_away(game, s, i, &p, pos, at, velocity, gait, now);
             continue;
@@ -526,7 +526,7 @@ pub fn update(game: &Game<'_>, drone: Option<(Vec3, Vec3)>, reactions: Option<bo
     }
     if s.looks > 0 && now >= s.next_summary {
         s.next_summary = now + 10_000;
-        zrox::log!("larp-fpv: {} people turned to look at the drone", s.looks);
+        zrox::log!("leonidafpv: {} people turned to look at the drone", s.looks);
         s.looks = 0;
     }
 }
@@ -621,7 +621,7 @@ fn set_off(game: &Game<'_>, s: &mut State, i: usize, p: &zrox::Ped<'_>, pos: Vec
         Ok(task) => {
             person.walking = Some((task, until));
             zrox::log!(
-                "larp-fpv: ped {:#x}/{} heads {:.0} m off{}",
+                "leonidafpv: ped {:#x}/{} heads {:.0} m off{}",
                 person.address, person.slot, Vec3::new(target.x - pos.x, target.y - pos.y, 0.0).length(),
                 if walkable { "" } else { " (no walkable ground found: straight away)" }
             );
@@ -629,7 +629,7 @@ fn set_off(game: &Game<'_>, s: &mut State, i: usize, p: &zrox::Ped<'_>, pos: Vec
         }
         Err(e) => {
             person.escaping = false;
-            zrox::log!("larp-fpv: ped {:#x}/{}: no go-to task ({e:?})", person.address, person.slot);
+            zrox::log!("leonidafpv: ped {:#x}/{}: no go-to task ({e:?})", person.address, person.slot);
             false
         }
     }
@@ -676,7 +676,7 @@ fn escape(game: &Game<'_>, s: &mut State, i: usize, p: &zrox::Ped<'_>, pos: Vec3
     person.next_walk = now + t.escape_ms + t.walk_cooldown_ms;
     person.next_look = now + t.escape_ms + 2000;
     person.next_escape = now + t.escape_ms + t.walk_cooldown_ms;
-    zrox::log!("larp-fpv: ped {:#x}/{} runs out of the area ({why})", person.address, person.slot);
+    zrox::log!("leonidafpv: ped {:#x}/{} runs out of the area ({why})", person.address, person.slot);
     let leg = ESCAPE_LEG_M.min(t.escape_distance);
     if !set_off(game, s, i, p, pos, drone, Vec3::new(1.0, 0.0, 0.0), leg, Gait::Sprint, now + t.escape_ms, now, None) {
         s.people[i].escaping = false;
@@ -704,7 +704,7 @@ fn tend(game: &Game<'_>, s: &mut State, i: usize, p: &zrox::Ped<'_>, now: u64) {
     if !status.is_active() {
         person.walking = None;
         person.escaping = false;
-        zrox::log!("larp-fpv: P1 released route {:#x}/{} after {} ms ({:?})",
+        zrox::log!("leonidafpv: P1 released route {:#x}/{} after {} ms ({:?})",
             person.address, person.slot, now.saturating_sub(person.leg_started), status);
         return;
     }
@@ -724,7 +724,7 @@ fn tend(game: &Game<'_>, s: &mut State, i: usize, p: &zrox::Ped<'_>, now: u64) {
             person.restarts += 1;
             let failed = person.target;
             zrox::log!(
-                "larp-fpv: ped {:#x}/{} got stuck running off; another way ({})",
+                "leonidafpv: ped {:#x}/{} got stuck running off; another way ({})",
                 person.address, person.slot, person.restarts
             );
             set_off(game, s, i, p, pos, from, Vec3::new(1.0, 0.0, 0.0), leg, Gait::Sprint, until, now, Some(failed));
@@ -736,7 +736,7 @@ fn tend(game: &Game<'_>, s: &mut State, i: usize, p: &zrox::Ped<'_>, now: u64) {
         person.walking = None;
         person.escaping = false;
         zrox::log!(
-            "larp-fpv: ped {:#x}/{} done getting away ({}): {:.1} m from the start in {} ms",
+            "leonidafpv: ped {:#x}/{} done getting away ({}): {:.1} m from the start in {} ms",
             person.address, person.slot,
             if far { "far enough" } else if time_up { "time up" } else if arrived { "reached the spot" } else { "no headway" },
             flat(pos - person.started.1).length(), now.saturating_sub(person.started.0)
@@ -776,13 +776,13 @@ fn housekeeping(game: &Game<'_>, s: &mut State, now: u64) {
                 let fell = ped.and_then(|p| p.handle().ok()).and_then(|h| is_ragdoll(game, h)) == Some(true);
                 if let (true, Some(p)) = (fell, ped) {
                     let _ = p.apply_force(Force::Impulse, push, Vec3::ZERO, false);
-                    zrox::log!("larp-fpv: ped {:#x}/{} fell after {} ms, shove {:.0}", person.address, person.slot, now - asked, push.length());
+                    zrox::log!("leonidafpv: ped {:#x}/{} fell after {} ms, shove {:.0}", person.address, person.slot, now - asked, push.length());
                     person.knock = None;
                 } else if ped.is_none() {
-                    zrox::log!("larp-fpv: ped {:#x}/{} gone before the fall, no shove", person.address, person.slot);
+                    zrox::log!("leonidafpv: ped {:#x}/{} gone before the fall, no shove", person.address, person.slot);
                     person.knock = None;
                 } else if now.saturating_sub(asked) >= KNOCK_WAIT_MS {
-                    zrox::log!("larp-fpv: ped {:#x}/{} did not fall within {} ms, no shove", person.address, person.slot, KNOCK_WAIT_MS);
+                    zrox::log!("leonidafpv: ped {:#x}/{} did not fall within {} ms, no shove", person.address, person.slot, KNOCK_WAIT_MS);
                     person.knock = None;
                 }
             }

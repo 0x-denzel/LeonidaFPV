@@ -95,12 +95,12 @@ fn submit(game: &Game<'_>, s: &mut State, ped: &zrox::Ped<'_>, op: Op, items: &[
         s.last = Some((op, r.is_ok()));
         let me = game.player().ok();
         let goggles = me.as_ref().map(|p| p.is_wearing(GOGGLES));
-        zrox::log!("larp-fpv: gear: {op:?} done: {r:?}, goggles {goggles:?}");
+        zrox::log!("leonidafpv: gear: {op:?} done: {r:?}, goggles {goggles:?}");
         // Recorded again whenever the capture changed (other clothes), so later put-ons match exactly.
         let base = s.worn.as_ref().map(|w| &w.captured);
         if op == Op::PutOn && goggles == Some(Ok(true)) && s.on.as_ref().map(|(b, _)| b) != base {
             if let (Some(w), Some(now)) = (s.worn.as_ref(), me.as_ref().and_then(|p| wearing(game, p))) {
-                zrox::log!("larp-fpv: gear: worn with the goggles: {} items (kept for later put-ons)", now.len());
+                zrox::log!("leonidafpv: gear: worn with the goggles: {} items (kept for later put-ons)", now.len());
                 s.on = Some((w.captured.clone(), now));
             }
         }
@@ -111,7 +111,7 @@ fn submit(game: &Game<'_>, s: &mut State, ped: &zrox::Ped<'_>, op: Op, items: &[
         o.release(game);
         r
     });
-    zrox::log!("larp-fpv: gear: {op:?} submitted: {r:?}");
+    zrox::log!("leonidafpv: gear: {op:?} submitted: {r:?}");
     if r.is_ok() {
         s.busy = Some(op);
     }
@@ -145,7 +145,7 @@ pub fn tick(game: &Game<'_>, want: bool, paused: bool, tracking: bool) {
     if want {
         if s.worn.is_none() {
             let (Some(captured), Ok(h)) = (wearing(game, &me), me.handle()) else { return };
-            zrox::log!("larp-fpv: gear: captured the outfit: {} items, sum {:#x}", captured.len(), checksum(&captured));
+            zrox::log!("leonidafpv: gear: captured the outfit: {} items, sum {:#x}", captured.len(), checksum(&captured));
             s.worn = Some(Worn { ped: h, addr: me.address(), captured });
         }
         let Some(w) = s.worn.as_ref() else { return };
@@ -156,7 +156,7 @@ pub fn tick(game: &Game<'_>, want: bool, paused: bool, tracking: bool) {
         if s.tries >= TRIES {
             if !s.gave_up {
                 s.gave_up = true;
-                zrox::log!("larp-fpv: gear: FAILED to put the goggles on after {TRIES} tries");
+                zrox::log!("leonidafpv: gear: FAILED to put the goggles on after {TRIES} tries");
             }
             return;
         }
@@ -176,14 +176,14 @@ pub fn tick(game: &Game<'_>, want: bool, paused: bool, tracking: bool) {
     let Some(w) = s.worn.as_ref() else { return };
     let ped = game.ped_from_handle(w.ped).filter(|p| p.address() == w.addr);
     let Some(ped) = ped else {
-        zrox::log!("larp-fpv: gear: the dressed ped is gone; captured outfit released");
+        zrox::log!("leonidafpv: gear: the dressed ped is gone; captured outfit released");
         s.worn = None;
         return;
     };
     if s.last == Some((Op::Restore, true)) {
         let now = wearing(game, &ped);
         zrox::log!(
-            "larp-fpv: gear: released: equal {}, {} items",
+            "leonidafpv: gear: released: equal {}, {} items",
             now.as_ref() == Some(&w.captured),
             now.as_ref().map_or(0, |v| v.len())
         );
@@ -195,7 +195,7 @@ pub fn tick(game: &Game<'_>, want: bool, paused: bool, tracking: bool) {
     } else if !s.gave_up {
         s.gave_up = true;
         // The capture is kept: the next flight's restore still has the cap.
-        zrox::log!("larp-fpv: gear: FAILED to restore the outfit after {TRIES} tries; captured outfit kept; goggles stripped as a last resort: {:?}", ped.take_off(GOGGLES));
+        zrox::log!("leonidafpv: gear: FAILED to restore the outfit after {TRIES} tries; captured outfit kept; goggles stripped as a last resort: {:?}", ped.take_off(GOGGLES));
     }
 }
 

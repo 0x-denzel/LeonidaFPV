@@ -29,6 +29,11 @@ pub struct Frame<'a> {
     pub video: Option<f32>,
     /// The analog signal per line, from libfpv.
     pub signal: Option<Signal<'a>>,
+    /// Live gimbal stick overlay [roll, pitch, throttle, yaw] in -1..1.
+    pub sticks: Option<[f32; 4]>,
+    pub crosshair: bool,
+    pub nav: Option<String>,
+    pub trick: Option<String>,
     pub menu: Option<View>,
 }
 
@@ -49,6 +54,10 @@ struct State {
     digital: Option<(bool, bool)>,
     props: Option<String>,
     rpm: Option<[i32; 4]>,
+    sticks: Option<[i32; 4]>,
+    crosshair: Option<bool>,
+    nav: Option<String>,
+    trick: Option<String>,
     video: i32,
     signal: i32,
     menu: Option<(String, i32, String)>,
@@ -57,6 +66,7 @@ struct State {
     logged: bool,
     grid_logs: u32,
     rpm_logs: u32,
+    menu_err_logs: u32,
 }
 
 struct Slot(UnsafeCell<State>);
@@ -69,6 +79,10 @@ static STATE: Slot = Slot(UnsafeCell::new(State {
     digital: None,
     props: None,
     rpm: None,
+    sticks: None,
+    crosshair: None,
+    nav: None,
+    trick: None,
     video: -2,
     signal: -2,
     menu: None,
@@ -77,6 +91,7 @@ static STATE: Slot = Slot(UnsafeCell::new(State {
     logged: false,
     grid_logs: 0,
     rpm_logs: 0,
+    menu_err_logs: 0,
 }));
 
 fn state() -> &'static mut State {
@@ -90,7 +105,7 @@ pub fn load(game: &Game<'_>) {
     if s.movie.is_none() {
         match game.load_movie(MOVIE) {
             Ok(m) => s.movie = Some(m),
-            Err(e) => zrox::log!("larp-fpv: the overlay movie did not load: {e}"),
+            Err(e) => zrox::log!("leonidafpv: the overlay movie did not load: {e}"),
         }
     }
 }
@@ -106,6 +121,10 @@ fn forget(s: &mut State) {
     s.digital = None;
     s.props = None;
     s.rpm = None;
+    s.sticks = None;
+    s.crosshair = None;
+    s.nav = None;
+    s.trick = None;
     s.video = -2;
     s.signal = -2;
     s.menu = None;
@@ -115,12 +134,16 @@ pub fn update(game: &Game<'_>, f: Frame<'_>) {
     let s = state();
     let Some(movie) = s.movie.as_mut() else { return };
     let notice = game.now_ms() < s.notice_until;
-    let visible = notice || f.simple.is_some() || f.grid.is_some() || f.props.is_some() || f.video.is_some() || f.menu.is_some();
+    let visible = notice || f.simple.is_some() || f.grid.is_some() || f.props.is_some() || f.video.is_some() || f.sticks.is_some() || f.crosshair || f.nav.is_some() || f.trick.is_some() || f.menu.is_some();
     if !visible {
         if s.shown {
             let _ = movie.call(game, "root.fpv_osd", &[MovieArg::Bool(false), MovieArg::Str(""), MovieArg::Str(""), MovieArg::Str("")]);
             let _ = movie.call(game, "root.fpv_grid", &[MovieArg::Bool(false), MovieArg::Int(16), MovieArg::Str("")]);
             let _ = movie.call(game, "root.fpv_props", &[MovieArg::Bool(false), MovieArg::Str("")]);
+            let _ = movie.call(game, "root.fpv_props", &[MovieArg::Bool(false), MovieArg::Str("sticks:off")]);
+            let _ = movie.call(game, "root.fpv_props", &[MovieArg::Bool(false), MovieArg::Str("crosshair:off")]);
+            let _ = movie.call(game, "root.fpv_props", &[MovieArg::Bool(false), MovieArg::Str("nav:off")]);
+            let _ = movie.call(game, "root.fpv_props", &[MovieArg::Bool(false), MovieArg::Str("trick:off")]);
             let _ = movie.call(game, "root.fpv_video", &[MovieArg::Bool(false), MovieArg::Num(0.0)]);
             let _ = movie.call(game, "root.fpv_signal", &[MovieArg::Int(0), MovieArg::Int(0), MovieArg::Num(0.0), MovieArg::Str("")]);
             let _ = movie.call(game, "root.fpv_menu", &[MovieArg::Bool(false), MovieArg::Str(""), MovieArg::Int(-1), MovieArg::Str("")]);
@@ -137,7 +160,7 @@ pub fn update(game: &Game<'_>, f: Frame<'_>) {
             }
             Err(Error::NotReady) => return,
             Err(e) => {
-                zrox::log!("larp-fpv: the overlay could not be shown: {e}");
+                zrox::log!("leonidafpv: the overlay could not be shown: {e}");
                 return;
             }
         }
@@ -150,7 +173,7 @@ pub fn update(game: &Game<'_>, f: Frame<'_>) {
     if s.digital != Some((f.digital, f.wide)) {
         let r = movie.call(game, "root.fpv_style", &[MovieArg::Bool(f.digital), MovieArg::Bool(f.wide)]);
         if !s.logged || r.is_err() {
-            zrox::log!("larp-fpv: overlay shown, the movie's stage: {r:?}");
+            zrox::log!("leonidafpv: overlay shown, the movie's stage: {r:?}");
             s.logged = r.is_ok();
         }
         // a call the movie couldn't take yet (it starts a frame after it is shown) is sent again
@@ -179,7 +202,7 @@ pub fn update(game: &Game<'_>, f: Frame<'_>) {
                 }
                 let r = movie.call(game, "root.fpv_grid", &[MovieArg::Bool(true), MovieArg::Int(rows as i32), MovieArg::Str(&hex)]);
                 if s.grid_logs < 3 || s.grid_logs % 500 == 0 {
-                    zrox::log!("larp-fpv: Betaflight OSD sent ({rows} rows): {r:?}");
+                    zrox::log!("leonidafpv: Betaflight OSD sent ({rows} rows): {r:?}");
                 }
                 s.grid_logs += 1;
                 if r.is_ok() {
@@ -199,7 +222,7 @@ pub fn update(game: &Game<'_>, f: Frame<'_>) {
     let geometry = f.props.map(|(p, kind)| props_text(p, kind));
     if geometry != s.props {
         let r = movie.call(game, "root.fpv_props", &[MovieArg::Bool(geometry.is_some()), MovieArg::Str(geometry.as_deref().unwrap_or(""))]);
-        zrox::log!("larp-fpv: props sent ({}): {r:?}", geometry.as_deref().unwrap_or("off"));
+        zrox::log!("leonidafpv: props sent ({}): {r:?}", geometry.as_deref().unwrap_or("off"));
         if r.is_ok() {
             s.props = geometry;
             s.rpm = None;
@@ -212,12 +235,54 @@ pub fn update(game: &Game<'_>, f: Frame<'_>) {
             let text = format!("rpm:{},{},{},{}", rpm[0] * 20, rpm[1] * 20, rpm[2] * 20, rpm[3] * 20);
             let res = movie.call(game, "root.fpv_props", &[MovieArg::Bool(true), MovieArg::Str(&text)]);
             if s.rpm_logs < 5 || res.is_err() && s.rpm_logs % 200 == 0 {
-                zrox::log!("larp-fpv: prop rpm {rpm:?} x20: {res:?}");
+                zrox::log!("leonidafpv: prop rpm {rpm:?} x20: {res:?}");
             }
             s.rpm_logs += 1;
             if res.is_ok() {
                 s.rpm = Some(rpm);
             }
+        }
+    }
+
+    let next_sticks = f.sticks.map(|ax| {
+        ax.map(|v| {
+            let s = (v.clamp(-1.0, 1.0) * 50.0 + if v >= 0.0 { 0.5 } else { -0.5 }) as i32;
+            s.clamp(-50, 50)
+        })
+    });
+    if next_sticks != s.sticks {
+        let res = match next_sticks {
+            Some(q) => {
+                let text = format!("sticks:on,{:.2},{:.2},{:.2},{:.2}", q[0] as f32 / 50.0, q[1] as f32 / 50.0, q[2] as f32 / 50.0, q[3] as f32 / 50.0);
+                movie.call(game, "root.fpv_props", &[MovieArg::Bool(true), MovieArg::Str(&text)])
+            }
+            None => movie.call(game, "root.fpv_props", &[MovieArg::Bool(false), MovieArg::Str("sticks:off")]),
+        };
+        if res.is_ok() {
+            s.sticks = next_sticks;
+        }
+    }
+
+    if s.crosshair != Some(f.crosshair) {
+        let arg = if f.crosshair { "crosshair:on" } else { "crosshair:off" };
+        if movie.call(game, "root.fpv_props", &[MovieArg::Bool(f.crosshair), MovieArg::Str(arg)]).is_ok() {
+            s.crosshair = Some(f.crosshair);
+        }
+    }
+
+    if f.nav != s.nav {
+        let on = f.nav.is_some();
+        let arg = f.nav.as_deref().unwrap_or("nav:off");
+        if movie.call(game, "root.fpv_props", &[MovieArg::Bool(on), MovieArg::Str(arg)]).is_ok() {
+            s.nav = f.nav;
+        }
+    }
+
+    if f.trick != s.trick {
+        let on = f.trick.is_some();
+        let arg = f.trick.as_deref().unwrap_or("trick:off");
+        if movie.call(game, "root.fpv_props", &[MovieArg::Bool(on), MovieArg::Str(arg)]).is_ok() {
+            s.trick = f.trick;
         }
     }
 
@@ -251,15 +316,35 @@ pub fn update(game: &Game<'_>, f: Frame<'_>) {
 
     let menu_key = f.menu.map(|m| (m.rows, m.selected, m.footer));
     if menu_key != s.menu {
-        match &menu_key {
+        let r = match &menu_key {
             Some((rows, sel, footer)) => {
-                let _ = movie.call(game, "root.fpv_menu", &[MovieArg::Bool(true), MovieArg::Str(rows), MovieArg::Int(*sel), MovieArg::Str(footer)]);
+                movie.call(game, "root.fpv_menu", &[MovieArg::Bool(true), MovieArg::Str(rows), MovieArg::Int(*sel), MovieArg::Str(footer)])
             }
             None => {
-                let _ = movie.call(game, "root.fpv_menu", &[MovieArg::Bool(false), MovieArg::Str(""), MovieArg::Int(-1), MovieArg::Str("")]);
+                movie.call(game, "root.fpv_menu", &[MovieArg::Bool(false), MovieArg::Str(""), MovieArg::Int(-1), MovieArg::Str("")])
+            }
+        };
+        // Retry on the next frame if Scaleform hasn't finished initializing the movie root yet.
+        match &r {
+            Ok(val) => {
+                if menu_key.is_some() && s.menu.is_none() {
+                    zrox::log!("leonidafpv: menu opened: {val:?}");
+                } else if menu_key.is_some() && s.menu_err_logs < 5 {
+                    if let zrox::MovieValue::Str(txt) = val {
+                        if txt.contains("err") {
+                            s.menu_err_logs += 1;
+                            zrox::log!("leonidafpv: menu render diagnostic: {txt}");
+                        }
+                    }
+                }
+                s.menu = menu_key;
+            }
+            Err(_) => {
+                if s.menu.is_none() {
+                    zrox::log!("leonidafpv: fpv_menu call failed: {r:?}");
+                }
             }
         }
-        s.menu = menu_key;
     }
 }
 

@@ -43,6 +43,10 @@ class Overlay extends Sprite {
 	var alt:TextField;
 	var osdOn = false;
 
+	// DJI Goggles 3 / O4 OSD.
+	var dji:DjiOsd;
+	var djiOn = false;
+
 	// Betaflight's OSD.
 	var bfont:Array<Int> = [];
 	var grid:Sprite;
@@ -94,19 +98,85 @@ class Overlay extends Sprite {
 	var fieldParity = 0;
 	var veil:Shape;
 
+	// Live FPV stick overlay ([+] [+] Throttle/Yaw + Pitch/Roll boxes across all OSD modes)
+	var sticks:Shape;
+	var sticksOn:Bool = false;
+	var stAx:Array<Float> = [0.0, 0.0, -1.0, 0.0];
+	// Center FPV aiming crosshair across all OSD modes
+	var crosshair:Shape;
+	var crosshairOn:Bool = false;
+
+	// Direction Radar, In-View Player Marker & RTH badge
+	var navSprite:Sprite;
+	var navGfx:Shape;
+	var navTicksTf:Array<TextField> = [];
+	var navHomeTf:TextField;
+	var navWpTf:TextField;
+	var navPmTf:TextField;
+	var navRthTf:TextField;
+	var navOn:Bool = false;
+	var navRadarOn:Bool = false;
+	var navTopBar:Bool = false;
+	var navHdg:Float = 0.0;
+	var navHomeDeg:Float = 0.0;
+	var navHomeDist:Float = 0.0;
+	var navWpOn:Bool = false;
+	var navWpDeg:Float = 0.0;
+	var navWpDist:Float = 0.0;
+	var navPmOn:Bool = false;
+	var navPmU:Float = 0.5;
+	var navPmV:Float = 0.5;
+	var navPmDist:Float = 0.0;
+	var navRth:Int = 0;
+
+	// Trick combo HUD (Rust tricks.rs Combo::payload; design/combo-system.md)
+	var trickSprite:Sprite;
+	var trickGfx:Shape;
+	var trickComboTf:TextField;
+	var trickMultTf:TextField;
+	var trickChainTf:TextField;
+	var trickScoreTf:TextField;
+	var trickNewTf:TextField;
+	var trickSessionTf:TextField;
+	var trickOn:Bool = false;
+	var trickPhase:Int = 0; // 0 idle, 1 live, 2 bank, 3 bail
+	var trickMult:Int = 0;
+	var trickScore:Int = 0;
+	var trickTimer:Int = 0;
+	var trickChain:String = "";
+	var trickNewest:String = "";
+	var trickFlash:Int = 0;
+	var trickSession:Int = 0;
+	var trickBest:Int = 0;
+	var trickShow:Int = 0;
+	var trickSessionAlpha:Int = 0;
+	var trickOlder:Int = 0;
+	var trickUrl:String = "";
+	var trickTop:Shape;
+	var trickPieces:Array<ComboPiece> = [];
+	var pBannerDim:ComboPiece;
+	var pBanner:ComboPiece;
+	var pCombo:ComboPiece;
+	var pMult:ComboPiece;
+	var pTag:ComboPiece;
+	var pBadge:ComboPiece;
+	var pBrush:ComboPiece;
+	var pCracked:ComboPiece;
+	var pBailed:ComboPiece;
+	var pList:Array<ComboPiece> = [];
+	var trickListTf:Array<TextField> = [];
+	var fViceBold:String;
+	var fViceBody:String;
+	/** Saira ExtraBold Italic: the combo HUD's text leans with its slanted art. */
+	var fViceItalic:String;
+
 	// The menu.
-	var menu:Sprite;
-	var panel:Shape;
-	var title:TextField;
-	var labels:Array<TextField> = [];
-	var values:Array<TextField> = [];
-	var footer:TextField;
-	var hint:TextField;
-	var notice:TextField;
+	var menuPanel:MenuPanel;
 	var menuOn = false;
-	var menuRows:Array<Array<String>> = [];
+	var menuPayload = "";
 	var menuSel = -1;
 	var menuFooter = "";
+	var notice:TextField;
 
 	public function new() {
 		super();
@@ -137,18 +207,54 @@ class Overlay extends Sprite {
 			cells.push(s);
 			codes.push(0x20);
 		}
+		dji = new DjiOsd();
+		addChild(dji);
 		volts = field(this);
 		speed = field(this);
 		alt = field(this);
-		menu = new Sprite();
-		addChild(menu);
-		panel = new Shape();
-		menu.addChild(panel);
-		title = field(menu);
-		footer = field(menu);
-		footer.multiline = true;
-		footer.wordWrap = true;
-		hint = field(menu);
+		sticks = new Shape();
+		addChild(sticks);
+		crosshair = new Shape();
+		addChild(crosshair);
+		var fns = dji.fontNames();
+		fViceBold = fns[0];
+		fViceBody = fns[1];
+		fViceItalic = fns[2];
+		navSprite = new Sprite();
+		addChild(navSprite);
+		navGfx = new Shape();
+		navSprite.addChild(navGfx);
+		for (_ in 0...9) navTicksTf.push(field(navSprite));
+		navHomeTf = field(navSprite);
+		navWpTf = field(navSprite);
+		navPmTf = field(navSprite);
+		navRthTf = field(navSprite);
+		trickSprite = new Sprite();
+		addChild(trickSprite);
+		trickGfx = new Shape();
+		trickSprite.addChild(trickGfx);
+		// Art pieces above the fallback shapes, text above the art, the strike line on top.
+		pBannerDim = piece();
+		pBanner = piece();
+		pCombo = piece();
+		pMult = piece();
+		pTag = piece();
+		pBadge = piece();
+		pBrush = piece();
+		pCracked = piece();
+		pBailed = piece();
+		for (_ in 0...4) pList.push(piece());
+		trickComboTf = field(trickSprite);
+		trickMultTf = field(trickSprite);
+		trickChainTf = field(trickSprite);
+		trickScoreTf = field(trickSprite);
+		trickNewTf = field(trickSprite);
+		trickSessionTf = field(trickSprite);
+		for (_ in 0...4) trickListTf.push(field(trickSprite));
+		trickTop = new Shape();
+		trickSprite.addChild(trickTop);
+		menuPanel = new MenuPanel(fns[0], fns[1], font);
+		addChild(menuPanel);
 		notice = field(this);
 		notice.text = 'Please switch to a 5" and the Air65 or Meteor75 for tracked LOS';
 		notice.visible = false;
@@ -219,6 +325,11 @@ class Overlay extends Sprite {
 		place(volts, TextFormatAlign.LEFT, left, y, box.w * 0.3, size, true);
 		place(speed, TextFormatAlign.CENTER, w / 2 - box.w * 0.15, y, box.w * 0.3, size, true);
 		place(alt, TextFormatAlign.RIGHT, right - box.w * 0.3, y, box.w * 0.3, size, true);
+		if (dji != null) dji.setBox(box.x, box.y, box.w, box.h);
+		drawSticks();
+		drawCrosshair();
+		drawNav();
+		drawTricks();
 		layoutGrid();
 		drawProps();
 		drawLines();
@@ -313,7 +424,7 @@ class Overlay extends Sprite {
 
 	// ---- Props -----------------------------------------------------------------------------------
 
-	static inline var NEAR = 0.004;
+	static inline var NEAR = 0.012;
 	static inline var TWO_PI = 6.283185307179586;
 	// Crossfade from sharp blades to the exposure-integrated disc and residual streaks.
 	static inline var BLADE_RPM = 300.0;
@@ -380,34 +491,42 @@ class Overlay extends Sprite {
 	}
 
 	/** Draws the polygon as one contour of the current fill: cut at the near plane, projected
-		with the game camera's field of view; then empties it. */
+		with the game camera's field of view; guards against near-plane screen-wide smear artifacts. */
 	function contour(g:Graphics) {
 		var n = Std.int(poly.length / 3);
 		var f = h * 0.5 / pTan, cx = w * 0.5, cy = h * 0.5;
-		cFirst = true;
+		var pts:Array<Float> = [];
+		var minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
 		for (i in 0...n) {
 			var a = i * 3, b = ((i + 1) % n) * 3;
 			var za = poly[a + 2], zb = poly[b + 2];
 			var ina = za >= NEAR, inb = zb >= NEAR;
-			if (ina) put(g, cx + poly[a] / za * f, cy - poly[a + 1] / za * f);
+			if (ina) {
+				var sx = cx + poly[a] / za * f, sy = cy - poly[a + 1] / za * f;
+				pts.push(sx); pts.push(sy);
+				if (sx < minX) minX = sx; if (sx > maxX) maxX = sx;
+				if (sy < minY) minY = sy; if (sy > maxY) maxY = sy;
+			}
 			if (ina != inb) {
 				var t = (NEAR - za) / (zb - za);
-				put(g, cx + (poly[a] + t * (poly[b] - poly[a])) / NEAR * f, cy - (poly[a + 1] + t * (poly[b + 1] - poly[a + 1])) / NEAR * f);
+				var sx = cx + (poly[a] + t * (poly[b] - poly[a])) / NEAR * f;
+				var sy = cy - (poly[a + 1] + t * (poly[b + 1] - poly[a + 1])) / NEAR * f;
+				pts.push(sx); pts.push(sy);
+				if (sx < minX) minX = sx; if (sx > maxX) maxX = sx;
+				if (sy < minY) minY = sy; if (sy > maxY) maxY = sy;
 			}
 		}
-		if (!cFirst) g.lineTo(cX, cY);
 		poly = [];
-	}
-
-	function put(g:Graphics, sx:Float, sy:Float) {
-		if (cFirst) {
-			g.moveTo(sx, sy);
-			cX = sx;
-			cY = sy;
-			cFirst = false;
-		} else {
-			g.lineTo(sx, sy);
+		if (pts.length < 6) return;
+		var extreme = minX < -w * 0.6 || maxX > w * 1.6 || minY < -h * 0.6 || maxY > h * 1.6;
+		if (extreme && (maxX - minX > w * 1.1 || maxY - minY > h * 1.1)) return;
+		g.moveTo(pts[0], pts[1]);
+		var j = 2;
+		while (j < pts.length) {
+			g.lineTo(pts[j], pts[j + 1]);
+			j += 2;
 		}
+		g.lineTo(pts[0], pts[1]);
 	}
 
 	/** A circle (or arc) of radius r around the hub, at height o, as a contour. */
@@ -678,6 +797,7 @@ class Overlay extends Sprite {
 
 	/** Snow and torn lines, more as the signal gets worse; redrawn every frame. */
 	function onFrame(_:Event) {
+		if (menuOn && menuPanel != null) menuPanel.tickAnim();
 		if (propsOn) {
 			try {
 				drawProps();
@@ -853,65 +973,34 @@ class Overlay extends Sprite {
 	// ---- Menu ------------------------------------------------------------------------------------
 
 	function layoutMenu() {
-		var size = Math.round(h * 0.024);
-		var rowH = size * 1.65;
-		var pw = Math.min(w * 0.9, h * 0.95);
-		var px = h * 0.05, py = h * 0.06;
-		var pad = size * 0.9;
-		while (labels.length < menuRows.length) {
-			labels.push(field(menu));
-			values.push(field(menu));
-		}
-		place(title, TextFormatAlign.LEFT, px + pad, py + pad * 0.6, pw - pad * 2, Math.round(size * 1.3), false, 0xFFC832);
-		title.text = "LarpFPV options";
-		var top = py + pad * 0.6 + size * 2.4;
-		for (i in 0...labels.length) {
-			var used = i < menuRows.length;
-			labels[i].visible = values[i].visible = used;
-			if (!used) continue;
-			var y = top + i * rowH;
-			place(labels[i], TextFormatAlign.LEFT, px + pad, y, pw * 0.5, size, false, i == menuSel ? 0x000000 : 0xFFFFFF);
-			place(values[i], TextFormatAlign.RIGHT, px + pw * 0.42, y, pw * 0.58 - pad, size, false, i == menuSel ? 0x000000 : 0xFFFFFF);
-			labels[i].text = menuRows[i][0];
-			values[i].text = (i == menuSel ? "<  " : "") + menuRows[i][1] + (i == menuSel ? "  >" : "");
-		}
-		var fy = top + menuRows.length * rowH + size * 0.6;
-		place(footer, TextFormatAlign.LEFT, px + pad, fy, pw - pad * 2, Math.round(size * 0.85), false, 0xD8D8D8);
-		footer.height = size * 4.2;
-		footer.text = menuFooter;
-		var hy = fy + size * 4.4;
-		place(hint, TextFormatAlign.LEFT, px + pad, hy, pw - pad * 2, Math.round(size * 0.8), false, 0xFFC832);
-		hint.text = "Up/Down: choose    Left/Right: change    Enter: open    F8 or Backspace: close";
-		var ph = hy + size * 1.6 - py;
-		var g = panel.graphics;
-		g.clear();
-		g.beginFill(0x000000, 0.78);
-		g.drawRect(px, py, pw, ph);
-		g.endFill();
-		g.beginFill(0xFFC832, 1.0);
-		g.drawRect(px, py, pw, Math.max(2, size * 0.12));
-		g.endFill();
-		if (menuSel >= 0 && menuSel < menuRows.length) {
-			g.beginFill(0xFFFFFF, 0.92);
-			g.drawRect(px + pad * 0.5, top + menuSel * rowH - size * 0.12, pw - pad, rowH * 0.95);
-			g.endFill();
-		}
+		if (menuPanel != null) menuPanel.setStageSize(w, h);
 	}
 
 	public function fpv_menu(on:Bool, text:String, sel:Int, foot:String):String {
-		menuOn = on;
-		if (on) {
-			menuRows = [];
-			for (line in text.split("\n")) {
-				var parts = line.split("\t");
-				menuRows.push([parts[0], parts.length > 1 ? parts[1] : ""]);
+		try {
+			if (measure()) layout();
+			var wasOn = menuOn;
+			menuOn = on;
+			if (on) {
+				menuPayload = text;
+				menuSel = sel;
+				menuFooter = foot;
+				if (menuPanel != null) {
+					if (!wasOn) menuPanel.onOpen();
+					menuPanel.setStageSize(w, h);
+					menuPanel.setData(text, sel, foot);
+				}
 			}
-			menuSel = sel;
-			menuFooter = foot;
-			if (measure()) layout() else layoutMenu();
+			apply();
+			return w + "x" + h + (menuPanel != null && menuPanel.lastErr != "" ? " " + menuPanel.lastErr : "");
+		} catch (e:Dynamic) {
+			var ph = menuPanel != null ? menuPanel.dbgPhase : "null";
+			var id = "";
+			var msg = "";
+			try { id = Std.string(Reflect.field(e, "errorID")); } catch (_:Dynamic) {}
+			try { msg = Std.string(Reflect.field(e, "message")); } catch (_:Dynamic) {}
+			return "err[" + ph + "]: " + Std.string(e) + " #" + id + " " + msg;
 		}
-		apply();
-		return w + "x" + h;
 	}
 
 	// ---- Common ----------------------------------------------------------------------------------
@@ -919,9 +1008,14 @@ class Overlay extends Sprite {
 	function apply() {
 		if (measure()) layout();
 		volts.visible = speed.visible = alt.visible = osdOn;
+		if (dji != null) dji.visible = djiOn;
 		grid.visible = gridOn;
 		props.visible = propsOn;
-		menu.visible = menuOn;
+		if (menuPanel != null) menuPanel.visible = menuOn;
+		if (sticks != null) sticks.visible = sticksOn;
+		if (crosshair != null) crosshair.visible = crosshairOn;
+		if (navSprite != null) navSprite.visible = navOn;
+		if (trickSprite != null) trickSprite.visible = trickOn;
 		fx.visible = videoOn;
 		snow.visible = !digital;
 	}
@@ -938,6 +1032,14 @@ class Overlay extends Sprite {
 	}
 
 	public function fpv_osd(on:Bool, v:String, s:String, a:String):String {
+		if (on && v == "dji") {
+			osdOn = false;
+			djiOn = true;
+			apply();
+			if (dji != null) dji.updateState(s, a);
+			return w + "x" + h;
+		}
+		djiOn = false;
 		osdOn = on;
 		if (on) {
 			if (volts.text != v) volts.text = v;
@@ -948,9 +1050,691 @@ class Overlay extends Sprite {
 		return w + "x" + h;
 	}
 
+	function drawSticks() {
+		if (sticks == null) return;
+		var g = sticks.graphics;
+		g.clear();
+		if (!sticksOn || w <= 10 || h <= 10) return;
+		var box = osdBox();
+		var sc = Math.min(box.h / 1080.0, box.w / 1920.0);
+		var sz = 88.0 * sc;
+		var gap = 24.0 * sc;
+		var pad = 9.0 * sc;
+		var cx = box.x + box.w * 0.5;
+		var y0 = box.y + ((navOn && navTopBar) ? 108.0 : 34.0) * sc;
+		var xs = [cx - gap * 0.5 - sz, cx + gap * 0.5];
+		var cols = [0xFF3D8B, 0xFF8A3D]; // Left: Vice Pink, Right: Sunset Orange
+		var ax = [stAx[3], stAx[0]];
+		var ay = [stAx[2], stAx[1]];
+		for (i in 0...2) {
+			var gx = xs[i];
+			var col = cols[i];
+			// Outer soft ambient sunset glow behind card
+			g.beginFill(col, 0.14);
+			g.drawRoundRect(gx - 2.5 * sc, y0 - 2.5 * sc, sz + 5.0 * sc, sz + 5.0 * sc, 12.0 * sc);
+			g.endFill();
+			// Deep plum-obsidian glass body with Vice pink/orange rim
+			g.lineStyle(Math.max(1.2, 2.0 * sc), col, 0.82);
+			g.beginFill(0x18101C, 0.62);
+			g.drawRoundRect(gx, y0, sz, sz, 10.0 * sc);
+			g.endFill();
+			// Subtle inner white top/edge specular hairline
+			g.lineStyle(Math.max(0.8, 1.0 * sc), 0xFFFFFF, 0.14);
+			g.drawRoundRect(gx + 2.0 * sc, y0 + 2.0 * sc, sz - 4.0 * sc, sz - 4.0 * sc, 8.0 * sc);
+			// Crisp center crosshair + center pip
+			g.lineStyle(Math.max(0.9, 1.0 * sc), 0xFFFFFF, 0.22);
+			g.moveTo(gx + sz * 0.5, y0 + 6.0 * sc);
+			g.lineTo(gx + sz * 0.5, y0 + sz - 6.0 * sc);
+			g.moveTo(gx + 6.0 * sc, y0 + sz * 0.5);
+			g.lineTo(gx + sz - 6.0 * sc, y0 + sz * 0.5);
+			g.drawCircle(gx + sz * 0.5, y0 + sz * 0.5, 4.0 * sc);
+			g.lineStyle();
+			var nx = Math.max(-1.0, Math.min(1.0, ax[i]));
+			var ny = Math.max(-1.0, Math.min(1.0, ay[i]));
+			var dx = gx + pad + (nx + 1.0) * 0.5 * (sz - pad * 2.0);
+			var dy = y0 + sz - pad - (ny + 1.0) * 0.5 * (sz - pad * 2.0);
+			// Vector stick travel trail
+			g.lineStyle(Math.max(1.2, 2.2 * sc), col, 0.78);
+			g.moveTo(gx + sz * 0.5, y0 + sz * 0.5);
+			g.lineTo(dx, dy);
+			g.lineStyle();
+			// Concentric Vice halo + dark rim + crisp white center bead
+			g.beginFill(col, 0.26);
+			g.drawCircle(dx, dy, 10.0 * sc);
+			g.endFill();
+			g.beginFill(col, 0.88);
+			g.drawCircle(dx, dy, 6.4 * sc);
+			g.endFill();
+			g.beginFill(0x18101C, 0.90);
+			g.drawCircle(dx, dy, 4.4 * sc);
+			g.endFill();
+			g.beginFill(0xFFFFFF, 0.98);
+			g.drawCircle(dx, dy, 3.2 * sc);
+			g.endFill();
+		}
+	}
+
+	function drawCrosshair() {
+		if (crosshair == null) return;
+		var g = crosshair.graphics;
+		g.clear();
+		if (!crosshairOn || w <= 10 || h <= 10) return;
+		var box = osdBox();
+		var sc = Math.min(box.h / 1080.0, box.w / 1920.0);
+		var cx = box.x + box.w * 0.5;
+		var cy = box.y + box.h * 0.5;
+		var gap = 5.5 * sc;
+		var arm = 12.5 * sc;
+		// Dark outline shadow pass + crisp high-visibility white reticle + center pinpoint
+		g.lineStyle(Math.max(2.6, 3.6 * sc), 0x000000, 0.65);
+		g.moveTo(cx - arm, cy); g.lineTo(cx - gap, cy);
+		g.moveTo(cx + gap, cy); g.lineTo(cx + arm, cy);
+		g.moveTo(cx, cy - arm); g.lineTo(cx, cy - gap);
+		g.moveTo(cx, cy + gap); g.lineTo(cx, cy + arm);
+		g.lineStyle(Math.max(1.4, 2.0 * sc), 0xFFFFFF, 0.94);
+		g.moveTo(cx - arm, cy); g.lineTo(cx - gap, cy);
+		g.moveTo(cx + gap, cy); g.lineTo(cx + arm, cy);
+		g.moveTo(cx, cy - arm); g.lineTo(cx, cy - gap);
+		g.moveTo(cx, cy + gap); g.lineTo(cx, cy + arm);
+		g.lineStyle();
+		g.beginFill(0x000000, 0.72);
+		g.drawCircle(cx, cy, Math.max(2.0, 2.8 * sc));
+		g.endFill();
+		g.beginFill(0xFFFFFF, 0.96);
+		g.drawCircle(cx, cy, Math.max(1.2, 1.7 * sc));
+		g.endFill();
+	}
+
+	static function wrap180(deg:Float):Float {
+		var d = deg % 360.0;
+		if (d > 180.0) d -= 360.0;
+		if (d < -180.0) d += 360.0;
+		return d;
+	}
+
+	function placeVice(t:TextField, fName:String, align:TextFormatAlign, x:Float, y:Float, width:Float, size:Int, color:Int, alpha:Float = 1.0) {
+		var keep = t.text;
+		var fmt = new TextFormat(fName, size, color, null, null, null, null, null, align);
+		t.defaultTextFormat = fmt;
+		t.x = x;
+		t.y = y;
+		t.width = width;
+		t.height = size * 1.45;
+		t.alpha = alpha;
+		t.filters = [new GlowFilter(0x000000, 0.95, 3, 3, 4, 1)];
+		t.text = keep;
+		t.setTextFormat(fmt);
+	}
+
+	function drawNav() {
+		if (navGfx == null) return;
+		var g = navGfx.graphics;
+		g.clear();
+		for (tf in navTicksTf) tf.visible = false;
+		navHomeTf.visible = false;
+		navWpTf.visible = false;
+		navPmTf.visible = false;
+		navRthTf.visible = false;
+		if (!navOn || w <= 10 || h <= 10) return;
+
+		var box = osdBox();
+		var sc = Math.min(box.h / 1080.0, box.w / 1920.0);
+		var cx = box.x + box.w * 0.5;
+
+		// 1. GTA Waypoint-Style Direction Radar Ribbon
+		if (navRadarOn) {
+			var rw = 420.0 * sc;
+			var rh = 30.0 * sc;
+			var rx = cx - rw * 0.5;
+			var ry = box.y + 16.0 * sc;
+			g.beginFill(0x120E18, 0.72);
+			g.lineStyle(Math.max(1.0, 1.3 * sc), 0xFFFFFF, 0.18);
+			g.drawRoundRect(rx, ry, rw, rh, 6.0 * sc);
+			g.endFill();
+			g.lineStyle();
+
+			// Center heading caret triangle
+			g.beginFill(0xFFFFFF, 0.92);
+			g.moveTo(cx - 4.0 * sc, ry);
+			g.lineTo(cx + 4.0 * sc, ry);
+			g.lineTo(cx, ry + 5.0 * sc);
+			g.endFill();
+
+			var pxPerDeg = (rw - 28.0 * sc) / 140.0;
+			var labels = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+			var used = 0;
+			var base = Math.floor(navHdg / 15.0) * 15.0;
+			for (step in -6...7) {
+				var ang = (base + step * 15.0 + 360.0) % 360.0;
+				var diff = wrap180(ang - navHdg);
+				if (Math.abs(diff) > 68.0) continue;
+				var tx = cx + diff * pxPerDeg;
+				var idx45 = Math.round(ang / 45.0);
+				var isCard = Math.abs(ang - idx45 * 45.0) < 0.5;
+				if (isCard && used < navTicksTf.length) {
+					var lbl = labels[((idx45 % 8) + 8) % 8];
+					var tf = navTicksTf[used++];
+					tf.visible = true;
+					tf.text = lbl;
+					placeVice(tf, fViceBold, TextFormatAlign.CENTER, tx - 16.0 * sc, ry + 5.0 * sc, 32.0 * sc, Math.round(Math.max(9, 13.0 * sc)), lbl == "N" ? 0x38D9F5 : 0xFFFFFF, 0.90);
+				} else {
+					g.beginFill(0xFFFFFF, 0.38);
+					g.drawRect(tx - 0.8 * sc, ry + rh - 8.0 * sc, 1.6 * sc, 6.0 * sc);
+					g.endFill();
+				}
+			}
+
+			// Pilot Home indicator (Cyan)
+			var hClamp = Math.max(-68.0, Math.min(68.0, navHomeDeg));
+			var hx = cx + hClamp * pxPerDeg;
+			g.beginFill(0x38D9F5, 1.0);
+			g.moveTo(hx, ry + rh - 10.0 * sc);
+			g.lineTo(hx - 5.5 * sc, ry + rh);
+			g.lineTo(hx + 5.5 * sc, ry + rh);
+			g.endFill();
+			var hPrefix = navHomeDeg < -68.0 ? "< H " : (navHomeDeg > 68.0 ? "H > " : "H ");
+			navHomeTf.visible = true;
+			navHomeTf.text = hPrefix + Math.round(navHomeDist) + "m";
+			var hbx = Math.max(rx, Math.min(rx + rw - 92.0 * sc, hx - 46.0 * sc));
+			placeVice(navHomeTf, fViceBold, TextFormatAlign.CENTER, hbx, ry + rh + 3.0 * sc, 92.0 * sc, Math.round(Math.max(9, 13.0 * sc)), 0x38D9F5);
+
+			// Waypoint indicator (Purple) if active
+			if (navWpOn) {
+				var wClamp = Math.max(-68.0, Math.min(68.0, navWpDeg));
+				var wx = cx + wClamp * pxPerDeg;
+				g.beginFill(0xC07BFF, 1.0);
+				g.moveTo(wx, ry + 3.0 * sc);
+				g.lineTo(wx + 5.5 * sc, ry + 9.0 * sc);
+				g.lineTo(wx, ry + 15.0 * sc);
+				g.lineTo(wx - 5.5 * sc, ry + 9.0 * sc);
+				g.endFill();
+				navWpTf.visible = true;
+				navWpTf.text = "WP " + Math.round(navWpDist) + "m";
+				var wbx = Math.max(rx, Math.min(rx + rw - 96.0 * sc, wx - 48.0 * sc));
+				placeVice(navWpTf, fViceBold, TextFormatAlign.CENTER, wbx, ry + rh + 18.0 * sc, 96.0 * sc, Math.round(Math.max(9, 12.0 * sc)), 0xC07BFF);
+			}
+		}
+
+		// 2. RTH Autonomous Flight Status Pill
+		if (navRth > 0) {
+			var rthY = sticksOn ? (box.y + 208.0 * sc) : (navTopBar ? box.y + 102.0 * sc : box.y + 30.0 * sc);
+			var pw = 340.0 * sc;
+			var ph = 28.0 * sc;
+			g.beginFill(0x18101C, 0.86);
+			g.lineStyle(Math.max(1.2, 1.8 * sc), navRth == 3 ? 0xFF3D8B : 0xFF8A3D, 0.95);
+			g.drawRoundRect(cx - pw * 0.5, rthY, pw, ph, 7.0 * sc);
+			g.endFill();
+			g.lineStyle();
+			navRthTf.visible = true;
+			navRthTf.text = navRth == 1 ? "RTH · CLIMBING"
+				: (navRth == 2 ? "RTH · RETURNING TO PILOT" : "RTH · LANDING — MOVE STICKS");
+			placeVice(navRthTf, fViceBold, TextFormatAlign.CENTER, cx - pw * 0.5, rthY + 4.0 * sc, pw, Math.round(Math.max(10, 14.0 * sc)), 0xFFFFFF);
+		}
+
+		// 3. In-View 3D Pilot World Marker
+		if (navPmOn) {
+			var px = box.x + navPmU * box.w;
+			var py = box.y + navPmV * box.h;
+			var dm = 9.0 * sc;
+			g.lineStyle(Math.max(2.0, 2.8 * sc), 0x000000, 0.70);
+			g.moveTo(px, py - dm); g.lineTo(px + dm, py); g.lineTo(px, py + dm); g.lineTo(px - dm, py); g.lineTo(px, py - dm);
+			g.lineStyle(Math.max(1.4, 2.0 * sc), 0x38D9F5, 0.96);
+			g.moveTo(px, py - dm); g.lineTo(px + dm, py); g.lineTo(px, py + dm); g.lineTo(px - dm, py); g.lineTo(px, py - dm);
+			g.lineStyle();
+			g.beginFill(0x38D9F5, 0.96);
+			g.drawCircle(px, py, Math.max(1.5, 2.4 * sc));
+			g.endFill();
+			navPmTf.visible = true;
+			navPmTf.text = "PILOT " + Math.round(navPmDist) + "m";
+			placeVice(navPmTf, fViceBold, TextFormatAlign.CENTER, px - 64.0 * sc, py - dm - 20.0 * sc, 128.0 * sc, Math.round(Math.max(9, 13.0 * sc)), 0x38D9F5);
+		}
+	}
+
+	function piece():ComboPiece {
+		var p = new ComboPiece();
+		trickSprite.addChild(p);
+		trickPieces.push(p);
+		return p;
+	}
+
+	inline function clamp01(v:Float):Float return Math.max(0.0, Math.min(1.0, v));
+
+	function drawTricks() {
+		if (trickGfx == null) return;
+		var g = trickGfx.graphics;
+		g.clear();
+		var gt = trickTop.graphics;
+		gt.clear();
+		for (t in [trickComboTf, trickMultTf, trickChainTf, trickScoreTf, trickNewTf, trickSessionTf]) {
+			t.visible = false;
+			t.rotation = 0; // placeVice sizes the box, which must be done unturned
+		}
+		for (t in trickListTf) t.visible = false;
+		for (p in trickPieces) {
+			p.visible = false;
+			p.setUrl(trickUrl);
+		}
+		if (!trickOn || w <= 10 || h <= 10) return;
+
+		var box = osdBox();
+		var sc = Math.min(box.h / 1080.0, box.w / 1920.0);
+		// The art is drawn at TRICK_ART of its 1080p size. The right column sits left of the DJI
+		// gimbal ladder and below the recording/storage lines (DjiOsd.hx, top right).
+		var hs = sc * TRICK_ART;
+		var right = box.x + box.w - 150.0 * sc;
+		var left = box.x + 48.0 * sc;
+		var top = box.y + 150.0 * sc;
+		var art = trickUrl != "";
+		drawTrickList(left, box.y + 34.0 * sc, sc, hs, art);
+		if (art) drawComboArt(gt, right, top, hs) else drawComboShapes(g, right, top, hs);
+	}
+
+	static inline var TRICK_ART = 0.6;
+	/** The lean of the points tag and the brush tag art, in degrees (measured from the PNGs'
+		edges); the numbers on them are turned to match. */
+	static inline var TAG_TILT = -6.5;
+	static inline var BRUSH_TILT = -12.0;
+
+	/** Turns a placed TextField `deg` degrees about the centre of its box (Flash turns about the
+		top-left corner, so the corner is moved to keep the centre still). */
+	static function turnAboutCentre(t:TextField, deg:Float) {
+		var hw = t.width * 0.5;
+		var hh = t.height * 0.5;
+		var cx = t.x + hw;
+		var cy = t.y + hh;
+		var r = deg * Math.PI / 180.0;
+		var c = Math.cos(r);
+		var s = Math.sin(r);
+		t.rotation = deg;
+		t.x = cx - (hw * c - hh * s);
+		t.y = cy - (hw * s + hh * c);
+	}
+
+	/** Left column: the session score (top left, small), and under it the combo's tricks, newest
+		on top. `osc` is the OSD scale, `sc` the art scale. */
+	function drawTrickList(left:Float, top:Float, osc:Float, sc:Float, art:Bool) {
+		var y = top;
+		var scoreSize = Math.round(Math.max(11, 24.0 * osc));
+		if (trickSession > 0 && trickSessionAlpha > 0) {
+			trickSessionTf.visible = true;
+			trickSessionTf.text = "SCORE " + commas(trickSession);
+			placeVice(trickSessionTf, fViceItalic, TextFormatAlign.LEFT, left, y, 600.0 * osc, scoreSize, 0xFFFFFF, trickSessionAlpha / 100.0);
+		}
+		y += scoreSize * 1.6;
+		if (trickPhase != 1 || trickChain == "") return;
+
+		var items = trickChain.split(",");
+		var flash = clamp01(trickFlash / 100.0);
+		var row = 0;
+		var i = items.length - 1;
+		while (i >= 0 && row < pList.length) {
+			var kv = items[i].split(":");
+			var key = kv[0];
+			var count = kv.length > 1 ? pint(kv, 1) : 1;
+			var newest = row == 0;
+			var s = newest ? 1.15 + 0.2 * flash : 0.85;
+			var a = newest ? 1.0 : 0.8;
+			var sticker = key;
+			var label = count > 1 ? "×" + count : "";
+			if (key == "roll" && count == 2) {
+				sticker = "double-roll";
+				label = "";
+			} else if (key == "roll" && count == 3) {
+				sticker = "triple-roll";
+				label = "";
+			}
+			var rowH = (art ? 96.0 : 44.0) * s * sc;
+			var tx = left;
+			if (art && pList[row].show(sticker, left, y, s * sc, a)) {
+				tx = left + pList[row].pw * s * sc + 6.0 * sc;
+			} else {
+				label = trickName(key) + (count > 1 ? " ×" + count : "");
+			}
+			if (label != "") {
+				var ls = Math.round(Math.max(11, 44.0 * s * sc));
+				var tf = trickListTf[row];
+				tf.visible = true;
+				tf.text = label;
+				placeVice(tf, fViceItalic, TextFormatAlign.LEFT, tx, y + rowH * 0.5 - ls * 0.74, 520.0 * sc, ls, 0xFFFFFF, a);
+			}
+			y += rowH + 4.0 * sc;
+			row++;
+			i--;
+		}
+		if (trickOlder > 0) {
+			trickChainTf.visible = true;
+			trickChainTf.text = "+" + trickOlder + " more";
+			placeVice(trickChainTf, fViceItalic, TextFormatAlign.LEFT, left, y + 2.0 * sc, 400.0 * osc, Math.round(Math.max(10, 18.0 * osc)), 0xFFFFFF, 0.75);
+		}
+	}
+
+	static function trickName(key:String):String {
+		return switch (key) {
+			case "roll": "Roll";
+			case "flip": "Flip";
+			case "split-s": "Split-S";
+			case "inverted-yaw": "Inverted Yaw";
+			case "power-dive": "Power Dive";
+			case "power-loop": "Power Loop";
+			case "matty-flip": "Matty Flip";
+			case "skim": "Skim";
+			case "gap": "Gap";
+			default: key;
+		}
+	}
+
+	function multKey():String {
+		return "x" + Std.int(Math.max(1, Math.min(10, trickMult)));
+	}
+
+	/** Right column from the sheet art (layout from design/combo-counter/assemble_mockups.py). */
+	function drawComboArt(gt:Graphics, right:Float, top:Float, sc:Float) {
+		if (trickPhase == 1) {
+			// Banner 640 wide; the drained part of the timer shows as a darkened copy underneath.
+			var bx = right - 640.0 * sc;
+			var bh = 253.0 * sc;
+			var frac = clamp01(trickTimer / 100.0);
+			pBannerDim.show("banner", bx, top, sc);
+			pBannerDim.tint(0.32, 0.26, 0.38);
+			pBanner.show("banner", bx, top, sc, 1.0, frac >= 1.0 ? 1.0 : 0.07 + 0.86 * frac, 70.0);
+			pBanner.tint(1.0, 1.0, 1.0);
+			var mid = top + bh * 0.5;
+			pCombo.show("combo-word", bx + 70.0 * sc, mid - 157.0 * 0.5 * sc - 4.0 * sc, sc);
+			var mk = multKey();
+			var r = ComboSheet.rect(mk);
+			var pop = 1.0 + 0.25 * clamp01(trickFlash / 100.0);
+			var cx = right + 24.0 * sc - r[2] * 0.5 * sc;
+			var cy = mid - 26.0 * sc;
+			pMult.show(mk, cx - r[2] * 0.5 * sc * pop, cy - r[3] * 0.5 * sc * pop, sc * pop);
+			// Points tag, 250 wide, tucked under the banner's right end.
+			var ty = top + bh - 20.0 * sc;
+			pTag.show("points-tag", right - 250.0 * sc, ty, sc);
+			var ss = Math.round(50.0 * sc);
+			trickScoreTf.visible = true;
+			trickScoreTf.text = commas(trickScore);
+			placeVice(trickScoreTf, fViceItalic, TextFormatAlign.CENTER, right - 250.0 * sc, ty + 145.0 * 0.5 * sc - ss * 0.74, 250.0 * sc, ss, 0xFFFFFF);
+			turnAboutCentre(trickScoreTf, TAG_TILT);
+		} else if (trickPhase == 2) {
+			// Banked: the badge with the multiplier, and the points it added on the brush tag.
+			var t = clamp01(trickShow / 100.0);
+			var alp = Math.min(1.0, t * 3.0);
+			var pop = t > 0.85 ? 1.0 + (t - 0.85) * 1.2 : 1.0;
+			var cx = right - 429.0 * 0.5 * sc;
+			pBadge.show("vi-badge", cx - 429.0 * 0.5 * sc * pop, top - 20.0 * sc, sc * pop, alp);
+			var mk = multKey();
+			var r = ComboSheet.rect(mk);
+			var ms = 170.0 / 197.0 * sc * pop;
+			pMult.show(mk, cx + 20.0 * sc - r[2] * 0.5 * ms, top + 60.0 * sc, ms, alp);
+			var cs = 96.0 / 157.0 * sc * pop;
+			pCombo.show("combo-word", cx + 10.0 * sc - 345.0 * 0.5 * cs, top + 210.0 * sc, cs, alp);
+			var by = top + 300.0 * sc;
+			var bx = right - 350.0 * sc;
+			pBrush.show("brush-tag", bx, by, sc, alp);
+			var ss = Math.round(58.0 * sc);
+			trickScoreTf.visible = true;
+			trickScoreTf.text = "+" + commas(trickScore);
+			placeVice(trickScoreTf, fViceItalic, TextFormatAlign.CENTER, bx, by + 186.0 * 0.5 * sc - ss * 0.74, 360.0 * sc, ss, 0xFFFFFF, alp);
+			turnAboutCentre(trickScoreTf, BRUSH_TILT);
+		} else if (trickPhase == 3) {
+			// Bailed: the cracked banner tipped 6 degrees, BAILED on it, the lost points struck through.
+			var t = clamp01(trickShow / 100.0);
+			var alp = Math.min(1.0, t * 3.0);
+			var th = -6.0 * Math.PI / 180.0;
+			var cos = Math.cos(th);
+			var sin = Math.sin(th);
+			var ox = right - 640.0 * sc;
+			var oy = top + 77.0 * sc;
+			pCracked.show("banner-cracked", ox, oy, sc, alp, 1.0, 0.0, -6.0);
+			// The banner's centre, then the word's corner from it, both turned with the banner.
+			var ccx = ox + (320.0 * cos - 129.0 * sin) * sc;
+			var ccy = oy + (320.0 * sin + 129.0 * cos) * sc;
+			pBailed.show("bailed-word", ccx + (-132.0 * cos + 60.0 * sin) * sc, ccy + (-132.0 * sin - 60.0 * cos) * sc, sc, alp, 1.0, 0.0, -6.0);
+			var y = top + 300.0 * sc;
+			var ss = Math.round(50.0 * sc);
+			trickScoreTf.visible = true;
+			trickScoreTf.text = commas(trickScore);
+			placeVice(trickScoreTf, fViceItalic, TextFormatAlign.RIGHT, right - 320.0 * sc, y, 300.0 * sc, ss, 0xB8BCC4, alp);
+			var sw = trickScoreTf.textWidth + 16.0 * sc;
+			var x1 = right - 20.0 * sc - sw;
+			var x2 = right - 12.0 * sc;
+			gt.lineStyle(Math.max(3.0, 12.0 * sc), 0x0E0812, alp);
+			gt.moveTo(x1, y + ss * 0.95);
+			gt.lineTo(x2, y + ss * 0.55);
+			gt.lineStyle(Math.max(2.0, 6.0 * sc), 0xFF3D8B, alp);
+			gt.moveTo(x1, y + ss * 0.95);
+			gt.lineTo(x2, y + ss * 0.55);
+			gt.lineStyle();
+		}
+	}
+
+	/** Right column as plain shapes, while the art texture is still uploading (or failed). */
+	function drawComboShapes(g:Graphics, right:Float, top:Float, sc:Float) {
+		var ol = Math.max(1.5, 4.0 * sc);
+		var bw = 560.0 * sc;
+		var bh = 96.0 * sc;
+		var sk = 30.0 * sc;
+		var bx = right - bw;
+
+		if (trickPhase == 1) {
+			slant(g, bx + 6.0 * sc, top + 7.0 * sc, bw, bh, sk, 0x000000, 0.35);
+			var m = new Matrix();
+			m.createGradientBox(bw, bh, 0, bx, top);
+			g.lineStyle(ol, 0x0E0812, 1.0);
+			g.beginGradientFill(GradientType.LINEAR, [0xFF8A3D, 0xFF3D8B], [1.0, 1.0], [0, 255], m);
+			fillPoly(g, [bx + sk, top, right, top, right - sk, top + bh, bx, top + bh]);
+			g.endFill();
+			g.lineStyle();
+			var frac = clamp01(trickTimer / 100.0);
+			var d = frac * (bw - sk);
+			if (frac < 1.0) {
+				g.beginFill(0x18101C, 0.55);
+				fillPoly(g, [bx + sk + d, top, right, top, right - sk, top + bh, bx + d, top + bh]);
+				g.endFill();
+			}
+			var cs = Math.round(56.0 * sc);
+			trickComboTf.visible = true;
+			trickComboTf.text = "COMBO";
+			placeVice(trickComboTf, fViceItalic, TextFormatAlign.LEFT, bx + sk + 22.0 * sc, top + bh * 0.5 - cs * 0.74, 320.0 * sc, cs, 0xFFFFFF);
+			var pop = 1.0 + 0.25 * clamp01(trickFlash / 100.0);
+			var ms = Math.round(84.0 * sc * pop);
+			trickMultTf.visible = true;
+			trickMultTf.text = "×" + trickMult;
+			placeVice(trickMultTf, fViceItalic, TextFormatAlign.RIGHT, right - 280.0 * sc, top + bh * 0.5 - ms * 0.80, 270.0 * sc, ms, 0xFFFFFF);
+			var y = top + bh + 10.0 * sc;
+			var tw = 230.0 * sc;
+			var th = 60.0 * sc;
+			var tsk = 16.0 * sc;
+			g.lineStyle(ol, 0x0E0812, 1.0);
+			g.beginFill(0xFF3D8B, 1.0);
+			fillPoly(g, [right - tw + tsk, y, right, y, right - tsk, y + th, right - tw, y + th]);
+			g.endFill();
+			g.lineStyle();
+			trickScoreTf.visible = true;
+			trickScoreTf.text = commas(trickScore);
+			var ss = Math.round(42.0 * sc);
+			placeVice(trickScoreTf, fViceItalic, TextFormatAlign.CENTER, right - tw, y + th * 0.5 - ss * 0.74, tw, ss, 0xFFFFFF);
+		} else if (trickPhase == 2) {
+			var t = clamp01(trickShow / 100.0);
+			var alp = Math.min(1.0, t * 3.0);
+			var gw = 300.0 * sc;
+			var gh = 230.0 * sc;
+			var gx = right - gw;
+			var gsk = 26.0 * sc;
+			var m = new Matrix();
+			m.createGradientBox(gw, gh, Math.PI / 2, gx, top);
+			g.lineStyle(ol, 0x0E0812, alp);
+			g.beginGradientFill(GradientType.LINEAR, [0x7A2BD9, 0xFF3D8B], [alp, alp], [0, 255], m);
+			fillPoly(g, [gx + gsk, top, right, top, right - gsk, top + gh, gx, top + gh]);
+			g.endFill();
+			g.lineStyle();
+			var ms = Math.round(110.0 * sc);
+			trickMultTf.visible = true;
+			trickMultTf.text = "×" + trickMult;
+			placeVice(trickMultTf, fViceItalic, TextFormatAlign.CENTER, gx, top + 14.0 * sc, gw, ms, 0xFFFFFF, alp);
+			var cs = Math.round(44.0 * sc);
+			trickComboTf.visible = true;
+			trickComboTf.text = "COMBO";
+			placeVice(trickComboTf, fViceItalic, TextFormatAlign.CENTER, gx, top + gh - cs * 1.75, gw, cs, 0xFFFFFF, alp);
+			var y = top + gh + 14.0 * sc;
+			var tw = 300.0 * sc;
+			var th = 64.0 * sc;
+			g.beginFill(0xFF3D8B, alp);
+			fillPoly(g, [right - tw + 20.0 * sc, y, right, y + 6.0 * sc, right - 20.0 * sc, y + th, right - tw, y + th - 6.0 * sc]);
+			g.endFill();
+			var ss = Math.round(46.0 * sc);
+			trickScoreTf.visible = true;
+			trickScoreTf.text = "+" + commas(trickScore);
+			placeVice(trickScoreTf, fViceItalic, TextFormatAlign.CENTER, right - tw, y + th * 0.5 - ss * 0.74, tw, ss, 0xFFFFFF, alp);
+		} else if (trickPhase == 3) {
+			var t = clamp01(trickShow / 100.0);
+			var alp = Math.min(1.0, t * 3.0);
+			var tilt = 34.0 * sc;
+			g.lineStyle(ol, 0x0E0812, alp);
+			g.beginFill(0x8A8F98, alp);
+			fillPoly(g, [bx + sk, top + tilt, right, top, right - sk, top + bh, bx, top + bh + tilt]);
+			g.endFill();
+			g.lineStyle();
+			var cs = Math.round(60.0 * sc);
+			trickComboTf.visible = true;
+			trickComboTf.text = "BAILED";
+			placeVice(trickComboTf, fViceItalic, TextFormatAlign.CENTER, bx, top + bh * 0.5 + tilt * 0.5 - cs * 0.74, bw, cs, 0xFFFFFF, alp);
+			var y = top + bh + tilt + 22.0 * sc;
+			var ss = Math.round(42.0 * sc);
+			trickScoreTf.visible = true;
+			trickScoreTf.text = commas(trickScore);
+			placeVice(trickScoreTf, fViceItalic, TextFormatAlign.RIGHT, right - 300.0 * sc, y, 300.0 * sc - sk, ss, 0xB8BCC4, alp);
+			var sw = trickScoreTf.textWidth + 16.0 * sc;
+			g.lineStyle(Math.max(2.0, 6.0 * sc), 0xFF3D8B, alp);
+			g.moveTo(right - sk - sw, y + ss * 0.95);
+			g.lineTo(right - sk + 8.0 * sc, y + ss * 0.55);
+			g.lineStyle();
+		}
+	}
+
+	/** A slanted bar (parallelogram), filled, no outline. */
+	function slant(g:Graphics, x:Float, y:Float, bw:Float, bh:Float, sk:Float, color:Int, alpha:Float) {
+		g.beginFill(color, alpha);
+		fillPoly(g, [x + sk, y, x + bw, y, x + bw - sk, y + bh, x, y + bh]);
+		g.endFill();
+	}
+
+	/** A closed polygon from flat x,y pairs, inside the current fill. */
+	static function fillPoly(g:Graphics, pts:Array<Float>) {
+		g.moveTo(pts[0], pts[1]);
+		var i = 2;
+		while (i < pts.length) {
+			g.lineTo(pts[i], pts[i + 1]);
+			i += 2;
+		}
+		g.lineTo(pts[0], pts[1]);
+	}
+
+	static function commas(n:Int):String {
+		var s = Std.string(n < 0 ? -n : n);
+		var out = "";
+		while (s.length > 3) {
+			out = "," + s.substr(s.length - 3) + out;
+			s = s.substr(0, s.length - 3);
+		}
+		return (n < 0 ? "-" : "") + s + out;
+	}
+
+	static function pint(p:Array<String>, i:Int):Int {
+		if (p.length <= i) return 0;
+		var v = Std.parseInt(p[i]);
+		return v == null ? 0 : v;
+	}
+
 	/** The props' geometry (Rust overlay.rs props_text): tan, radius, blades, ducted, broken
 		bits, the drone's right, forward and up axes, the frame's centre, the four hubs. */
 	public function fpv_props(on:Bool, geometry:String):String {
+		if (geometry == "nav:off") {
+			navOn = false;
+			navRadarOn = false;
+			navTopBar = false;
+			drawSticks();
+			drawNav();
+			apply();
+			return "ok";
+		}
+		if (geometry.substr(0, 4) == "nav:") {
+			var p = geometry.substr(4).split(",");
+			navOn = on;
+			navRadarOn = p.length > 0 && p[0] == "1";
+			navTopBar = p.length > 0 && (p[0] == "1" || p[0] == "2");
+			navHdg = p.length > 1 ? Std.parseFloat(p[1]) : 0.0;
+			navHomeDeg = p.length > 2 ? Std.parseFloat(p[2]) : 0.0;
+			navHomeDist = p.length > 3 ? Std.parseFloat(p[3]) : 0.0;
+			navWpOn = p.length > 4 && p[4] == "1";
+			navWpDeg = p.length > 5 ? Std.parseFloat(p[5]) : 0.0;
+			navWpDist = p.length > 6 ? Std.parseFloat(p[6]) : 0.0;
+			navPmOn = p.length > 7 && p[7] == "1";
+			navPmU = p.length > 8 ? Std.parseFloat(p[8]) : 0.5;
+			navPmV = p.length > 9 ? Std.parseFloat(p[9]) : 0.5;
+			navPmDist = p.length > 10 ? Std.parseFloat(p[10]) : 0.0;
+			navRth = p.length > 11 ? Std.parseInt(p[11]) : 0;
+			if (Math.isNaN(navHdg)) navHdg = 0.0;
+			if (Math.isNaN(navHomeDeg)) navHomeDeg = 0.0;
+			if (Math.isNaN(navHomeDist)) navHomeDist = 0.0;
+			if (Math.isNaN(navWpDeg)) navWpDeg = 0.0;
+			if (Math.isNaN(navWpDist)) navWpDist = 0.0;
+			if (Math.isNaN(navPmU)) navPmU = 0.5;
+			if (Math.isNaN(navPmV)) navPmV = 0.5;
+			if (Math.isNaN(navPmDist)) navPmDist = 0.0;
+			drawSticks();
+			drawNav();
+			apply();
+			return "ok";
+		}
+		if (geometry == "trick:off") {
+			trickOn = false;
+			drawTricks();
+			apply();
+			return "ok";
+		}
+		if (geometry.substr(0, 6) == "trick:") {
+			var p = geometry.substr(6).split("|");
+			trickOn = on;
+			trickPhase = pint(p, 0);
+			trickMult = pint(p, 1);
+			trickScore = pint(p, 2);
+			trickTimer = pint(p, 3);
+			trickChain = p.length > 4 ? p[4] : "";
+			trickNewest = p.length > 5 ? p[5] : "";
+			trickFlash = pint(p, 6);
+			trickSession = pint(p, 7);
+			trickBest = pint(p, 8);
+			trickShow = pint(p, 9);
+			trickSessionAlpha = pint(p, 10);
+			trickOlder = pint(p, 11);
+			trickUrl = p.length > 12 ? p[12] : "";
+			drawTricks();
+			apply();
+			return "ok";
+		}
+		if (geometry == "crosshair:on" || geometry == "crosshair:off") {
+			crosshairOn = (geometry == "crosshair:on");
+			drawCrosshair();
+			apply();
+			return "ok";
+		}
+		if (geometry == "sticks:off") {
+			sticksOn = false;
+			drawSticks();
+			apply();
+			return "ok";
+		}
+		if (geometry.substr(0, 10) == "sticks:on,") {
+			var p = geometry.substr(10).split(",");
+			for (i in 0...4) {
+				var v = i < p.length ? Std.parseFloat(p[i]) : 0.0;
+				stAx[i] = Math.isNaN(v) ? 0.0 : v;
+			}
+			sticksOn = true;
+			drawSticks();
+			apply();
+			return "ok";
+		}
 		// "rpm:a,b,c,d": only the props' rpm (the movie's root takes no more than its first
 		// functions: a further one is refused with a ReferenceError)
 		if (geometry.substr(0, 4) == "rpm:") {
@@ -1027,6 +1811,13 @@ class Osd {
 			// the mod logs what fpv_style answers: this says why the overlay is missing
 			root.fpv_error = "the overlay failed to start: " + Std.string(e);
 			root.fpv_style = Osd.failed;
+			#if (menu_preview || menu_radio_preview)
+			var errTf = new TextField();
+			errTf.width = 1200; errTf.height = 600;
+			errTf.defaultTextFormat = new TextFormat("_sans", 24, 0xFF4444);
+			errTf.text = root.fpv_error;
+			root.addChild(errTf);
+			#end
 			return;
 		}
 		root.addChild(o);
@@ -1048,6 +1839,32 @@ class Osd {
 		o.fpv_props(true, "1.1918,0.0648,3,0,0,1,0,0,0,-0.4226,0.9063,0,0.9063,0.4226,0,-0.0372,-0.0493,0.0795,-0.0282,0.0249,-0.0795,-0.0282,0.0249,0.0795,0.0390,-0.1192,-0.0795,0.0390,-0.1192");
 		o.fpv_prop_rpm(0, 0, 0, 0);
 		o.fpv_menu(true, "Drone\tFreestyler\nVideo\tAnalog\nOSD\tBetaflight", 1, "Help text here.");
+		#elseif dji_avata2_preview
+		o.fpv_style(true, true);
+		o.fpv_osd(true, "dji", "avata2\tN\t55m\t2m/s\t40m\t2m/s\t3m\t80\t0\t80\t15'30\"\t4\t4\t24\tok\t20\t75%\t10\t\t15min\t10min\tL", "You can move the cursor to highlight icons, or change settings in Menu\twarn\tAircraft not connected to DJI Fly");
+		#elseif dji_nogps_preview
+		o.fpv_style(true, true);
+		o.fpv_osd(true, "dji", "avata2\tM\t0.0m\t0.0m/s\t- - m\t0.0m/s\t\t14\t2\t14\t00'00\"\t0\t4\t23\toff\t0\t100%\t25\t01:24\t\t\t", "\tcrit\tESC error");
+		#elseif dji_o4_preview
+		o.fpv_style(true, true);
+		o.fpv_osd(true, "dji", "o4\tM\t18m\t2.0m/s\t120m\t65.0km/h\t\t23.8V\t0\t80\t\t0\t4\t37\tok\t0\t100%\t25\t\t\t\t", "\twarn\tLow RC signal");
+		#elseif menu_preview
+		o.fpv_style(true, true);
+		var p = "HDR\t1\tkb\tDJI Avata 2\tReady to fly\tAcro\tDJI Avata 2\t25° · FOV 110°\tDigital 16:9\tDJI RC3\t1\t70\t670\t0\t0\t25\t110\t1\t0\t0.15\t-0.1\t0.3\t-0.25\t3\t1\tavata2|377 g|4S 1100mAh|1404 3800kV|3-blade ducted|HDZero Nano 90|Digital\n"
+			+ "ROW\tchk\tDJI Avata 2\t1\n"
+			+ "ROW\tchk\tFreestyler (5\" 6S)\t0\n"
+			+ "ROW\tchk\tPropEater (5\" Racer)\t0\n"
+			+ "ROW\tchk\tBetaFPV Air65 II\t0\n"
+			+ "ROW\tchk\tMeteor 75 Pro\t0\n"
+			+ "ROW\tchk\tNomade 7\"\t0";
+		o.fpv_menu(true, p, 0, "Select drone preset");
+		#elseif menu_radio_preview
+		o.fpv_style(true, true);
+		var p = "HDR\t5\tkb\tDJI Avata 2\tReady to fly\tAcro\tDJI Avata 2\t25° · FOV 110°\tDigital 16:9\tDJI RC3\t1\t70\t670\t0\t0\t25\t110\t1\t0\t0.42\t0.25\t0.18\t-0.35\t65\t1\tavata2|377 g|4S 1100mAh|1404 3800kV|3-blade ducted|HDZero Nano 90|Digital\n"
+			+ "ROW\tact\tRun radio setup (F4)\tReady\n"
+			+ "ROW\tact\tBetaflight Configurator\tOpen in browser\n"
+			+ "ROW\tval\tRC3 mode switch\tS / M / N live";
+		o.fpv_menu(true, p, 0, "Move your sticks and flip switches, or press Enter for full F4 wizard");
 		#end
 	}
 }

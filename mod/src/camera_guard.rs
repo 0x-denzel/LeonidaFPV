@@ -30,9 +30,9 @@ pub fn install() {
         )
     };
     match installed {
-        Ok(Some(_)) => zrox::log!("larp-fpv: camera stop guard installed"),
-        Ok(None) => zrox::log!("larp-fpv: camera stop already hooked; the flight re-takes the screen instead"),
-        Err(error) => zrox::log!("larp-fpv: camera stop guard unavailable ({error}); the flight re-takes the screen instead"),
+        Ok(Some(_)) => zrox::log!("leonidafpv: camera stop guard installed"),
+        Ok(None) => zrox::log!("leonidafpv: camera stop already hooked; the flight re-takes the screen instead"),
+        Err(error) => zrox::log!("leonidafpv: camera stop guard unavailable ({error}); the flight re-takes the screen instead"),
     }
 }
 

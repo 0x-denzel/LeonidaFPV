@@ -8,7 +8,7 @@ use core::sync::atomic::{AtomicI32, AtomicI64, Ordering};
 use zrox::{Error, Result, Vec3};
 
 const MAGIC: u32 = 0x5650_4C46;
-const VERSION: u32 = 14;
+const VERSION: u32 = 19;
 pub const MAX_SIGNAL_LINES: usize = 320;
 pub const SIGNAL_BYTES: usize = 5;
 pub const MAX_OPTIONS: usize = 20;
@@ -123,6 +123,126 @@ pub struct Bridge {
     wind_valid: u32,
     /// NUL-terminated UTF-8 profile directory, immutable after host startup.
     data_dir: [u8; 260 * 3],
+    cell_count: u32,
+    pack_voltage: f32,
+    mah_drawn: f32,
+    capacity_mah: f32,
+    camera_tilt_deg: f32,
+    camera_fov_y: f32,
+    cam_forward: [f32; 3],
+    cam_right: [f32; 3],
+    armed_seconds: f32,
+    rc_quality: i32,
+    arming_disable: [u8; 96],
+    signal_strength: f32,
+    wind_enabled: u32,
+    battery_drain: u32,
+    rc_source: u32,
+    rc_needs_setup: u32,
+    rc_axes: [f32; 4],
+    rc_buttons: u32,
+    rc_device: [u8; 64],
+    active_preset: [u8; 64],
+    presets_uptilt: f32,
+    host_cmd_seq: AtomicI32,
+    host_cmd_done: AtomicI32,
+    host_cmd: u32,
+    gimbal_axis: i32,
+    gimbal_inverted: u32,
+    gimbal_analog: u32,
+    gimbal_step_deg: f32,
+    gimbal_live_deg: f32,
+    host_cmd_a: i32,
+    host_cmd_b: i32,
+    host_cmd_c: i32,
+    host_cmd_flags: u32,
+    host_cmd_f: [f32; 4],
+    cal_min: [f32; 4],
+    cal_center: [f32; 4],
+    cal_max: [f32; 4],
+    raw_axis_count: i32,
+    raw_button_count: i32,
+    raw_buttons: u32,
+    radio_complete: i32,
+    raw_axes: [f32; 8],
+    stick_deadzone: f32,
+    radio_only: u32,
+    stick_axes: [i32; 4],
+    aux_kind: [i32; 6],
+    aux_index: [i32; 6],
+    aux_flags: [u32; 6],
+    aux_live: [f32; 6],
+    rates_valid: i32,
+    bf_rates_type: i32,
+    bf_rc_rate: [i32; 3],
+    bf_srate: [i32; 3],
+    bf_expo: [i32; 3],
+    bf_limit: [i32; 3],
+    bf_thr_mid: i32,
+    bf_thr_expo: i32,
+    bf_max_dps: [f32; 3],
+    rates_status_msg: [u8; 48],
+    wizard_active: i32,
+    angular_velocity: [f32; 3],
+    impact_count: u32,
+    rth_state: u32,
+    rth_aux_kind: i32,
+    rth_aux_index: i32,
+    rth_aux_flags: u32,
+}
+
+#[derive(Clone, Default)]
+pub struct RawRadio {
+    pub axis_count: i32,
+    pub button_count: i32,
+    pub raw_buttons: u32,
+    pub complete: bool,
+    pub raw_axes: [f32; 8],
+    pub deadzone: f32,
+    pub radio_only: bool,
+    pub stick_axes: [i32; 4],
+    pub aux_kind: [i32; 6],
+    pub aux_index: [i32; 6],
+    pub aux_flags: [u32; 6],
+    pub aux_live: [f32; 6],
+    pub wizard_active: bool,
+}
+
+#[derive(Clone, Default)]
+pub struct LiveRates {
+    pub valid: bool,
+    pub rates_type: i32,
+    pub rc_rate: [i32; 3],
+    pub srate: [i32; 3],
+    pub expo: [i32; 3],
+    pub limit: [i32; 3],
+    pub thr_mid: i32,
+    pub thr_expo: i32,
+    pub max_dps: [f32; 3],
+    pub status: alloc::string::String,
+}
+
+/// Live drone telemetry published by fpvhost for DJI Goggles 3 / O4 OSD rendering.
+#[derive(Clone, Default)]
+pub struct DjiTelemetry {
+    pub flags: u32,
+    pub cell_count: u32,
+    pub cell_voltage: f32,
+    pub pack_voltage: f32,
+    pub mah_drawn: f32,
+    pub capacity_mah: f32,
+    pub camera_tilt_deg: f32,
+    pub camera_fov_y: f32,
+    pub cam_forward: [f32; 3],
+    pub cam_right: [f32; 3],
+    pub armed_seconds: f32,
+    pub rc_quality: i32,
+    pub arming_disable: alloc::string::String,
+    pub signal_strength: f32,
+    pub video_noise: f32,
+    pub speed_kmh: f32,
+    pub position: [f32; 3],
+    pub velocity: [f32; 3],
 }
 
 /// The drone's own props as the onboard camera sees them. Camera space: x right, y up,
@@ -168,16 +288,35 @@ pub struct MenuRows {
 }
 
 /// Option rows (fpvhost.c O_*).
+pub const OPT_PRESET: usize = 0;
 pub const OPT_VIDEO: usize = 1;
 pub const OPT_ASPECT: usize = 2;
 pub const OPT_OSD: usize = 3;
+pub const OPT_TILT: usize = 4;
+pub const OPT_FOV: usize = 5;
+pub const OPT_RATES: usize = 6;
+pub const OPT_THR_EXPO: usize = 7;
+pub const OPT_HEAR: usize = 8;
+pub const OPT_MOTOR_VOL: usize = 9;
+pub const OPT_BEEP_VOL: usize = 10;
+pub const OPT_WIND_VOL: usize = 11;
 pub const OPT_TONE: usize = 12;
 pub const OPT_PROPS: usize = 13;
+pub const OPT_SIGNAL_LOSS: usize = 14;
 pub const OPT_CONFIGURATOR: usize = 15;
+pub const OPT_PHYSICS: usize = 16;
 pub const OPT_PILOT_GEAR: usize = 17;
 /// War mode: the war drone only, and it explodes on vehicles and people (war.rs).
 pub const OPT_WAR_MODE: usize = 18;
 pub const OPT_NPC_REACTIONS: usize = 19;
+/// fpv_drone_flags bits mirrored from libfpv.h.
+pub const FLAG_ARMED: u32 = 1 << 0;
+pub const FLAG_FAILSAFE: u32 = 1 << 1;
+pub const FLAG_CRASHED: u32 = 1 << 2;
+pub const FLAG_ON_GROUND: u32 = 1 << 5;
+pub const FLAG_MODE_ANGLE: u32 = 1 << 6;
+pub const FLAG_MODE_HORIZON: u32 = 1 << 7;
+pub const FLAG_TURTLE: u32 = 1 << 8;
 /// fpv_drone_flags: the pilot's OSD disable switch is on.
 pub const FLAG_OSD_DISABLED: u32 = 1 << 9;
 /// fpv_drone_flags: libfpv hears the drone from the pilot (its "Hear the drone from" setting and
@@ -205,13 +344,27 @@ const _: () = {
     assert!(core::mem::offset_of!(Bridge, video_seq) == 6280);
     assert!(core::mem::offset_of!(Bridge, video_lines) == 6296);
     assert!(core::mem::offset_of!(Bridge, overlay_open) == 6296 + MAX_SIGNAL_LINES * SIGNAL_BYTES);
+    assert!(core::mem::offset_of!(Bridge, wind_enabled) == 9016);
+    assert!(core::mem::offset_of!(Bridge, host_cmd_seq) == 9184);
     assert!(core::mem::offset_of!(Bridge, props_seq) == 6296 + MAX_SIGNAL_LINES * SIGNAL_BYTES + 4);
     assert!(core::mem::offset_of!(Bridge, prop_hubs) == 6296 + MAX_SIGNAL_LINES * SIGNAL_BYTES + 76);
     assert!(core::mem::offset_of!(Bridge, rotation) == 6296 + MAX_SIGNAL_LINES * SIGNAL_BYTES + 144);
     assert!(core::mem::offset_of!(Bridge, view) == 6296 + MAX_SIGNAL_LINES * SIGNAL_BYTES + 164);
     assert!(core::mem::offset_of!(Bridge, wind) == 6296 + MAX_SIGNAL_LINES * SIGNAL_BYTES + 168);
     assert!(core::mem::offset_of!(Bridge, data_dir) == 6296 + MAX_SIGNAL_LINES * SIGNAL_BYTES + 184);
-    assert!(core::mem::size_of::<Bridge>() == 8864);
+    assert!(core::mem::offset_of!(Bridge, cell_count) == 8860);
+    assert!(core::mem::offset_of!(Bridge, pack_voltage) == 8864);
+    assert!(core::mem::offset_of!(Bridge, arming_disable) == 8916);
+    assert!(core::mem::offset_of!(Bridge, gimbal_axis) == 9196);
+    assert!(core::mem::offset_of!(Bridge, host_cmd_a) == 9216);
+    assert!(core::mem::offset_of!(Bridge, raw_axis_count) == 9296);
+    assert!(core::mem::offset_of!(Bridge, rates_valid) == 9464);
+    assert!(core::mem::offset_of!(Bridge, wizard_active) == 9588);
+    assert!(core::mem::offset_of!(Bridge, angular_velocity) == 9592);
+    assert!(core::mem::offset_of!(Bridge, impact_count) == 9604);
+    assert!(core::mem::offset_of!(Bridge, rth_state) == 9608);
+    assert!(core::mem::offset_of!(Bridge, rth_aux_flags) == 9620);
+    assert!(core::mem::size_of::<Bridge>() == 9624);
 };
 
 static mut BRIDGE: usize = 0;
@@ -343,7 +496,7 @@ impl Bridge {
         unsafe { read_volatile(addr_of!(self.rotation)) }
     }
 
-    /// larpfpv.ini drone_model: 0 none, 1 the game's drone prop where the drone flies.
+    /// leonidafpv.ini drone_model: 0 none, 1 the game's drone prop where the drone flies.
     pub fn drone_model(&self) -> u32 {
         unsafe { read_volatile(addr_of!(self.drone_model)) }
     }
@@ -562,6 +715,199 @@ impl Bridge {
 
     pub fn flags(&self) -> u32 {
         unsafe { read_volatile(addr_of!(self.flags)) }
+    }
+
+    pub fn dji_telemetry(&self) -> DjiTelemetry {
+        unsafe {
+            let disable = read_volatile(addr_of!(self.arming_disable));
+            DjiTelemetry {
+                flags: read_volatile(addr_of!(self.flags)),
+                cell_count: read_volatile(addr_of!(self.cell_count)),
+                cell_voltage: read_volatile(addr_of!(self.cell_voltage)),
+                pack_voltage: read_volatile(addr_of!(self.pack_voltage)),
+                mah_drawn: read_volatile(addr_of!(self.mah_drawn)),
+                capacity_mah: read_volatile(addr_of!(self.capacity_mah)),
+                camera_tilt_deg: read_volatile(addr_of!(self.camera_tilt_deg)),
+                camera_fov_y: read_volatile(addr_of!(self.camera_fov_y)),
+                cam_forward: read_volatile(addr_of!(self.cam_forward)),
+                cam_right: read_volatile(addr_of!(self.cam_right)),
+                armed_seconds: read_volatile(addr_of!(self.armed_seconds)),
+                rc_quality: read_volatile(addr_of!(self.rc_quality)),
+                arming_disable: text(&disable),
+                signal_strength: read_volatile(addr_of!(self.signal_strength)),
+                video_noise: read_volatile(addr_of!(self.video_noise)),
+                speed_kmh: read_volatile(addr_of!(self.speed_kmh)),
+                position: read_volatile(addr_of!(self.position)),
+                velocity: read_volatile(addr_of!(self.velocity)),
+            }
+        }
+    }
+
+    pub fn rc_live(&self) -> (u32, bool, [f32; 4], u32, alloc::string::String) {
+        unsafe {
+            let dev = read_volatile(addr_of!(self.rc_device));
+            (
+                read_volatile(addr_of!(self.rc_source)),
+                read_volatile(addr_of!(self.rc_needs_setup)) != 0,
+                read_volatile(addr_of!(self.rc_axes)),
+                read_volatile(addr_of!(self.rc_buttons)),
+                text(&dev),
+            )
+        }
+    }
+
+    pub fn gimbal_info(&self) -> (i32, bool, bool, f32, f32) {
+        unsafe {
+            (
+                read_volatile(addr_of!(self.gimbal_axis)),
+                read_volatile(addr_of!(self.gimbal_inverted)) != 0,
+                read_volatile(addr_of!(self.gimbal_analog)) != 0,
+                read_volatile(addr_of!(self.gimbal_step_deg)),
+                read_volatile(addr_of!(self.gimbal_live_deg)),
+            )
+        }
+    }
+
+    pub fn wind_enabled(&self) -> bool {
+        unsafe { read_volatile(addr_of!(self.wind_enabled)) != 0 }
+    }
+
+    pub fn battery_drain(&self) -> bool {
+        unsafe { read_volatile(addr_of!(self.battery_drain)) != 0 }
+    }
+
+    #[allow(dead_code)]
+    pub fn active_preset(&self) -> alloc::string::String {
+        let p = unsafe { read_volatile(addr_of!(self.active_preset)) };
+        text(&p)
+    }
+
+    pub fn presets_uptilt(&self) -> f32 {
+        unsafe { read_volatile(addr_of!(self.presets_uptilt)) }
+    }
+
+    pub fn send_host_cmd(&self, cmd: u32) {
+        let p = self.raw();
+        unsafe {
+            write_volatile(addr_of_mut!((*p).host_cmd), cmd);
+        }
+        self.host_cmd_seq.fetch_add(1, Ordering::SeqCst);
+    }
+
+    pub fn send_host_cmd_args(&self, cmd: u32, a: i32, b: i32, c: i32, flags: u32, f: [f32; 4]) {
+        let p = self.raw();
+        unsafe {
+            write_volatile(addr_of_mut!((*p).host_cmd_a), a);
+            write_volatile(addr_of_mut!((*p).host_cmd_b), b);
+            write_volatile(addr_of_mut!((*p).host_cmd_c), c);
+            write_volatile(addr_of_mut!((*p).host_cmd_flags), flags);
+            write_volatile(addr_of_mut!((*p).host_cmd_f), f);
+            write_volatile(addr_of_mut!((*p).host_cmd), cmd);
+        }
+        self.host_cmd_seq.fetch_add(1, Ordering::SeqCst);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn send_calibration(
+        &self,
+        stick_axes: [i32; 4],
+        inv_mask: u32,
+        cal_min: [f32; 4],
+        cal_center: [f32; 4],
+        cal_max: [f32; 4],
+        deadzone: f32,
+        gimbal_axis: i32,
+        gimbal_center: f32,
+        gimbal_min: f32,
+        gimbal_max: f32,
+    ) {
+        let mut packed: u32 = 0;
+        for (k, &ax) in stick_axes.iter().enumerate() {
+            let byte = (ax.clamp(-127, 127) as i8) as u8 as u32;
+            packed |= byte << (k * 8);
+        }
+        let p = self.raw();
+        unsafe {
+            write_volatile(addr_of_mut!((*p).cal_min), cal_min);
+            write_volatile(addr_of_mut!((*p).cal_center), cal_center);
+            write_volatile(addr_of_mut!((*p).cal_max), cal_max);
+        }
+        self.send_host_cmd_args(
+            9,
+            packed as i32,
+            inv_mask as i32,
+            gimbal_axis,
+            0,
+            [deadzone, gimbal_center, gimbal_min, gimbal_max],
+        );
+    }
+
+    pub fn raw_radio(&self) -> RawRadio {
+        unsafe {
+            RawRadio {
+                axis_count: read_volatile(addr_of!(self.raw_axis_count)),
+                button_count: read_volatile(addr_of!(self.raw_button_count)),
+                raw_buttons: read_volatile(addr_of!(self.raw_buttons)),
+                complete: read_volatile(addr_of!(self.radio_complete)) != 0,
+                raw_axes: read_volatile(addr_of!(self.raw_axes)),
+                deadzone: read_volatile(addr_of!(self.stick_deadzone)),
+                radio_only: read_volatile(addr_of!(self.radio_only)) != 0,
+                stick_axes: read_volatile(addr_of!(self.stick_axes)),
+                aux_kind: read_volatile(addr_of!(self.aux_kind)),
+                aux_index: read_volatile(addr_of!(self.aux_index)),
+                aux_flags: read_volatile(addr_of!(self.aux_flags)),
+                aux_live: read_volatile(addr_of!(self.aux_live)),
+                wizard_active: read_volatile(addr_of!(self.wizard_active)) != 0,
+            }
+        }
+    }
+
+    pub fn live_rates(&self) -> LiveRates {
+        unsafe {
+            let msg = read_volatile(addr_of!(self.rates_status_msg));
+            LiveRates {
+                valid: read_volatile(addr_of!(self.rates_valid)) != 0,
+                rates_type: read_volatile(addr_of!(self.bf_rates_type)),
+                rc_rate: read_volatile(addr_of!(self.bf_rc_rate)),
+                srate: read_volatile(addr_of!(self.bf_srate)),
+                expo: read_volatile(addr_of!(self.bf_expo)),
+                limit: read_volatile(addr_of!(self.bf_limit)),
+                thr_mid: read_volatile(addr_of!(self.bf_thr_mid)),
+                thr_expo: read_volatile(addr_of!(self.bf_thr_expo)),
+                max_dps: read_volatile(addr_of!(self.bf_max_dps)),
+                status: text(&msg),
+            }
+        }
+    }
+
+    pub fn angular_velocity(&self) -> [f32; 3] {
+        unsafe { read_volatile(addr_of!(self.angular_velocity)) }
+    }
+
+    pub fn impact_count(&self) -> u32 {
+        unsafe { read_volatile(addr_of!(self.impact_count)) }
+    }
+
+    pub fn rth_state(&self) -> u32 {
+        unsafe { read_volatile(addr_of!(self.rth_state)) }
+    }
+
+    pub fn rth_binding(&self) -> (i32, i32, u32) {
+        unsafe {
+            (
+                read_volatile(addr_of!(self.rth_aux_kind)),
+                read_volatile(addr_of!(self.rth_aux_index)),
+                read_volatile(addr_of!(self.rth_aux_flags)),
+            )
+        }
+    }
+
+    pub fn toggle_rth(&self) {
+        self.send_host_cmd(19);
+    }
+
+    pub fn bind_rth(&self, kind: i32, index: i32, flags: u32) {
+        self.send_host_cmd_args(20, 0, kind, index, flags, [0.0; 4]);
     }
 
     /// The host's last status line.

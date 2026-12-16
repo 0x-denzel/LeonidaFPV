@@ -1,0 +1,181 @@
+//! Lazy GTA VI GPU texture uploader for the 4 pre-baked 24-frame 3D drone turntable sheets.
+//! GTA VI Scaleform rejects SWF Tag 21 embedded bitmaps, so we upload RGBA DDS textures through
+//! `Game::create_texture` and pass their `img://<dict_key>/<tex_hash>` URLs to `MenuPanel.hx`.
+
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+use core::cell::UnsafeCell;
+
+use zrox::textures::{self, RuntimeTexture};
+use zrox::Game;
+
+static AVATA2_RLE: &[u8] = include_bytes!("hero_assets/hero_avata2.rle");
+static FIVE_RLE: &[u8] = include_bytes!("hero_assets/hero_five.rle");
+static WHOOP75_RLE: &[u8] = include_bytes!("hero_assets/hero_whoop75.rle");
+static WHOOP65_RLE: &[u8] = include_bytes!("hero_assets/hero_whoop65.rle");
+static RADIO_BOXER_RLE: &[u8] = include_bytes!("hero_assets/radio_boxer.rle");
+/// The combo HUD art (tools/bake_combo_sheet.py), shown by Osd.hx.
+static COMBO_SHEET_RLE: &[u8] = include_bytes!("hero_assets/combo_sheet.rle");
+static PHONE_ICON_RLE: &[u8] = include_bytes!("hero_assets/phone_icon.rle");
+
+const NAMES: [&str; 7] = [
+    "lfpv_hero_avata2",
+    "lfpv_hero_five",
+    "lfpv_hero_whoop75",
+    "lfpv_hero_whoop65",
+    "lfpv_radio_boxer",
+    "lfpv_combo_sheet",
+    "lfpv_phone_icon",
+];
+
+enum Entry {
+    Idle,
+    Pending(RuntimeTexture),
+    Ready(RuntimeTexture, String),
+    Failed,
+}
+
+struct Bank {
+    entries: [Entry; 7],
+}
+
+struct Slot(UnsafeCell<Bank>);
+unsafe impl Sync for Slot {}
+
+static BANK: Slot = Slot(UnsafeCell::new(Bank {
+    entries: [Entry::Idle, Entry::Idle, Entry::Idle, Entry::Idle, Entry::Idle, Entry::Idle, Entry::Idle],
+}));
+
+fn bank() -> &'static mut Bank {
+    // SAFETY: home thread only.
+    unsafe { &mut *BANK.0.get() }
+}
+
+fn kind_index(kind: &str) -> usize {
+    match kind {
+        "avata2" => 0,
+        "whoop75" => 2,
+        "whoop65" => 3,
+        _ => 1,
+    }
+}
+
+fn decode_rle(data: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    if data.len() < 4 {
+        return None;
+    }
+    let w = u16::from_le_bytes([data[0], data[1]]) as u32;
+    let h = u16::from_le_bytes([data[2], data[3]]) as u32;
+    let total = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
+    let mut out = vec![0u8; total];
+    let mut src = 4usize;
+    let mut dst = 0usize;
+    while src < data.len() && dst < total {
+        let tag = data[src];
+        src += 1;
+        if tag == 0 {
+            if src + 1 >= data.len() {
+                break;
+            }
+            let cnt = u16::from_le_bytes([data[src], data[src + 1]]) as usize;
+            src += 2;
+            dst = dst.saturating_add(cnt * 4).min(total);
+        } else {
+            let bytes = (tag as usize) * 4;
+            if src + bytes > data.len() || dst + bytes > total {
+                break;
+            }
+            out[dst..dst + bytes].copy_from_slice(&data[src..src + bytes]);
+            src += bytes;
+            dst += bytes;
+        }
+    }
+    Some((w, h, out))
+}
+
+/// Returns the `img://<dict_key>/<tex_hash>` URL for `kind` once uploaded to GTA VI's TXD store,
+/// kicking off the background GPU upload on first request.
+pub fn url_for(game: &Game<'_>, kind: &str) -> String {
+    url_for_idx(game, kind_index(kind))
+}
+
+/// Returns the `img://<dict_key>/<tex_hash>` URL for the 24-frame 3D Radiomaster Boxer controller sheet.
+pub fn url_for_radio(game: &Game<'_>) -> String {
+    url_for_idx(game, 4)
+}
+
+/// Returns the img://<dict_key>/<tex_hash> URL for the combo HUD sheet (empty until uploaded).
+pub fn url_for_combo(game: &Game<'_>) -> String {
+    url_for_idx(game, 5)
+}
+
+/// Uploads the 128x128 phone app icon once and returns `(dict_key, tex_hash)` when ready.
+pub fn phone_icon_ready(game: &Game<'_>) -> Option<(u64, u32)> {
+    let url = url_for_idx(game, 6);
+    if url.is_empty() {
+        return None;
+    }
+    if let Entry::Ready(tex, _) = &bank().entries[6] {
+        return tex.dict(game).map(|d| (d.key(), textures::hash(NAMES[6])));
+    }
+    None
+}
+
+fn url_for_idx(game: &Game<'_>, idx: usize) -> String {
+    let b = bank();
+    let pending = match &b.entries[idx] {
+        Entry::Ready(_, url) => return url.clone(),
+        Entry::Failed => return String::new(),
+        Entry::Pending(tex) => Some(*tex),
+        Entry::Idle => None,
+    };
+    if let Some(tex) = pending {
+        if tex.is_ready(game) {
+            if let Some(dict) = tex.dict(game) {
+                let path = textures::image_path(dict, textures::hash(NAMES[idx]));
+                zrox::log!("leonidafpv: hero texture ready ({}) -> {}", NAMES[idx], path);
+                b.entries[idx] = Entry::Ready(tex, path.clone());
+                return path;
+            }
+        } else if tex.failed(game) {
+            zrox::log!("leonidafpv: hero texture failed ({})", NAMES[idx]);
+            b.entries[idx] = Entry::Failed;
+        }
+        return String::new();
+    }
+
+    let raw = match idx {
+        0 => AVATA2_RLE,
+        2 => WHOOP75_RLE,
+        3 => WHOOP65_RLE,
+        4 => RADIO_BOXER_RLE,
+        5 => COMBO_SHEET_RLE,
+        6 => PHONE_ICON_RLE,
+        _ => FIVE_RLE,
+    };
+    let Some((w, h, rgba)) = decode_rle(raw) else {
+        b.entries[idx] = Entry::Failed;
+        return String::new();
+    };
+    match game.create_texture(NAMES[idx], w, h, &rgba) {
+        Ok(tex) => {
+            b.entries[idx] = Entry::Pending(tex);
+        }
+        Err(e) => {
+            zrox::log!("leonidafpv: create_texture({}) failed: {e}", NAMES[idx]);
+            b.entries[idx] = Entry::Failed;
+        }
+    }
+    String::new()
+}
+
+pub fn unload(game: &Game<'_>) {
+    let b = bank();
+    for entry in &mut b.entries {
+        match core::mem::replace(entry, Entry::Idle) {
+            Entry::Pending(tex) | Entry::Ready(tex, _) => tex.release(game),
+            Entry::Idle | Entry::Failed => {}
+        }
+    }
+}

@@ -54,7 +54,7 @@ int main(void) {
     swprintf(profile, MAX_PATH, L"%ls\\rates-test-%lu-%llu", cwd, GetCurrentProcessId(), GetTickCount64());
     REQUIRE(CreateDirectoryW(profile, NULL));
     REQUIRE(WideCharToMultiByte(CP_UTF8, 0, profile, -1, g_bridge.data_dir, sizeof g_bridge.data_dir, NULL, NULL));
-    swprintf(g_ini, MAX_PATH * 2, L"%ls\\larpfpv.ini", profile);
+    swprintf(g_ini, MAX_PATH * 2, L"%ls\\leonidafpv.ini", profile);
     swprintf(g_custom_rates, MAX_PATH * 2, L"%ls\\custom_rates.txt", profile);
     fpv_global_config cfg;
     fpv_global_config_defaults(&cfg);

@@ -19,7 +19,7 @@ typedef struct {
     float origin[3], velocity[3], rotation[4], angular[3];
 } WorldPlane;
 
-/* The start of fpvhost.c's FpvBridge, plus the profile at the end (bridge version 14). */
+/* The start of fpvhost.c's FpvBridge, plus the profile at the end (bridge version 15). */
 typedef struct {
     uint32_t magic, version;
     volatile LONG request, done;
@@ -45,8 +45,73 @@ typedef struct {
     int32_t opt_values[MAX_OPTIONS];
     char opt_labels[MAX_OPTIONS][24];
     char opt_texts[MAX_OPTIONS][40];
-    uint8_t unused[8080 - 4904 - MAX_OPTIONS * 40];
+    uint8_t unused[7900 - 4904 - MAX_OPTIONS * 40];
+    volatile LONG props_seq;
+    uint32_t prop_count;
+    float prop_tan, prop_radius;
+    uint32_t prop_blades, prop_ducted;
+    float prop_axes[9], prop_center[3], prop_hubs[16];
+    uint32_t prop_broken;
+    float rotation[4];
+    uint32_t drone_model, view;
+    float wind[3];
+    uint32_t wind_valid;
     char data_dir[MAX_PATH * 3];
+    uint8_t dji_tail[9016 - 8080 - MAX_PATH * 3];
+    uint32_t wind_enabled;
+    uint32_t battery_drain;
+    uint32_t rc_source;
+    uint32_t rc_needs_setup;
+    float rc_axes[4];
+    uint32_t rc_buttons;
+    char rc_device[64];
+    char active_preset[64];
+    float presets_uptilt;
+    volatile LONG host_cmd_seq;
+    volatile LONG host_cmd_done;
+    uint32_t host_cmd;
+    int32_t gimbal_axis;
+    uint32_t gimbal_inverted;
+    uint32_t gimbal_analog;
+    float gimbal_step_deg;
+    float gimbal_live_deg;
+    int32_t host_cmd_a;
+    int32_t host_cmd_b;
+    int32_t host_cmd_c;
+    uint32_t host_cmd_flags;
+    float host_cmd_f[4];
+    float cal_min[4];
+    float cal_center[4];
+    float cal_max[4];
+    int32_t raw_axis_count;
+    int32_t raw_button_count;
+    uint32_t raw_buttons;
+    int32_t radio_complete;
+    float raw_axes[8];
+    float stick_deadzone;
+    uint32_t radio_only;
+    int32_t stick_axes[4];
+    int32_t aux_kind[6];
+    int32_t aux_index[6];
+    uint32_t aux_flags[6];
+    float aux_live[6];
+    int32_t rates_valid;
+    int32_t bf_rates_type;
+    int32_t bf_rc_rate[3];
+    int32_t bf_srate[3];
+    int32_t bf_expo[3];
+    int32_t bf_limit[3];
+    int32_t bf_thr_mid;
+    int32_t bf_thr_expo;
+    float bf_max_dps[3];
+    char rates_status_msg[48];
+    int32_t wizard_active;
+    float angular_velocity[3];
+    uint32_t impact_count;
+    uint32_t rth_state;
+    int32_t rth_aux_kind;
+    int32_t rth_aux_index;
+    uint32_t rth_aux_flags;
 } Bridge;
 _Static_assert(sizeof(WorldPlane) == 84, "bridge layout");
 _Static_assert(offsetof(Bridge, camera) == 40, "bridge layout");
@@ -60,13 +125,24 @@ _Static_assert(offsetof(Bridge, opt_request) == 4320, "bridge layout");
 _Static_assert(offsetof(Bridge, opt_values) == 4344, "bridge layout");
 _Static_assert(offsetof(Bridge, opt_labels) == 4424, "bridge layout");
 _Static_assert(offsetof(Bridge, opt_texts) == 4904, "bridge layout");
+_Static_assert(offsetof(Bridge, props_seq) == 7900, "bridge layout");
 _Static_assert(offsetof(Bridge, data_dir) == 8080, "bridge layout");
+_Static_assert(offsetof(Bridge, wind_enabled) == 9016, "bridge layout");
+_Static_assert(offsetof(Bridge, host_cmd_seq) == 9184, "bridge layout");
+_Static_assert(offsetof(Bridge, gimbal_axis) == 9196, "bridge layout");
+_Static_assert(offsetof(Bridge, host_cmd_a) == 9216, "bridge layout");
+_Static_assert(offsetof(Bridge, raw_axis_count) == 9296, "bridge layout");
+_Static_assert(offsetof(Bridge, rates_valid) == 9464, "bridge layout");
+_Static_assert(offsetof(Bridge, wizard_active) == 9588, "bridge layout");
+_Static_assert(offsetof(Bridge, angular_velocity) == 9592, "bridge layout");
+_Static_assert(offsetof(Bridge, rth_aux_flags) == 9620, "bridge layout");
+_Static_assert(sizeof(Bridge) == 9624, "bridge layout");
 
 enum {
-    MAGIC = 0x56504C46, VERSION = 14,
+    MAGIC = 0x56504C46, VERSION = 19,
     CMD_SPAWN = 1, CMD_DESPAWN = 2,
     STATE_READY = 1, STATE_FLYING = 2,
-    O_RATES_INDEX = 6, O_NPC_REACTIONS_INDEX = 19
+    O_PRESET_INDEX = 0, O_OSD_INDEX = 3, O_RATES_INDEX = 6, O_NPC_REACTIONS_INDEX = 19
 };
 /* fpvhost.c's camera object offsets (CAM_*), in floats. */
 enum { RIGHT = 8, FORWARD = 12, UP = 16, POS = 20, FOV = 28 };
@@ -249,9 +325,9 @@ int main(void) {
     /* A second private folder catches an unintended fallback to the shared path. */
     SetEnvironmentVariableW(L"LIBFPV_DATA_DIR", dir);
 
-    /* Seed larpfpv.ini (overlay_key=F11, rates=4) and custom_rates.txt before starting fpvhost. */
+    /* Seed leonidafpv.ini (overlay_key=F11, rates=4) and custom_rates.txt before starting fpvhost. */
     wchar_t ini_path[MAX_PATH * 2], rates_path[MAX_PATH * 2], settings_json[MAX_PATH * 2], log_path[MAX_PATH * 2];
-    _snwprintf(ini_path, MAX_PATH * 2, L"%ls\\larpfpv.ini", dir);
+    _snwprintf(ini_path, MAX_PATH * 2, L"%ls\\leonidafpv.ini", dir);
     _snwprintf(rates_path, MAX_PATH * 2, L"%ls\\custom_rates.txt", dir);
     _snwprintf(settings_json, MAX_PATH * 2, L"%ls\\settings.json", data_dir);
     _snwprintf(log_path, MAX_PATH * 2, L"%ls\\fpvhost.log", dir);
@@ -289,6 +365,7 @@ int main(void) {
     CHECK(b->state == STATE_READY, "state %ld after start, want %d (ready)\n", b->state, STATE_READY);
     printf("ready: %s\n", b->message);
     CHECK(b->opt_count > O_NPC_REACTIONS_INDEX &&
+          strcmp(b->opt_texts[O_OSD_INDEX], "DJI Avata 2") == 0 &&
           strcmp(b->opt_labels[O_NPC_REACTIONS_INDEX], "NPC reactions") == 0 &&
           b->opt_values[O_NPC_REACTIONS_INDEX] == 1 &&
           strcmp(b->opt_texts[O_NPC_REACTIONS_INDEX], "On") == 0,
@@ -363,13 +440,97 @@ int main(void) {
     Sleep(200);
     CHECK(b->writes == w3 && memcmp(before, cam, sizeof before) == 0, "the camera was written after it was let go\n");
 
+    /* Switch O_PRESET to DJI Avata 2 while flying so apply_option applies it to the live drone,
+     * then verify its native props/duct telemetry and persistence across respawn. */
+    int found_avata2 = 0;
+    for (int step = 0; step < 30; step++) {
+        if (strcmp(b->opt_texts[O_PRESET_INDEX], "DJI Avata 2") == 0) {
+            found_avata2 = 1;
+            break;
+        }
+        CHECK(opt_step(O_PRESET_INDEX, 1, 1000), "O_PRESET step did not complete\n");
+    }
+    CHECK(found_avata2, "DJI Avata 2 preset not listed in O_PRESET\n");
+    Sleep(1500);
+    CHECK(b->prop_count == 4 && b->prop_ducted == 1 && b->prop_blades == 3 &&
+          fabsf(b->prop_radius - 0.0381f) < 0.0005f,
+          "Avata 2 props count=%u ducted=%u blades=%u radius=%.5f\n",
+          b->prop_count, b->prop_ducted, b->prop_blades, b->prop_radius);
+    printf("Avata 2 props: radius=%.4f m, blades=%u, ducted=%u\n", b->prop_radius, b->prop_blades, b->prop_ducted);
+
+    /* Bridge v16 host_cmd toggles wind_enabled (cmd=1) and battery_drain (cmd=2) and returns to prior state. */
+    uint32_t wind0 = b->wind_enabled, drain0 = b->battery_drain;
+    for (int step = 0; step < 2; step++) {
+        b->host_cmd = 1;
+        MemoryBarrier();
+        LONG w = InterlockedIncrement(&b->host_cmd_seq);
+        for (int t = 0; t < 1000 && b->host_cmd_done != w; t += 5) Sleep(5);
+        CHECK(b->host_cmd_done == w, "host_cmd 1 (wind toggle) timed out\n");
+        if (step == 0) CHECK(b->wind_enabled == !wind0, "wind_enabled did not toggle (%u -> %u)\n", wind0, b->wind_enabled);
+    }
+    CHECK(b->wind_enabled == wind0, "wind_enabled did not toggle back (%u vs %u)\n", b->wind_enabled, wind0);
+    for (int step = 0; step < 2; step++) {
+        b->host_cmd = 2;
+        MemoryBarrier();
+        LONG w = InterlockedIncrement(&b->host_cmd_seq);
+        for (int t = 0; t < 1000 && b->host_cmd_done != w; t += 5) Sleep(5);
+        CHECK(b->host_cmd_done == w, "host_cmd 2 (battery drain toggle) timed out\n");
+        if (step == 0) CHECK(b->battery_drain == !drain0, "battery_drain did not toggle (%u -> %u)\n", drain0, b->battery_drain);
+    }
+    CHECK(b->battery_drain == drain0, "battery_drain did not toggle back (%u vs %u)\n", b->battery_drain, drain0);
+
+    /* Bridge v17 host_cmd 7 cycles gimbal_step_deg (default 5 -> 10 -> 1 -> 2 -> 5). */
+    float step0 = b->gimbal_step_deg;
+    for (int s = 0; s < 4; s++) {
+        b->host_cmd = 7;
+        MemoryBarrier();
+        LONG w = InterlockedIncrement(&b->host_cmd_seq);
+        for (int t = 0; t < 1000 && b->host_cmd_done != w; t += 5) Sleep(5);
+        CHECK(b->host_cmd_done == w, "host_cmd 7 (gimbal step cycle) timed out\n");
+    }
+    CHECK(fabsf(b->gimbal_step_deg - step0) < 0.01f, "gimbal_step_deg did not cycle back (%.1f vs %.1f)\n",
+          b->gimbal_step_deg, step0);
+
+    /* Bridge v18 live Betaflight rates & host_cmd 11 round-trip. */
+    for (int t = 0; t < 1500 && !b->rates_valid; t += 20) Sleep(20);
+    CHECK(b->rates_valid == 1 && b->bf_max_dps[0] > 50.0f,
+          "rates_valid=%d bf_max_dps[0]=%.1f\n", b->rates_valid, b->bf_max_dps[0]);
+    int32_t old_rc = b->bf_rc_rate[0];
+    int32_t target_rc = old_rc < 240 ? old_rc + 5 : old_rc - 5;
+    b->host_cmd_a = 1;
+    b->host_cmd_b = 0;
+    b->host_cmd_c = target_rc;
+    b->host_cmd = 11;
+    MemoryBarrier();
+    {
+        LONG w = InterlockedIncrement(&b->host_cmd_seq);
+        for (int t = 0; t < 1500 && b->host_cmd_done != w; t += 5) Sleep(5);
+        CHECK(b->host_cmd_done == w, "host_cmd 11 (rates_set) timed out\n");
+    }
+    CHECK(b->rates_valid == 1 && b->bf_rc_rate[0] == target_rc,
+          "bf_rc_rate[0] did not update (%d -> %d, got %d)\n", old_rc, target_rc, b->bf_rc_rate[0]);
+    b->host_cmd_a = 1;
+    b->host_cmd_b = 0;
+    b->host_cmd_c = old_rc;
+    b->host_cmd = 11;
+    MemoryBarrier();
+    {
+        LONG w = InterlockedIncrement(&b->host_cmd_seq);
+        for (int t = 0; t < 1500 && b->host_cmd_done != w; t += 5) Sleep(5);
+        CHECK(b->host_cmd_done == w, "host_cmd 11 (restore rates_set) timed out\n");
+    }
+    CHECK(b->bf_rc_rate[0] == old_rc, "bf_rc_rate[0] did not restore (%d vs %d)\n", b->bf_rc_rate[0], old_rc);
+
     CHECK(request(CMD_DESPAWN, 5000), "the removal was not handled within 5 s\n");
     CHECK(b->state == STATE_READY, "state %ld after removal, want %d (ready)\n", b->state, STATE_READY);
+
     beating = 0;
     WaitForSingleObject(beat, 1000);
 
     static char log_buf[65536];
     CHECK(read_file_text(log_path, log_buf, sizeof log_buf), "could not read fpvhost.log\n");
+    CHECK(strstr(log_buf, "preset: DJI Avata 2") != NULL,
+          "fpvhost.log did not list preset: DJI Avata 2\n");
     CHECK(strstr(log_buf, "settings window: libfpv's own (F11)") != NULL,
           "fpvhost.log did not log active settings key (F11)\n");
     CHECK(strstr(log_buf, "custom rates: applied 4 line(s) from custom_rates.txt") != NULL,

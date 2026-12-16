@@ -23,7 +23,7 @@ int main(int argc,char**) {
     HR(dev->CreateCommandQueue(&qd,IID_PPV_ARGS(&q)));
     WNDCLASSW wc{};
     wc.lpfnWndProc=DefWindowProcW; wc.hInstance=GetModuleHandleW(nullptr);
-    wc.lpszClassName=L"LarpFPV-Test";
+    wc.lpszClassName=L"LeonidaFPV-Test";
     TEST(RegisterClassW(&wc));
     HWND wnd=CreateWindowW(wc.lpszClassName,L"Analog test",WS_OVERLAPPEDWINDOW,0,0,320,200,nullptr,nullptr,wc.hInstance,nullptr);
     TEST(wnd);

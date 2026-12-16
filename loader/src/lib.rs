@@ -39,7 +39,7 @@ use zrox_patch::pe::Pe;
 
 const SECTION: &str = ".zrox";
 /// Our folder inside `Larp\mods`; the Z-ROX mod images sit in its `mods` subfolder.
-const FOLDER: &str = "LarpFPV";
+const FOLDER: &str = "LeonidaFPV";
 
 static MODULE: AtomicUsize = AtomicUsize::new(0);
 static LOG: Mutex<Option<std::fs::File>> = Mutex::new(None);
@@ -65,7 +65,7 @@ pub extern "system" fn DllMain(module: HINSTANCE, reason: u32, _reserved: *mut c
         // The thread starts once the loader lock is released.
         std::thread::spawn(|| {
             if let Err(e) = run() {
-                log!("LarpFPV: {e}");
+                log!("LeonidaFPV: {e}");
             }
         });
     }
@@ -84,12 +84,12 @@ fn run() -> Result<(), String> {
     let me = own_path().ok_or("cannot find our own file")?;
     let ours = me.parent().ok_or("no folder")?.join(FOLDER);
     let _ = std::fs::create_dir_all(&ours);
-    if let Ok(f) = std::fs::File::create(ours.join("LarpFPV.log")) {
+    if let Ok(f) = std::fs::File::create(ours.join("LeonidaFPV.log")) {
         *LOG.lock().unwrap() = Some(f);
     }
-    log!("LarpFPV loader {} in {}", env!("CARGO_PKG_VERSION"), me.display());
-    if std::env::var("LARP_FPV_OFF").is_ok_and(|v| v.trim() == "1") {
-        log!("LARP_FPV_OFF=1: doing nothing");
+    log!("LeonidaFPV loader {} in {}", env!("CARGO_PKG_VERSION"), me.display());
+    if std::env::var("LEONIDA_FPV_OFF").is_ok_and(|v| v.trim() == "1") {
+        log!("LEONIDA_FPV_OFF=1: doing nothing");
         return Ok(());
     }
 
@@ -365,9 +365,9 @@ fn write_section(base: usize, link: &Link) -> Result<(), String> {
 fn hook(site: usize, link: &Link) -> Result<(), String> {
     let len = link.hook_new.len();
     let until = Instant::now() + Duration::from_secs(10);
-    // LARP_FPV_TEST_HOOK_FAIL=N: the first N attempts count as failed (tests the retry and the
+    // LEONIDA_FPV_TEST_HOOK_FAIL=N: the first N attempts count as failed (tests the retry and the
     // give-up; a large N leaves the game unhooked).
-    let mut fail_tests = std::env::var("LARP_FPV_TEST_HOOK_FAIL").ok().and_then(|v| v.trim().parse::<u32>().ok()).unwrap_or(0);
+    let mut fail_tests = std::env::var("LEONIDA_FPV_TEST_HOOK_FAIL").ok().and_then(|v| v.trim().parse::<u32>().ok()).unwrap_or(0);
     let mut attempts = 0u32;
     loop {
         attempts += 1;
@@ -376,7 +376,7 @@ fn hook(site: usize, link: &Link) -> Result<(), String> {
         let mut paused: Vec<HANDLE> = Vec::with_capacity(threads.len());
         if failed.is_none() && fail_tests > 0 {
             fail_tests -= 1;
-            failed = Some("LARP_FPV_TEST_HOOK_FAIL");
+            failed = Some("LEONIDA_FPV_TEST_HOOK_FAIL");
         }
         if failed.is_none() {
             for &t in &threads {

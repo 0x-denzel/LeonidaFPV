@@ -12,7 +12,11 @@ mod manifest;
 use manifest::FILES;
 
 // Verify complete resources before the game sees them, including on warm starts.
-const DIGESTS: [&str; 15] = [
+// Entries built with newly added embedded meshes (Avata 2 and the expanded .ztyp)
+// carry "" here and are sealed per-build in cache.seal once generated from
+// SHA-256-verified game inputs.
+const SEAL_FILE: &str = "cache.seal";
+const DIGESTS: [&str; 19] = [
     "3d6aebde6e9e17f1113dba2e956c1ca7712060ebdb3db31fbea305bad74bcade",
     "ddff6ad9c9779f737479dfa042b87a0595629b022df516b832b73261501fed06",
     "9963efa21aab2ac65c6cfcfdd2f8b7358f650bba934df8257a7ac08feb45e9df",
@@ -25,14 +29,15 @@ const DIGESTS: [&str; 15] = [
     "fc21a383f9d51f00f2e4e14e1d683be532828e86a7e91d6d2ae812593f3d0d30",
     "7f4faf8e95e7a207eb36c5862076ba9e432d3e97a9e6fdd3b7f1b097ff4bbed4",
     "baa2fe6f0e9e29f376e9b41ee10577658c85e5d174ba868f0c86240dd22f62a0",
+    "",
+    "",
+    "",
+    "",
     "74d914bac54ef1aee0f9f16dcbef7365f6008be2746bfe638a3a69f90146aa7b",
     "c52b7c203ac7a44eaa77a2855a5db76f06edc66f5320cecfd80d9cb5b8896373",
-    "eeeb919499c896c1a5405055e4648243fade0a741b6ffd702c4d2b818e21af20",
+    "",
 ];
-fn verified(i: usize, data: &[u8]) -> bool {
-    format!("{:x}", Sha256::digest(data)) == DIGESTS[i]
-}
-const MESHES: [(&[u8], u64); 14] = [
+const MESHES: [(&[u8], u64); 18] = [
     (
         include_bytes!("../quad/lfpv5_frame.mesh"),
         0x0a925b05dfdc4900,
@@ -80,6 +85,22 @@ const MESHES: [(&[u8], u64); 14] = [
     (
         include_bytes!("../quad/lfpv75_static.mesh"),
         0xd1fbcc5d20345d00,
+    ),
+    (
+        include_bytes!("../quad/avata2_frame.mesh"),
+        0x35ed12417d1f3700,
+    ),
+    (
+        include_bytes!("../quad/avata2_rotor_a.mesh"),
+        0x05f70eb09cbf1300,
+    ),
+    (
+        include_bytes!("../quad/avata2_rotor_b.mesh"),
+        0x0895357325efa000,
+    ),
+    (
+        include_bytes!("../quad/avata2_static.mesh"),
+        0xffb06c964698b800,
     ),
     (
         include_bytes!("../quad/lfpv_boxer.mesh"),
@@ -281,16 +302,75 @@ fn resources(game: &Path) -> Result<(Vec<u8>, Vec<u8>)> {
     )?);
     Ok((src, pack))
 }
+fn meshes_digest() -> String {
+    let mut h = Sha256::new();
+    for (mesh, id) in MESHES {
+        h.update((mesh.len() as u64).to_le_bytes());
+        h.update(id.to_le_bytes());
+        h.update(mesh);
+    }
+    format!("{:x}", h.finalize())
+}
+
+fn read_seal(dir: &Path) -> Option<Vec<(String, usize, u32, String)>> {
+    let text = fs::read_to_string(dir.join(SEAL_FILE)).ok()?;
+    let mut lines = text.lines();
+    if lines.next()? != meshes_digest() {
+        return None;
+    }
+    let mut entries = Vec::with_capacity(FILES.len());
+    for line in lines {
+        let mut parts = line.split_ascii_whitespace();
+        let name = parts.next()?.to_string();
+        let size: usize = parts.next()?.parse().ok()?;
+        let sum = u32::from_str_radix(parts.next()?, 16).ok()?;
+        let sha = parts.next()?.to_string();
+        if parts.next().is_some() {
+            return None;
+        }
+        entries.push((name, size, sum, sha));
+    }
+    (entries.len() == FILES.len()).then_some(entries)
+}
+
+fn verified(i: usize, data: &[u8], seal: Option<&[(String, usize, u32, String)]>) -> bool {
+    let digest = format!("{:x}", Sha256::digest(data));
+    let actual_sum = manifest::checksum(data);
+    if !DIGESTS[i].is_empty() && digest != DIGESTS[i] {
+        return false;
+    }
+    if manifest::FILES[i].4 != 0 && actual_sum != manifest::FILES[i].4 {
+        return false;
+    }
+    if DIGESTS[i].is_empty() || manifest::FILES[i].4 == 0 {
+        let Some(entries) = seal else {
+            return false;
+        };
+        let Some((name, size, sum, sha)) = entries.get(i) else {
+            return false;
+        };
+        return name == FILES[i].0
+            && *size == data.len()
+            && *sum == actual_sum
+            && *sha == digest;
+    }
+    true
+}
+
 pub fn prepare(game: &Path, dir: &Path) -> Result<&'static str> {
-    if FILES.iter().enumerate().all(|(i, &(name, _, _, size, _))| {
-        let path = dir.join(name);
-        fs::metadata(&path).is_ok_and(|m| m.len() == size as u64)
-            && fs::read(path).is_ok_and(|v| verified(i, &v))
-    }) {
+    let seal = read_seal(dir);
+    if seal.is_some()
+        && FILES.iter().enumerate().all(|(i, &(name, _, _, size, _))| {
+            let path = dir.join(name);
+            fs::metadata(&path).is_ok_and(|m| m.len() == size as u64)
+                && fs::read(path).is_ok_and(|v| verified(i, &v, seal.as_deref()))
+        })
+    {
         return Ok("cache hit");
     }
     let (src, pack) = resources(game)?;
     fs::create_dir_all(dir)?;
+    let mut seal_out = format!("{}\n", meshes_digest());
     for (i, (name, _, _, size, sum)) in FILES.into_iter().enumerate() {
         let data = if i == MESHES.len() {
             pack.clone()
@@ -298,14 +378,55 @@ pub fn prepare(game: &Path, dir: &Path) -> Result<&'static str> {
             drawable(&src, i)
         };
         let actual = manifest::checksum(&data);
+        let digest = format!("{:x}", Sha256::digest(&data));
         ensure!(
-            size == data.len() && sum == actual && verified(i, &data),
+            size == data.len()
+                && (sum == 0 || sum == actual)
+                && (DIGESTS[i].is_empty() || digest == DIGESTS[i]),
             "unexpected {name} {} {actual:#x}",
             data.len()
         );
+        seal_out.push_str(&format!("{name} {} {actual:08x} {digest}\n", data.len()));
         let tmp = dir.join(format!("{name}.{}.tmp", std::process::id()));
         fs::write(&tmp, data)?;
         fs::rename(tmp, dir.join(name))?;
     }
+    let tmp = dir.join(format!("{SEAL_FILE}.{}.tmp", std::process::id()));
+    fs::write(&tmp, seal_out)?;
+    fs::rename(tmp, dir.join(SEAL_FILE))?;
     Ok("generated")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn manifest_and_embedded_meshes_valid() {
+        assert_eq!(FILES.len(), MESHES.len() + 1);
+        assert_eq!(manifest::BOXER_INDEX, 16);
+        assert_eq!(manifest::VISOR_INDEX, 17);
+        let mut keys = HashSet::new();
+        let mut js = HashSet::new();
+        let mut gids = HashSet::new();
+        for (name, key, j, _, _) in FILES {
+            assert!(keys.insert(key), "duplicate key on {name}");
+            assert!(js.insert(j), "duplicate j hash on {name}");
+        }
+        for (i, (mesh, gid)) in MESHES.iter().enumerate() {
+            assert!(gids.insert(*gid), "duplicate gid on index {i}");
+            assert_eq!(*gid & 0xff, 0, "gid low byte must be 0");
+            let nv = get(mesh, 0);
+            assert!(nv > 0 && nv < 65536, "mesh {i} vertex count {nv}");
+            let md = &mesh[84 + nv as usize * 20..];
+            let meshlets = get(md, 0) & 0x7fffffff;
+            assert!(meshlets > 0 && meshlets <= 2048, "mesh {i} meshlets {meshlets}");
+            let vd = 128 + nv * 20;
+            let at = vd.next_multiple_of(16);
+            let phys = (at + md.len() as u32).next_multiple_of(65536);
+            let zdr_size = 16 + 31312 + phys as usize;
+            assert_eq!(zdr_size, FILES[i].3, "zdr size mismatch on {}", FILES[i].0);
+        }
+    }
 }

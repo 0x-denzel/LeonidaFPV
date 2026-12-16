@@ -69,6 +69,7 @@ fn inspection_pose(drone: Vec3, nose: Vec3, kind: Airframe) -> Option<(Vec3, Vec
     let (scale, height, lower) = match kind {
         Airframe::Air65 => (0.24, 0.095, 0.050),
         Airframe::Meteor75 => (0.32, 0.125, 0.060),
+        Airframe::Avata2 => (0.80, 0.17, 0.025),
         _ => (1.0, 0.18, 0.0),
     };
     let eye = drone - forward * (0.74 * scale) + right * (0.55 * scale) + Vec3::UP * height;
@@ -118,7 +119,7 @@ pub fn enter(game: &Game<'_>, f: &mut Flight, inspect: bool) -> Result<()> {
     if inspect {
         zrox::log!("glass: inspection camera {} on, native outside pose, kind={:?}", cam.id(), f.kind);
     } else {
-        zrox::log!("larp-fpv: LOS tracking on, camera {}, pilot eye +0.70m, 55 deg vertical, kind={:?}", cam.id(), f.kind);
+        zrox::log!("leonidafpv: LOS tracking on, camera {}, pilot eye +0.70m, 55 deg vertical, kind={:?}", cam.id(), f.kind);
     }
     Ok(())
 }

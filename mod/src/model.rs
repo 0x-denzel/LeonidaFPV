@@ -1,4 +1,4 @@
-//! The game's own drone prop where the FPV drone flies (larpfpv.ini drone_model, on by default), so
+//! The game's own drone prop where the FPV drone flies (leonidafpv.ini drone_model, on by default), so
 //! the world has a drone in it. Created with a direct OBJECT_CREATE_AT although the model never
 //! reports loaded (its drawable arrives about a second later), turned each tick
 //! by writing the matrix rows and moved with the position setter. In FPV the lens normally sits inside the model.
@@ -82,11 +82,11 @@ impl Model {
         // SAFETY: the factory returned a live object in the object pool.
         let actual = unsafe { engine::model_of(obj) };
         if actual != hash {
-            zrox::log!("larp-fpv: drone model mismatch {actual:#x}, lookup={known}");
+            zrox::log!("leonidafpv: drone model mismatch {actual:#x}, lookup={known}");
             unsafe { engine::delete_object(obj) };
             return None;
         }
-        zrox::log!("larp-fpv: drone model created, kind={kind:?}, lookup={known}, slot={slot}");
+        zrox::log!("leonidafpv: drone model created, kind={kind:?}, lookup={known}, slot={slot}");
         // Apply the full attitude immediately, including on a resumed flight.
         unsafe { set_rows(obj, rows) };
         Some(Model { kind, spin: Spin::default(), obj, slot, drop_m, samples: 0, last_gap: 0.0, hidden: None, drawn: false, glass_mode: "", glass_report: 0 })
@@ -237,7 +237,7 @@ impl Model {
             set_position(self.obj, at - rows[2] * self.drop_m);
             // The alpha set before the drawable arrives may not reach it: set it again then.
             if !self.drawn && rd::<usize>(self.obj + g::ENTITY_DRAWABLE) != 0 {
-                zrox::log!("larp-fpv: drone model drawable ready, hidden={hide}");
+                zrox::log!("leonidafpv: drone model drawable ready, hidden={hide}");
                 self.drawn = true;
                 self.hidden = None;
             }
@@ -256,7 +256,7 @@ impl Model {
         if let Ok(e) = game.entity_from_handle(h) {
             if (if hide { e.set_alpha(0) } else { e.reset_alpha() }).is_ok() {
                 if self.drawn && self.hidden.is_none() {
-                    zrox::log!("larp-fpv: drone model alpha applied, hidden={hide}");
+                    zrox::log!("leonidafpv: drone model alpha applied, hidden={hide}");
                 }
                 self.hidden = Some(hide);
             }

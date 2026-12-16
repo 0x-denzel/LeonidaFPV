@@ -112,7 +112,7 @@ pub fn report_refusal(source: &str, hash: u64, known: bool, obj: usize) {
     if now < NEXT.load(Ordering::Relaxed) { return; }
     NEXT.store(now + 5_000_000, Ordering::Relaxed);
     let pool = engine::Pool::Objects;
-    zrox::log!("larp-fpv: {source} creation refused, model={hash:#x}, lookup={known}, object={obj:#x}, objects={}/{}",
+    zrox::log!("leonidafpv: {source} creation refused, model={hash:#x}, lookup={known}, object={obj:#x}, objects={}/{}",
         pool.count(), pool.capacity());
 }
 
@@ -141,22 +141,56 @@ pub fn report_types() {
     }
 }
 
+fn read_seal(root: &str) -> alloc::vec::Vec<(alloc::string::String, usize, u32)> {
+    use alloc::string::ToString;
+    let path = alloc::format!(r"{}\{}\cache.seal", root, crate::spin_files::CACHE);
+    let wide: alloc::vec::Vec<u16> = path.encode_utf16().collect();
+    let Some(bytes) = sys::read_file(&sys::WidePath::join(&[&wide], ""), 8192) else {
+        return alloc::vec::Vec::new();
+    };
+    let text = alloc::string::String::from_utf8_lossy(&bytes);
+    let mut out = alloc::vec::Vec::new();
+    for line in text.lines().skip(1) {
+        let mut parts = line.split_ascii_whitespace();
+        let (Some(n), Some(sz), Some(sm)) = (parts.next(), parts.next(), parts.next()) else {
+            continue;
+        };
+        if let (Ok(size), Ok(sum)) = (sz.parse::<usize>(), u32::from_str_radix(sm, 16)) {
+            out.push((n.to_string(), size, sum));
+        }
+    }
+    out
+}
+
 static SPIN: AtomicU32 = AtomicU32::new(u32::MAX);
 fn spin_register() -> Status {
     let root = zrox_rt::win32::env_var("LOCALAPPDATA").ok_or("no local app data")?;
     if root.as_bytes().get(1..3) != Some(b":\\") {
         return Err("expected local absolute path");
     }
+    let seal = if crate::spin_files::FILES.iter().any(|f| f.4 == 0) {
+        read_seal(&root)
+    } else {
+        alloc::vec::Vec::new()
+    };
     let mut paths = alloc::vec::Vec::new();
     for (name, key, j, size, sum) in crate::spin_files::FILES {
         let mut path = alloc::format!(r"{}\{}\{}", root, crate::spin_files::CACHE, name);
         if path.len() >= 250 || path.contains('\0') {
             return Err("bad spin path");
         }
+        let expected_sum = if sum != 0 {
+            sum
+        } else {
+            seal.iter()
+                .find(|(n, sz, _)| n == name && *sz == size)
+                .map(|&(_, _, s)| s)
+                .ok_or("missing spin asset")?
+        };
         let wide: alloc::vec::Vec<u16> = path.encode_utf16().collect();
         let bytes = sys::read_file(&sys::WidePath::join(&[&wide], ""), size + 1)
             .ok_or("missing spin asset")?;
-        if bytes.len() != size || crate::spin_files::checksum(&bytes) != sum {
+        if bytes.len() != size || crate::spin_files::checksum(&bytes) != expected_sum {
             return Err("spin asset checksum mismatch");
         }
         path.push('\0');
@@ -166,15 +200,23 @@ fn spin_register() -> Status {
     // Check every file before making any registration permanent.
     let mut pack = u32::MAX;
     for (path, name, key, j) in paths {
-        pack = unsafe {
+        match unsafe {
             stream(Some((
                 path.leak().as_ptr(),
                 key,
                 j,
                 name.ends_with(".ztyp"),
             )))
-        }?;
-        zrox::log!("native spin: registered {name} index={pack}");
+        } {
+            Ok(i) => {
+                pack = i;
+                zrox::log!("native spin: registered {name} index={pack}");
+            }
+            Err(e) => {
+                zrox::log!("native spin: failed {name} ({e})");
+                return Err(e);
+            }
+        }
     }
     Ok(pack)
 }

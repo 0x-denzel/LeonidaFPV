@@ -309,7 +309,7 @@ HRESULT STDMETHODCALLTYPE make(IDXGIFactory2 *factory,IUnknown *device,HWND hwnd
     char cls[128]={};
     GetClassNameA(hwnd,cls,sizeof(cls));
     trace("analog: DXGI window %s %ux%u format=%u buffers=%u",cls,desc->Width,desc->Height,(unsigned)desc->Format,desc->BufferCount);
-    if(lstrcmpiA(cls,"sgaWindowClass") && lstrcmpiA(cls,"LarpFPV-Test")) return hr;
+    if(lstrcmpiA(cls,"sgaWindowClass") && lstrcmpiA(cls,"LeonidaFPV-Test")) return hr;
     ComPtr<IDXGISwapChain3> chain;
     if(FAILED((*result)->QueryInterface(IID_PPV_ARGS(&chain)))) return hr;
     AcquireSRWLockExclusive(&installLock);
