@@ -1,5 +1,20 @@
-LeonidaFPV v{VERSION} - Native FPV quads, DJI Goggles 3 / O4 OSD, pilot gear and reflections for Vodka and Larp
+LeonidaFPV v{VERSION} - Native FPV quads, DJI Goggles 3 / O4 OSD, pilot gear, reflections and flight replay for Vodka and Larp
 
+RECORD AND REPLAY
+F4 > Replay > Record flights is on by default. Land and disarm after flying.
+With a quad active, select a recent or kept flight and press Play.
+Press F2 first if you need to start or resume a quad.
+
+Choose Goggles (DVR) or Free camera. Close the menu to move the free camera.
+You can pause, seek or change speed. Press Stop to return to the live quad.
+The world keeps moving. The recorded route stays the same, even if a car
+or pedestrian moves into it.
+
+Find .fpvrec flights and .bbl logs under recordings\leonida-fpv in your libfpv
+profile. Open .bbl files in Betaflight Blackbox Explorer. Recent flights
+share a 200 MB limit by default. Use Keep to save a flight outside that limit.
+
+QUADS AND VIEWS
 Choose DJI Avata 2, Freestyler 5", 270 Supra, PropEater, Air65 II Freestyle or Meteor75 Pro
 in F4 for a game-rendered quad with animated props. Hold F1 to track it
 from the pilot's viewpoint.

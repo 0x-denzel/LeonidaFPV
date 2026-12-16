@@ -35,6 +35,7 @@ mod peds;
 mod phone;
 mod preset;
 mod reflection;
+mod replay;
 mod spots;
 mod takeoff;
 mod tricks;
@@ -150,12 +151,15 @@ struct Flight {
     settle: Settle,
     /// Where the drone was at the last call, and when, to notice a jump home.
     seen: Option<(Vec3, u64)>,
+    /// Last uninterrupted armed FPV tick, for the velocity at the last rendered pose.
+    last_fpv: Option<(u64, Vec3)>,
     /// Map contact measured at launch or respawn, discarded on departure.
     launch_floor: Option<bridge::Plane>,
     /// pilot_gear was On at take-off or flying on: the character wears the gear while flying.
     gear: bool,
     /// The game's drone prop where the drone is (leonidafpv.ini drone_model).
     model: Option<model::Model>,
+    recorded: replay::Scene,
     /// F1: the game's own camera shows instead of the drone's; the drone flies on.
     outside: bool,
     /// Pilot tracking or the optional glass inspection view. The host keeps its FPV camera.
@@ -266,6 +270,7 @@ fn register(module: &mut Mod) {
             let _=game.stop_rendering_cameras(0);
             los::destroy(Some(c));
         }
+        if let Some(f) = flight().as_mut() { f.recorded.clear(); }
         if let Some(m) = flight().as_mut().and_then(|f| f.model.take()) {
             m.remove();
         }
@@ -303,7 +308,8 @@ fn register(module: &mut Mod) {
             let settings_open = bridge::get().map(|b| b.overlay_open()).unwrap_or(false);
             let f1_settings = bridge::get().map(|b| b.f1_is_settings_key()).unwrap_or(false);
             let focused = zrox_rt::win32::focused_window().is_some() && !settings_open;
-            let flip_down = focused && zrox_rt::win32::async_key_down(FLIP_KEY);
+            let watching = flight().as_ref().is_some_and(|f| f.recorded.track.watching());
+            let flip_down = !watching && focused && zrox_rt::win32::async_key_down(FLIP_KEY);
             if flip_down && !flip_was_down && flight().is_some() {
                 if let Ok(b) = bridge::get() {
                     if b.idle() {
@@ -322,7 +328,7 @@ fn register(module: &mut Mod) {
             }
             flip_was_down = flip_down;
             let view_down = zrox_rt::win32::async_key_down(VIEW_KEY);
-            let allowed = focused && !f1_settings && !was_paused && flight().is_some()
+            let allowed = !watching && focused && !f1_settings && !was_paused && flight().is_some()
                 && !zrox_rt::win32::async_key_down(FLY_KEY) && !was_down;
             // Latch Ctrl while F1 is down so release order doesn't matter.
             if allowed && view_down && model::inspection_enabled() && zrox_rt::win32::async_key_down(0x11) {
@@ -609,12 +615,14 @@ fn new_flight(game: &Game<'_>, camera: Camera, start: Vec3, home: Vec3, model: O
         home,
         settle: Settle::start(now),
         seen: None,
+        last_fpv: None,
         launch_floor: None,
         gear: option(bridge::OPT_PILOT_GEAR) == 1,
         kind: Airframe::Stock,
         render_kind: model.as_ref().map_or(Airframe::Stock, |m| m.kind),
         retry_native_at: 0,
         candidate: Airframe::Stock,
+        recorded: Default::default(),
         model,
         outside: false,
         los: None,
@@ -644,7 +652,7 @@ fn fly_on(game: &Game<'_>) -> Result<()> {
     let own = model.as_ref().map_or(0, |m| m.address());
     let ignore = player.as_ref().map(|p| p.entity());
     let (planes, water) = world::surroundings(game, drone, Vec3::ZERO, ignore.as_ref(), own, None);
-    b.publish_world(&planes, water);
+    b.publish_world(&planes, water, None);
     if planes.is_empty() {
         // Held until surfaces show up around it (see keep_flying).
         b.set_game_running(false);
@@ -683,7 +691,7 @@ fn take_off(game: &Game<'_>) -> Result<()> {
     let centre = spawn + Vec3::UP * 0.1;
     let (mut planes, water) = world::surroundings(game, centre, Vec3::ZERO, Some(&player.entity()), 0, None);
     takeoff::support(&mut launch_floor, [centre.x, centre.y, centre.z], &mut planes);
-    b.publish_world(&planes, water);
+    b.publish_world(&planes, water, None);
     zrox::log!("leonidafpv: {} surfaces around the take-off point, water {:?}", planes.len(), water);
     b.set_game_running(false);
     b.spawn(spawn, yaw, ground);
@@ -761,6 +769,36 @@ fn keep_flying(game: &Game<'_>, paused: bool, probe_kind: &mut Airframe) -> Opti
         zrox::log!("leonidafpv: no drone: {why}");
         let _ = game.notify(&alloc::format!("LeonidaFPV: {why} (see fpvhost.log)"));
         return None;
+    }
+    // Take a single snapshot for entity placement, overlay and reaction gating.
+    // All live bridge fields remain live, including during a seek or view change.
+    let was_watching = f.recorded.track.watching();
+    if let Some(track) = b.track() { f.recorded.track = track; }
+    let track = f.recorded.track;
+    if track.watching() && f.outside { toggle_view(game, f); }
+    if was_watching != track.watching() {
+        f.seen = None;
+        f.last_fpv = None;
+        f.next_focus = now;
+        listener::set_player(None);
+        if was_watching {
+            let _ = game.set_streaming_focus(None, 0);
+            b.set_game_running(false);
+            if f.settle == Settle::Flying { f.settle = Settle::start(now); }
+        }
+    }
+    f.recorded.update(game, b.drone_model() != 0 && b.idle(), paused);
+    if track.watching() {
+        if let Some(m) = &mut f.model { m.suspend(game); }
+        // Only the viewing camera streams this part of the map. No world
+        // publication, ground recovery, contact calibration or live steering.
+        if now >= f.next_focus {
+            if let Some(p) = track.focus() {
+                let _ = game.set_streaming_focus(Some(p), 2500);
+            }
+            f.next_focus = now + FOCUS_EVERY_MS;
+        }
+        return (track.mode == bridge::Track::GOGGLES).then_some(track.altitude);
     }
     // Until fpvhost has handled the spawn, its position is still the last flight's (or zero).
     let idle = b.idle();
@@ -896,7 +934,35 @@ fn keep_flying(game: &Game<'_>, paused: bool, probe_kind: &mut Airframe) -> Opti
     if takeoff::support(&mut f.launch_floor, at, &mut planes) && f.probes == 0 {
         zrox::log!("leonidafpv: retaining measured take-off surface during streaming");
     }
-    b.publish_world(&planes, water);
+    // The camera visible to the script is from the preceding draw. Traffic advances
+    // from that draw to the next by the frame duration available on THIS tick.
+    // A fresh flight, pause, view switch or large gap gets a clean first frame.
+    let step = if fpv_view && f.los.is_none() && !paused && !jumped && idle
+        && f.settle == Settle::Flying && b.state() == bridge::STATE_FLYING
+        && b.armed() && !b.overlay_open()
+    {
+        let seconds = zrox::commands::frame_time(game);
+        f.last_fpv.replace((now, b.velocity())).and_then(|(then, v)| {
+            let gap = now.saturating_sub(then) as f32 * 0.001;
+            if !(0.005..0.080).contains(&seconds) || gap < seconds * 0.4 || gap > seconds * 1.7 {
+                return None;
+            }
+            let last = game.rendered_camera();
+            let p = last.position;
+            let axis = look_direction(last.rotation);
+            Some(bridge::CameraStep {
+                last_lens: [p.x, p.y, p.z],
+                velocity: [v.x, v.y, v.z],
+                forward: [axis.x, axis.y, axis.z],
+                fov: last.fov,
+                seconds,
+            })
+        })
+    } else {
+        f.last_fpv = None;
+        None
+    };
+    b.publish_world(&planes, water, step);
     {
         let points: alloc::vec::Vec<[f32; 3]> = planes.iter().map(|p| p.point).collect();
         let v = b.velocity();
@@ -994,7 +1060,7 @@ fn keep_parked(game: &Game<'_>, probe_kind: Airframe) {
     let (planes, water) = world::surroundings(game, drone, velocity, ignore.as_ref(), own, sweep);
     // None found: the world there may not be loaded (parked far away); keep the last set.
     if !planes.is_empty() {
-        b.publish_world(&planes, water);
+        b.publish_world(&planes, water, None);
     }
 }
 
@@ -1026,7 +1092,7 @@ fn toggle_view(game: &Game<'_>, f: &mut Flight) {
 fn reacting_drone() -> Option<(Vec3, Vec3)> {
     let f = flight().as_ref()?;
     let b = bridge::get().ok()?;
-    (f.settle == Settle::Flying && b.idle() && b.state() == bridge::STATE_FLYING).then(|| (b.position(), b.velocity()))
+    (!f.recorded.track.watching() && f.settle == Settle::Flying && b.idle() && b.state() == bridge::STATE_FLYING).then(|| (b.position(), b.velocity()))
 }
 
 /// Puts the menu, the OSD and the props on screen as the options and the flight want them.
@@ -1065,7 +1131,8 @@ fn show_overlay(game: &Game<'_>, focused: bool, paused: bool, altitude: Option<f
         }
         frame.grid = Some((-3, &cells, 16));
     } else if let (Some(b), Some(alt)) = (b, altitude) {
-        let osd_off = b.flags() & bridge::FLAG_OSD_DISABLED != 0;
+        let replay = flight().as_ref().map(|f| f.recorded.track).filter(|t| t.watching());
+        let osd_off = replay.map_or_else(|| b.flags(), |r| r.flags) & bridge::FLAG_OSD_DISABLED != 0;
         let home_pt = flight().as_ref().map(|f| [f.home.x, f.home.y]);
         let pilot_pos_v3 = game.player().ok().and_then(|p| p.position().ok());
         let session_secs = flight().as_ref().map_or(0, |f| ((game.now_ms().saturating_sub(f.started)) / 1000) as u32);
@@ -1093,17 +1160,28 @@ fn show_overlay(game: &Game<'_>, focused: bool, paused: bool, altitude: Option<f
                     frame.grid = Some((seq, &cells[..], rows));
                 }
             }
-            3 if !osd_off => frame.simple = Some(overlay::simple_text(b.cell_voltage(), b.speed_kmh(), alt)),
+            3 if !osd_off => {
+                let (volts, speed) = replay.map_or_else(|| (b.cell_voltage(), b.speed_kmh()), |r| (r.volts, r.speed));
+                frame.simple = Some(overlay::simple_text(volts, speed, alt));
+            }
             _ => {}
         }
         frame.video = Some(b.video_noise());
         if let Some((seq, n, pic, roll)) = b.signal(&mut signal) {
             frame.signal = Some(overlay::Signal { seq, lines: &signal[..], count: n, picture: pic, roll });
         }
-        if value(bridge::OPT_PROPS) == 0 && confirmed != Airframe::Avata2 {
-            frame.props = b.props()
-                .filter(|p| Airframe::candidate(p) != Airframe::Avata2)
-                .map(|p| (p, confirmed));
+        if value(bridge::OPT_PROPS) == 0 {
+            frame.props = if let Some(track) = replay {
+                track.props()
+                    .filter(|p| Airframe::candidate(p) != Airframe::Avata2)
+                    .map(|p| (p, track.kind()))
+            } else if confirmed != Airframe::Avata2 {
+                b.props()
+                    .filter(|p| Airframe::candidate(p) != Airframe::Avata2)
+                    .map(|p| (p, confirmed))
+            } else {
+                None
+            };
         }
         if !osd_off && menu.stick_overlay() {
             frame.sticks = Some(b.rc_live().2);
@@ -1195,6 +1273,7 @@ fn end_flight(game: &Game<'_>, reason: &str) -> Option<Settle> {
     let f = flight().take()?;
     nav::clear_blip(game);
     trick_tracker().break_streak();
+    if f.recorded.track.watching() { let _ = game.set_streaming_focus(None, 0); }
     // The prop stays where the drone rests, shown now that the FPV camera is gone.
     if let Some(mut m) = f.model {
         m.park(game);

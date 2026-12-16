@@ -44,6 +44,7 @@ $base = (Resolve-Path $m).Path
 $actual = Get-ChildItem $base -File -Recurse -Force | ForEach-Object { $_.FullName.Substring($base.Length + 1) }
 if (Compare-Object $expected $actual) { throw "Unexpected files in the mod package" }
 Copy-Item refs\libfpv\LICENSE-MIT "$root\licenses\libfpv-MIT.txt"
+Copy-Item refs\libfpv\third_party\zstd\LICENSE "$root\licenses\zstd-BSD.txt"
 Copy-Item mod\movie\DejaVu-LICENSE "$root\licenses\DejaVu-LICENSE.txt"
 Copy-Item mod\movie\Saira-OFL.txt "$root\licenses\Saira-OFL.txt"
 Copy-Item mod\movie\OpenSans-OFL.txt "$root\licenses\OpenSans-OFL.txt"
