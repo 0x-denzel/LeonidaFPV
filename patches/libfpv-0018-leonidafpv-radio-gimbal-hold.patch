@@ -1,0 +1,1708 @@
+diff --git a/include/libfpv.h b/include/libfpv.h
+index a0263e2..a3756b6 100644
+--- a/include/libfpv.h
++++ b/include/libfpv.h
+@@ -1907,6 +1907,70 @@ FPV_API fpv_result fpv_osd_render_rgba(const fpv_frame *frame, uint8_t *rgba, ui
+ FPV_API float fpv_camera_get_fov(void);
+ FPV_API fpv_result fpv_camera_set_fov(float degrees);
+ 
++/* Camera gimbal tilt (-85..+75 deg; < -90 resets to preset's uptilt). Any thread. */
++FPV_API float fpv_camera_get_uptilt(void);
++FPV_API fpv_result fpv_camera_set_uptilt(float degrees);
++FPV_API float fpv_camera_get_gimbal_step(void);
++FPV_API fpv_result fpv_camera_set_gimbal_step(float degrees);
++FPV_API int fpv_input_get_gimbal_info(int *out_axis, int *out_inverted, int *out_analog);
++FPV_API fpv_result fpv_input_set_gimbal_options(int inverted, int analog);
++FPV_API void fpv_overlay_start_gimbal_setup(void);
++
++typedef struct fpv_raw_radio {
++    uint32_t struct_size;
++    char device_name[128];
++    char guid[64];
++    int32_t axis_count;
++    int32_t button_count;
++    float raw_axes[8];
++    uint32_t raw_buttons;
++    int32_t complete;
++    float deadzone;
++    int32_t stick_axes[4];   /* Roll, Pitch, Throttle, Yaw raw axis indices (-1 = unset) */
++    int32_t aux_kind[6];     /* 0 none, 1 axis, 2 button */
++    int32_t aux_index[6];    /* 0-based index, or -1 */
++    uint32_t aux_flags[6];   /* bit 0 inverted, bit 1 toggle */
++} fpv_raw_radio;
++
++typedef struct fpv_radio_calibration {
++    uint32_t struct_size;
++    int32_t stick_axes[4];   /* Roll, Pitch, Throttle, Yaw */
++    int32_t stick_inverted[4];
++    float stick_min[4];
++    float stick_center[4];
++    float stick_max[4];
++    float deadzone;
++    int32_t set_gimbal;
++    int32_t gimbal_axis;
++    int32_t gimbal_inverted;
++    int32_t gimbal_analog;
++    float gimbal_center;
++    float gimbal_min;
++    float gimbal_max;
++} fpv_radio_calibration;
++
++typedef struct fpv_rates_data {
++    uint32_t struct_size;
++    int32_t valid;
++    int32_t rates_type;      /* 0 BF, 1 RF, 2 KISS, 3 ACTUAL, 4 QUICK */
++    int32_t rc_rate[3];      /* Roll, Pitch, Yaw */
++    int32_t srate[3];
++    int32_t expo[3];
++    int32_t limit[3];
++    int32_t thr_mid;
++    int32_t thr_expo;
++    float max_dps[3];
++} fpv_rates_data;
++
++FPV_API int fpv_input_get_raw_radio(fpv_raw_radio *out);
++FPV_API fpv_result fpv_input_apply_calibration(const fpv_radio_calibration *cal);
++FPV_API void fpv_input_set_wizard_active(int active);
++FPV_API fpv_result fpv_input_set_deadzone(float deadzone);
++FPV_API fpv_result fpv_input_bind_aux(int aux_index, int kind, int index, float on_val, float off_val, int inverted, int toggle);
++FPV_API fpv_result fpv_input_forget_active(void);
++FPV_API fpv_result fpv_rates_get(fpv_rates_data *out);
++FPV_API fpv_result fpv_rates_set(int param_id, int axis, int value);
++
+ /* ===========================================================================
+  * Audio
+  * ======================================================================== */
+diff --git a/src/client/api.cpp b/src/client/api.cpp
+index 42e6d02..c72ab50 100644
+--- a/src/client/api.cpp
++++ b/src/client/api.cpp
+@@ -73,7 +73,11 @@ void loadSettings() {
+                      : hear == "off"   ? HearFrom::Off
+                                        : HearFrom::Auto;
+         s.osdStyle = j.value("osdStyle", s.osdStyle);
+-        s.cameraUptilt = j.value("cameraUptilt", s.cameraUptilt);
++        bool hasStep = j.contains("gimbalStepDeg");
++        s.gimbalStepDeg = std::clamp(j.value("gimbalStepDeg", s.gimbalStepDeg), 1.0f, 15.0f);
++        float rawTilt = j.value("cameraUptilt", kCameraTiltPreset);
++        if ((!hasStep && rawTilt == -1.0f) || rawTilt < -90.0f) s.cameraUptilt = kCameraTiltPreset;
++        else s.cameraUptilt = std::clamp(rawTilt, kGimbalMinDeg, kGimbalMaxDeg);
+         s.cameraFov = j.value("cameraFov", s.cameraFov);
+         s.cameraFisheye = std::clamp(j.value("cameraFisheye", s.cameraFisheye), 0.0f, 1.0f);
+         s.chaseSmoothing = j.value("chaseSmoothing", s.chaseSmoothing);
+@@ -168,6 +172,7 @@ void saveSettings() {
+                                                            : "auto"},
+               {"osdStyle", s.osdStyle},
+               {"cameraUptilt", s.cameraUptilt},
++              {"gimbalStepDeg", s.gimbalStepDeg},
+               {"cameraFov", s.cameraFov},
+               {"cameraFisheye", s.cameraFisheye},
+               {"chaseSmoothing", s.chaseSmoothing},
+@@ -271,13 +276,27 @@ float osdAspect() {
+     return a > 0.5f ? a : 4.0f / 3.0f;
+ }
+ 
++void applyGimbalInput() {
++    Lib &L = lib();
++    const DronePreset &p = currentPreset();
++    int gimbalSteps = L.input.consumeGimbalSteps();
++    float gimbalAbs = 0.0f;
++    if (L.input.gimbalAbsolute(gimbalAbs)) {
++        L.settings.cameraUptilt = std::clamp(-5.0f + gimbalAbs * 80.0f, kGimbalMinDeg, kGimbalMaxDeg);
++    } else if (gimbalSteps != 0) {
++        float curTilt = L.settings.cameraUptilt > -900.0f ? L.settings.cameraUptilt : p.camera.uptiltDeg;
++        L.settings.cameraUptilt =
++            std::clamp(curTilt + (float)gimbalSteps * L.settings.gimbalStepDeg, kGimbalMinDeg, kGimbalMaxDeg);
++    }
++}
++
+ // Betaflight's FPV camera angle (fpv_mix_degrees, the Configurator's "FPV
+ // Camera Angle", 0-90, used by FPV ANGLE MIX mode) follows libfpv's camera
+ // uptilt, whose slider goes to 70. Saved only when it differs.
+ void syncBetaflightCameraAngle() {
+     Lib &L = lib();
+     const DronePreset &p = currentPreset();
+-    float tilt = L.settings.cameraUptilt >= 0 ? L.settings.cameraUptilt : p.camera.uptiltDeg;
++    float tilt = L.settings.cameraUptilt > -900.0f ? L.settings.cameraUptilt : p.camera.uptiltDeg;
+     int deg = std::clamp((int)std::lround(tilt), 0, 90);
+     std::string out;
+     if (L.server->cli("get fpv_mix_degrees\n", out) != CliResult::Ok) return;
+diff --git a/src/client/api_present.cpp b/src/client/api_present.cpp
+index f48819a..f28836e 100644
+--- a/src/client/api_present.cpp
++++ b/src/client/api_present.cpp
+@@ -9,6 +9,7 @@
+ #include "audio/synth.h"
+ #include "lib.h"
+ #include "osd/osd.h"
++#include "overlay/bf_cache.h"
+ #include "overlay/overlay.h"
+ 
+ using namespace fpv;
+@@ -270,6 +271,250 @@ FPV_API fpv_result fpv_camera_set_fov(float degrees) {
+     return FPV_OK;
+ }
+ 
++FPV_API float fpv_camera_get_uptilt(void) {
++    Lib &L = lib();
++    std::lock_guard<std::recursive_mutex> lock(L.mutex);
++    if (!L.droneExists) applyGimbalInput();
++    return L.settings.cameraUptilt > -900.0f ? L.settings.cameraUptilt : currentPreset().camera.uptiltDeg;
++}
++
++FPV_API fpv_result fpv_camera_set_uptilt(float degrees) {
++    Lib &L = lib();
++    std::lock_guard<std::recursive_mutex> lock(L.mutex);
++    if (degrees < -90.0f) {
++        if (L.settings.cameraUptilt <= -900.0f) return FPV_OK;
++        L.settings.cameraUptilt = kCameraTiltPreset;
++        saveSettings();
++        return FPV_OK;
++    }
++    if (!std::isfinite(degrees) || degrees < kGimbalMinDeg || degrees > kGimbalMaxDeg)
++        return setError(FPV_ERROR_INVALID_ARGUMENT, "camera uptilt %.1f outside -85..75", degrees);
++    L.settings.cameraUptilt = degrees;
++    saveSettings();
++    return FPV_OK;
++}
++
++FPV_API float fpv_camera_get_gimbal_step(void) {
++    Lib &L = lib();
++    std::lock_guard<std::recursive_mutex> lock(L.mutex);
++    return L.settings.gimbalStepDeg;
++}
++
++FPV_API fpv_result fpv_camera_set_gimbal_step(float degrees) {
++    Lib &L = lib();
++    std::lock_guard<std::recursive_mutex> lock(L.mutex);
++    if (!std::isfinite(degrees) || degrees < 1.0f || degrees > 15.0f)
++        return setError(FPV_ERROR_INVALID_ARGUMENT, "gimbal step %.1f outside 1..15", degrees);
++    L.settings.gimbalStepDeg = degrees;
++    saveSettings();
++    return FPV_OK;
++}
++
++FPV_API int fpv_input_get_gimbal_info(int *out_axis, int *out_inverted, int *out_analog) {
++    Lib &L = lib();
++    std::lock_guard<std::recursive_mutex> lock(L.mutex);
++    int axis = -1;
++    bool inverted = false, analog = false;
++    std::string guid;
++    bool ok = L.input.activeGimbalInfo(axis, inverted, analog, guid);
++    if (out_axis) *out_axis = axis;
++    if (out_inverted) *out_inverted = inverted ? 1 : 0;
++    if (out_analog) *out_analog = analog ? 1 : 0;
++    return ok ? 1 : 0;
++}
++
++FPV_API fpv_result fpv_input_set_gimbal_options(int inverted, int analog) {
++    Lib &L = lib();
++    std::lock_guard<std::recursive_mutex> lock(L.mutex);
++    if (!L.input.setActiveGimbalOptions(inverted != 0, analog != 0))
++        return setError(FPV_ERROR_NOT_FOUND, "no mapped radio to configure gimbal dial");
++    return FPV_OK;
++}
++
++FPV_API int fpv_input_get_raw_radio(fpv_raw_radio *out) {
++    if (!out || out->struct_size < sizeof(fpv_raw_radio)) return 0;
++    Lib &L = lib();
++    RawRadioSnapshot snap;
++    if (!L.input.rawRadioSnapshot(snap)) {
++        memset(out, 0, sizeof *out);
++        out->struct_size = sizeof *out;
++        for (int i = 0; i < 4; i++) out->stick_axes[i] = -1;
++        for (int i = 0; i < 6; i++) out->aux_index[i] = -1;
++        return 0;
++    }
++    out->struct_size = sizeof *out;
++    snprintf(out->device_name, sizeof out->device_name, "%s", snap.deviceName.c_str());
++    snprintf(out->guid, sizeof out->guid, "%s", snap.guid.c_str());
++    out->axis_count = snap.axisCount;
++    out->button_count = snap.buttonCount;
++    for (int i = 0; i < 8; i++) out->raw_axes[i] = snap.rawAxes[i];
++    out->raw_buttons = snap.rawButtons;
++    out->complete = snap.complete ? 1 : 0;
++    out->deadzone = snap.deadzone;
++    for (int i = 0; i < 4; i++) out->stick_axes[i] = snap.stickAxes[i];
++    for (int i = 0; i < 6; i++) {
++        out->aux_kind[i] = snap.auxKind[i];
++        out->aux_index[i] = snap.auxIndex[i];
++        out->aux_flags[i] = snap.auxFlags[i];
++    }
++    return 1;
++}
++
++FPV_API fpv_result fpv_input_apply_calibration(const fpv_radio_calibration *cal) {
++    if (!cal || cal->struct_size < sizeof(fpv_radio_calibration))
++        return setError(FPV_ERROR_INVALID_ARGUMENT, "invalid calibration struct");
++    RadioCalibrationSpec spec;
++    for (int i = 0; i < 4; i++) {
++        spec.stickAxes[i] = cal->stick_axes[i];
++        spec.stickInverted[i] = cal->stick_inverted[i] != 0;
++        spec.stickMin[i] = cal->stick_min[i];
++        spec.stickCenter[i] = cal->stick_center[i];
++        spec.stickMax[i] = cal->stick_max[i];
++    }
++    spec.deadzone = cal->deadzone;
++    spec.setGimbal = cal->set_gimbal != 0;
++    spec.gimbalAxis = cal->gimbal_axis;
++    spec.gimbalInverted = cal->gimbal_inverted != 0;
++    spec.gimbalAnalog = cal->gimbal_analog != 0;
++    spec.gimbalCenter = cal->gimbal_center;
++    spec.gimbalMin = cal->gimbal_min;
++    spec.gimbalMax = cal->gimbal_max;
++    if (!lib().input.applyCalibration(spec))
++        return setError(FPV_ERROR_NOT_FOUND, "no connected radio to apply calibration");
++    return FPV_OK;
++}
++
++FPV_API void fpv_input_set_wizard_active(int active) {
++    lib().input.setWizardActive(active != 0);
++}
++
++FPV_API fpv_result fpv_input_set_deadzone(float deadzone) {
++    if (!lib().input.setActiveDeadzone(deadzone))
++        return setError(FPV_ERROR_NOT_FOUND, "no mapped radio to set deadzone");
++    return FPV_OK;
++}
++
++FPV_API fpv_result fpv_input_bind_aux(int aux_index, int kind, int index, float on_val, float off_val, int inverted, int toggle) {
++    if (!lib().input.bindActiveAux(aux_index, kind, index, on_val, off_val, inverted != 0, toggle))
++        return setError(FPV_ERROR_NOT_FOUND, "could not bind AUX%d", aux_index + 1);
++    return FPV_OK;
++}
++
++FPV_API fpv_result fpv_input_forget_active(void) {
++    if (!lib().input.forgetActiveMapping())
++        return setError(FPV_ERROR_NOT_FOUND, "no mapped radio to forget");
++    return FPV_OK;
++}
++
++FPV_API fpv_result fpv_rates_get(fpv_rates_data *out) {
++    if (!out || out->struct_size < sizeof(fpv_rates_data))
++        return setError(FPV_ERROR_INVALID_ARGUMENT, "invalid rates struct");
++    Lib &L = lib();
++    std::string cliOut;
++    CliResult rc = L.server->cli(
++        "get rates_type\nget roll_rc_rate\nget pitch_rc_rate\nget yaw_rc_rate\n"
++        "get roll_srate\nget pitch_srate\nget yaw_srate\n"
++        "get roll_expo\nget pitch_expo\nget yaw_expo\n"
++        "get roll_rate_limit\nget pitch_rate_limit\nget yaw_rate_limit\n"
++        "get thr_mid\nget thr_expo\nget quickrates_rc_expo\n",
++        cliOut);
++    if (rc == CliResult::Busy) return setError(FPV_ERROR_BUSY, "Configurator CLI is open");
++    if (rc != CliResult::Ok) return setError(FPV_ERROR_INTERNAL, "failed to read Betaflight rates");
++
++    BfSettingsCache tmp;
++    // Parse CLI lines inline cleanly
++    static const char *const kTypes[5] = {"BETAFLIGHT", "RACEFLIGHT", "KISS", "ACTUAL", "QUICK"};
++    static const char *const kAxes[3] = {"roll", "pitch", "yaw"};
++    memset(out, 0, sizeof *out);
++    out->struct_size = sizeof *out;
++    out->valid = 1;
++    out->rates_type = 3;
++    for (int a = 0; a < 3; a++) out->limit[a] = 1998;
++    out->thr_mid = 50;
++    bool quickRcExpo = false;
++
++    auto trim = [](const std::string &s) -> std::string {
++        size_t b = s.find_first_not_of(" \t\r\n"), e = s.find_last_not_of(" \t\r\n");
++        return b == std::string::npos ? "" : s.substr(b, e - b + 1);
++    };
++    size_t pos = 0;
++    while (pos < cliOut.size()) {
++        size_t nl = cliOut.find('\n', pos);
++        if (nl == std::string::npos) nl = cliOut.size();
++        std::string line = cliOut.substr(pos, nl - pos);
++        pos = nl + 1;
++        size_t eq = line.find(" = ");
++        if (eq == std::string::npos) continue;
++        std::string k = trim(line.substr(0, eq));
++        std::string v = trim(line.substr(eq + 3));
++        if (k == "rates_type") {
++            for (int t = 0; t < 5; t++)
++                if (v == kTypes[t]) out->rates_type = t;
++        } else if (k == "thr_mid") {
++            out->thr_mid = std::atoi(v.c_str());
++        } else if (k == "thr_expo") {
++            out->thr_expo = std::atoi(v.c_str());
++        } else if (k == "quickrates_rc_expo") {
++            quickRcExpo = (v == "ON");
++        } else {
++            for (int a = 0; a < 3; a++) {
++                std::string ax = kAxes[a];
++                if (k == ax + "_rc_rate") out->rc_rate[a] = std::atoi(v.c_str());
++                else if (k == ax + "_srate") out->srate[a] = std::atoi(v.c_str());
++                else if (k == ax + "_expo") out->expo[a] = std::atoi(v.c_str());
++                else if (k == ax + "_rate_limit") out->limit[a] = std::atoi(v.c_str());
++            }
++        }
++    }
++    for (int a = 0; a < 3; a++) {
++        RateParams rp;
++        rp.type = out->rates_type;
++        rp.rcRate = (float)out->rc_rate[a];
++        rp.rate = (float)out->srate[a];
++        rp.expo = (float)out->expo[a];
++        rp.limit = (float)(out->limit[a] > 0 ? out->limit[a] : 1998);
++        rp.quickRcExpo = quickRcExpo;
++        out->max_dps[a] = betaflightRate(rp, 1.0f);
++    }
++    return FPV_OK;
++}
++
++FPV_API fpv_result fpv_rates_set(int param_id, int axis, int value) {
++    static const char *const kTypes[5] = {"BETAFLIGHT", "RACEFLIGHT", "KISS", "ACTUAL", "QUICK"};
++    static const char *const kAxes[3] = {"roll", "pitch", "yaw"};
++    std::string script;
++    if (param_id == 0) {
++        int t = ((value % 5) + 5) % 5;
++        script = std::string("set rates_type = ") + kTypes[t] + "\nsave noreboot\n";
++    } else if (param_id >= 1 && param_id <= 3) {
++        int a = std::clamp(axis, 0, 2);
++        std::string ax = kAxes[a];
++        if (param_id == 1) {
++            int v = std::clamp(value, 1, 255);
++            script = "set " + ax + "_rc_rate = " + std::to_string(v) + "\nsave noreboot\n";
++        } else if (param_id == 2) {
++            int v = std::clamp(value, 0, 255);
++            script = "set " + ax + "_srate = " + std::to_string(v) + "\nsave noreboot\n";
++        } else {
++            int v = std::clamp(value, 0, 100);
++            script = "set " + ax + "_expo = " + std::to_string(v) + "\nsave noreboot\n";
++        }
++    } else if (param_id == 4) {
++        int v = std::clamp(value, 0, 100);
++        script = "set thr_mid = " + std::to_string(v) + "\nsave noreboot\n";
++    } else if (param_id == 5) {
++        int v = std::clamp(value, 0, 100);
++        script = "set thr_expo = " + std::to_string(v) + "\nsave noreboot\n";
++    } else {
++        return setError(FPV_ERROR_INVALID_ARGUMENT, "unknown rate param %d", param_id);
++    }
++    std::string out;
++    CliResult rc = lib().server->cli(script, out);
++    if (rc == CliResult::Busy) return setError(FPV_ERROR_BUSY, "Configurator CLI is open");
++    if (rc != CliResult::Ok) return setError(FPV_ERROR_INTERNAL, "Betaflight rate update failed");
++    return FPV_OK;
++}
++
+ FPV_API const fpv_draw_data *fpv_osd_draw_data(const fpv_frame *frame, float width, float height,
+                                               fpv_osd_style style) {
+     Lib &L = lib();
+@@ -471,4 +716,9 @@ FPV_API void fpv_overlay_show_notice(int notice) {
+     overlay().showNotice(notice);
+ }
+ 
++FPV_API void fpv_overlay_start_gimbal_setup(void) {
++    std::lock_guard<std::recursive_mutex> lock(lib().mutex);
++    overlay().startGimbalSetup();
++}
++
+ }  // extern "C"
+diff --git a/src/client/api_replay.cpp b/src/client/api_replay.cpp
+index 05baff9..82716e1 100644
+--- a/src/client/api_replay.cpp
++++ b/src/client/api_replay.cpp
+@@ -495,6 +495,11 @@ void ghostTick(float frameDt, fpv_frame &f) {
+     }
+ }
+ 
++// LarpFPV and LeonidaFPV play recordings only while the live drone is paused.
++static bool pausedPlaybackHost(const Lib &L) {
++    return L.hostName == "larp-fpv" || L.hostName == "leonida-fpv";
++}
++
+ static void startReplay(std::shared_ptr<Recording> rec, bool ghost) {
+     Lib &L = lib();
+     Lib::Replay &R = L.replay;
+@@ -513,7 +518,7 @@ static void startReplay(std::shared_ptr<Recording> rec, bool ghost) {
+     // The recorder keeps up to two seconds from before arming. A change
+     // of spawn point can be in that lead-in. Keep it seekable, but start
+     // at the first arm, always in the recorded world coordinates.
+-    if (L.hostName == "larp-fpv") {
++    if (pausedPlaybackHost(L)) {
+         for (const auto &k : R.rec->meta().markers) {
+             if (k.kind != FPV_MARKER_ARM) continue;
+             const double t = k.simTime - R.rec->meta().start;
+@@ -650,7 +655,7 @@ std::string renameRecording(const std::string &path, const std::string &title, s
+ bool replayLockedByCheats() {
+     Lib &L = lib();
+     if (L.replay.playing && !L.replay.ghost) return false;
+-    if (L.hostName != "larp-fpv" && !cheatsLocked()) return false;
++    if (!pausedPlaybackHost(L) && !cheatsLocked()) return false;
+     return L.lastFrameValid && !(L.lastFrame.flags & FPV_DRONE_REPLAY) && (L.lastFrame.flags & FPV_DRONE_ARMED);
+ }
+ 
+@@ -920,8 +925,8 @@ FPV_API fpv_result fpv_replay_play(const char *path) {
+ 
+ FPV_API fpv_result fpv_replay_ghost(const char *path) {
+     REPLAY_INIT();
+-    if (L.hostName == "larp-fpv")
+-        return setError(FPV_ERROR_BUSY, "LarpFPV supports playback only while the live drone is paused.");
++    if (pausedPlaybackHost(L))
++        return setError(FPV_ERROR_BUSY, "Playback works only while the live drone is paused.");
+     if (L.config.flags & FPV_INIT_NO_PLAYBACK)
+         return setError(FPV_ERROR_BUSY, "Start or resume a drone before playback.");
+     if (!L.droneExists) return setError(FPV_ERROR_NOT_FOUND, "a ghost flies with the drone: create one first");
+diff --git a/src/client/frame.cpp b/src/client/frame.cpp
+index a830f26..df276b8 100644
+--- a/src/client/frame.cpp
++++ b/src/client/frame.cpp
+@@ -699,7 +699,8 @@ extern "C" FPV_API fpv_result fpv_drone_tick(fpv_drone *d, float frameDt, fpv_fr
+ 
+     // --- cameras ---------------------------------------------------------------
+     const DronePreset &p = currentPreset();
+-    float tilt = (L.settings.cameraUptilt >= 0 ? L.settings.cameraUptilt : p.camera.uptiltDeg) * kPi / 180.0f;
++    applyGimbalInput();
++    float tilt = (L.settings.cameraUptilt > -900.0f ? L.settings.cameraUptilt : p.camera.uptiltDeg) * kPi / 180.0f;
+     float fov = L.settings.cameraFov > 0 ? L.settings.cameraFov : p.camera.fovYDeg;
+     Vec3 camPos = pos + rotate(rot, p.camera.offset);
+     Vec3 camFwd = rotate(rot, {0, std::sin(tilt), std::cos(tilt)});
+diff --git a/src/client/input/input.cpp b/src/client/input/input.cpp
+index 3cc5c53..c4f2bfc 100644
+--- a/src/client/input/input.cpp
++++ b/src/client/input/input.cpp
+@@ -106,12 +106,14 @@ void InputManager::loadMappings() {
+             m.guid = jm.value("guid", "");
+             m.name = jm.value("name", "");
+             m.complete = jm.value("complete", false);
++            m.deadzone = std::clamp(jm.value("deadzone", 0.0f), 0.0f, 0.15f);
+             auto readBinding = [](const json &jb) {
+                 ChannelBinding b;
+                 b.axis = jb.value("axis", -1);
+                 b.button = jb.value("button", -1);
+                 b.inverted = jb.value("inverted", false);
+                 b.toggle = jb.value("toggle", false);
++                b.hold = jb.value("hold", false);
+                 b.isSwitch = jb.value("switch", false);
+                 b.analog = jb.value("analog", false);
+                 b.min = jb.value("min", -1.0f);
+@@ -121,6 +123,8 @@ void InputManager::loadMappings() {
+             };
+             auto &chs = jm.at("channels");
+             for (size_t i = 0; i < (size_t)kChannelCount && i < chs.size(); i++) m.channels[i] = readBinding(chs[i]);
++            auto gt = jm.find("gimbalTilt");
++            if (gt != jm.end() && gt->is_object()) m.gimbalTilt = readBinding(*gt);
+             auto ctl = jm.find("controls");
+             if (ctl != jm.end() && ctl->is_object())
+                 for (auto it = ctl->begin(); it != ctl->end(); ++it) m.controls[it.key()] = readBinding(it.value());
+@@ -145,12 +149,15 @@ void InputManager::saveMappings() {
+         jm["guid"] = m.guid;
+         jm["name"] = m.name;
+         jm["complete"] = m.complete;
++        if (m.deadzone > 1e-4f) jm["deadzone"] = m.deadzone;
+         auto binding = [](const ChannelBinding &b) {
+-            return json{{"axis", b.axis},     {"button", b.button}, {"inverted", b.inverted}, {"toggle", b.toggle}, {"switch", b.isSwitch},
++            return json{{"axis", b.axis},     {"button", b.button}, {"inverted", b.inverted}, {"toggle", b.toggle},
++                        {"hold", b.hold},     {"switch", b.isSwitch},
+                         {"analog", b.analog}, {"min", b.min},       {"center", b.center}, {"max", b.max}};
+         };
+         jm["channels"] = json::array();
+         for (auto &b : m.channels) jm["channels"].push_back(binding(b));
++        if (m.gimbalTilt.axis >= 0 || m.gimbalTilt.button >= 0) jm["gimbalTilt"] = binding(m.gimbalTilt);
+         if (!m.controls.empty()) {
+             jm["controls"] = json::object();
+             for (auto &kv : m.controls) jm["controls"][kv.first] = binding(kv.second);
+@@ -327,22 +334,46 @@ static float applyCalibration(const ChannelBinding &b, float raw) {
+     return b.inverted ? -v : v;
+ }
+ 
+-bool InputManager::mapRadio(const RawDevice &d, const DeviceMapping &m, float out[kChannelCount]) {
++static float deadband(float v, float db) {
++    if (std::fabs(v) < db) return 0;
++    return (v - std::copysign(db, v)) / (1.0f - db);
++}
++
++bool InputManager::mapRadio(const RawDevice &d, const DeviceMapping &m, float dt, float out[kChannelCount]) {
+     if (m_toggleGuid != m.guid) {
+         m_toggleGuid = m.guid;
+         m_togglePressed.fill(false);
+         m_toggleOn.fill(false);
++        m_holdFired.fill(false);
++        m_holdTime.fill(0.0f);
+     }
+     for (int c = 0; c < kChannelCount; c++) {
+         const ChannelBinding &b = m.channels[c];
+         float v = (c == kThrottle || c >= kAux1) ? -1.0f : 0.0f;
+         if (b.axis >= 0 && b.axis < (int)d.axes.size()) {
+-            v = c >= kAux1 && !b.analog ? switchPosition(m, c, d.axes[b.axis]) : applyCalibration(b, d.axes[b.axis]);
++            v = c >= kAux1 && !b.analog ? switchPosition(m, c, d.axes[b.axis]) : fpv::applyCalibration(b, d.axes[b.axis]);
++            if ((c == kRoll || c == kPitch || c == kYaw) && m.deadzone > 1e-4f) {
++                v = deadband(v, m.deadzone);
++            }
+         } else if (b.button >= 0 && b.button < (int)d.buttons.size()) {
+             bool pressed = d.buttons[b.button] != 0;
+             v = (pressed != b.inverted) ? 1.0f : -1.0f;
+         }
+-        if (b.toggle && c >= kAux1) {
++        if (b.hold && c >= kAux1) {
++            // hold for ~0.8 s to toggle on/off (like DJI RC3 Start/Stop); release before re-triggering
++            bool pressed = v > 0;
++            if (pressed) {
++                m_holdTime[c] += dt;
++                if (!m_holdFired[c] && m_holdTime[c] >= 0.8f) {
++                    m_toggleOn[c] = !m_toggleOn[c];
++                    m_holdFired[c] = true;
++                }
++            } else {
++                m_holdTime[c] = 0.0f;
++                m_holdFired[c] = false;
++            }
++            v = m_toggleOn[c] ? 1.0f : -1.0f;
++        } else if (b.toggle && c >= kAux1) {
+             // a press (not the release) flips the switch
+             bool pressed = v > 0;
+             if (pressed && !m_togglePressed[c]) m_toggleOn[c] = !m_toggleOn[c];
+@@ -354,11 +385,6 @@ bool InputManager::mapRadio(const RawDevice &d, const DeviceMapping &m, float ou
+     return true;
+ }
+ 
+-static float deadband(float v, float db) {
+-    if (std::fabs(v) < db) return 0;
+-    return (v - std::copysign(db, v)) / (1.0f - db);
+-}
+-
+ // Gamepad (degraded): mode 2 sticks, throttle from the left stick where the
+ // centre is idle, A toggles arm, Y toggles turtle, ANGLE mode on (AUX2 high).
+ // LarpFPV: X / Square switches between ANGLE and ACRO; B / Circle is left to
+@@ -494,7 +520,7 @@ static const DeviceMapping *sameNameMapping(const std::vector<DeviceMapping> &ma
+         if (!mm.complete || d.name.empty() || mm.name != d.name) continue;
+         bool fits = std::all_of(mm.channels.begin(), mm.channels.end(), [&](const ChannelBinding &b) {
+             return b.axis < (int)d.axes.size() && b.button < (int)d.buttons.size();
+-        });
++        }) && mm.gimbalTilt.axis < (int)d.axes.size();
+         if (!fits) continue;
+         static std::string logged;  // once per new GUID
+         if (logged != d.guid) {
+@@ -606,7 +632,7 @@ void InputManager::update(double wallTime, float dt, float out[kChannelCount], b
+         if (radio) {
+             controlRadio = radio;
+             controlMap = radioMap;
+-            mapRadio(*radio, *radioMap, ch);
++            mapRadio(*radio, *radioMap, dt, ch);
+             st.source = InputSource::Radio;
+             st.deviceName = radio->name;
+ #if defined(LIBFPV_KAMIKAZE)
+@@ -653,12 +679,330 @@ void InputManager::update(double wallTime, float dt, float out[kChannelCount], b
+         m_toggleGuid.clear();
+     }
+     // the wizard's presses are not the game's
+-    if (!m_wizardActive) updateControls(controlRadio, controlMap, dt, m_padsOut);
++    if (!m_wizardActive) {
++        updateControls(controlRadio, controlMap, dt, m_padsOut);
++        updateGimbal(controlRadio, controlMap, dt);
++    } else {
++        m_gimbalZone = 0;
++        m_gimbalHoldTime = 0.0f;
++        m_gimbalAbsValid.store(false, std::memory_order_relaxed);
++    }
+     std::copy(ch, ch + kChannelCount, out);
+     if (!radioLost) std::copy(ch, ch + kChannelCount, m_lastOut);
+     m_status = st;
+ }
+ 
++void InputManager::updateGimbal(const RawDevice *radio, const DeviceMapping *map, float dt) {
++    if (!radio || !map || map->gimbalTilt.axis < 0 || map->gimbalTilt.axis >= (int)radio->axes.size()) {
++        m_gimbalZone = 0;
++        m_gimbalHoldTime = 0.0f;
++        m_gimbalAbsValid.store(false, std::memory_order_relaxed);
++        return;
++    }
++    const ChannelBinding &b = map->gimbalTilt;
++    if (m_gimbalGuid != radio->guid) {
++        m_gimbalGuid = radio->guid;
++        m_gimbalZone = 0;
++        m_gimbalHoldTime = 0.0f;
++        m_gimbalSteps.store(0, std::memory_order_relaxed);
++    }
++    float raw = radio->axes[b.axis];
++    if (b.analog) {
++        m_gimbalAbsNorm.store(fpv::applyCalibration(b, raw), std::memory_order_relaxed);
++        m_gimbalAbsValid.store(true, std::memory_order_relaxed);
++        m_gimbalZone = 0;
++        m_gimbalHoldTime = 0.0f;
++        return;
++    }
++    m_gimbalAbsValid.store(false, std::memory_order_relaxed);
++    float d = raw - b.center;
++    if (b.inverted) d = -d;
++    int zone = m_gimbalZone;
++    if (d >= 0.35f) zone = 1;
++    else if (d <= -0.35f) zone = -1;
++    else if (std::fabs(d) <= 0.18f) zone = 0;
++
++    if (zone != m_gimbalZone) {
++        m_gimbalZone = zone;
++        m_gimbalHoldTime = 0.0f;
++        if (zone != 0) m_gimbalSteps.fetch_add(zone, std::memory_order_relaxed);
++    } else if (zone != 0) {
++        m_gimbalHoldTime += dt;
++        if (m_gimbalHoldTime >= 0.38f) {
++            m_gimbalHoldTime -= 0.08f;
++            m_gimbalSteps.fetch_add(zone, std::memory_order_relaxed);
++        }
++    }
++}
++
++int InputManager::consumeGimbalSteps() {
++    return m_gimbalSteps.exchange(0, std::memory_order_relaxed);
++}
++
++bool InputManager::gimbalAbsolute(float &norm) {
++    if (!m_gimbalAbsValid.load(std::memory_order_relaxed)) return false;
++    norm = m_gimbalAbsNorm.load(std::memory_order_relaxed);
++    return true;
++}
++
++bool InputManager::activeGimbalInfo(int &axis, bool &inverted, bool &analog, std::string &guid) {
++    std::lock_guard<std::mutex> lock(m_mutex);
++    axis = -1;
++    inverted = false;
++    analog = false;
++    guid.clear();
++    const DeviceMapping *found = nullptr;
++    if (!m_activeGuid.empty()) {
++        for (const auto &m : m_mappings)
++            if (m.guid == m_activeGuid && m.complete) { found = &m; break; }
++    }
++    if (!found) {
++        for (const auto &d : m_devices) {
++            for (const auto &m : m_mappings) {
++                if (m.complete && (m.guid == d.guid || (!d.name.empty() && m.name == d.name &&
++                    m.gimbalTilt.axis < (int)d.axes.size()))) {
++                    found = &m;
++                    break;
++                }
++            }
++            if (found) break;
++        }
++    }
++    if (!found) {
++        for (const auto &m : m_mappings)
++            if (m.complete) { found = &m; break; }
++    }
++    if (!found) return false;
++    guid = found->guid;
++    axis = found->gimbalTilt.axis;
++    inverted = found->gimbalTilt.inverted;
++    analog = found->gimbalTilt.analog;
++    return true;
++}
++
++bool InputManager::setActiveGimbalOptions(bool inverted, bool analog) {
++    std::lock_guard<std::mutex> lock(m_mutex);
++    DeviceMapping *found = nullptr;
++    if (!m_activeGuid.empty()) {
++        for (auto &m : m_mappings)
++            if (m.guid == m_activeGuid && m.complete) { found = &m; break; }
++    }
++    if (!found) {
++        for (const auto &d : m_devices) {
++            for (auto &m : m_mappings) {
++                if (m.complete && (m.guid == d.guid || (!d.name.empty() && m.name == d.name &&
++                    m.gimbalTilt.axis < (int)d.axes.size()))) {
++                    found = &m;
++                    break;
++                }
++            }
++            if (found) break;
++        }
++    }
++    if (!found) {
++        for (auto &m : m_mappings)
++            if (m.complete) { found = &m; break; }
++    }
++    if (!found) return false;
++    found->gimbalTilt.inverted = inverted;
++    found->gimbalTilt.analog = analog;
++    m_gimbalZone = 0;
++    m_gimbalHoldTime = 0.0f;
++    m_gimbalSteps.store(0, std::memory_order_relaxed);
++    saveMappings();
++    return true;
++}
++
++static const RawDevice *pickRawRadioDevice(const std::vector<RawDevice> &devs, const std::vector<DeviceMapping> &maps,
++                                           const std::string &activeGuid, const std::string &preferredGuid) {
++    if (devs.empty()) return nullptr;
++    if (!activeGuid.empty()) {
++        for (const auto &d : devs)
++            if (d.guid == activeGuid) return &d;
++    }
++    if (!preferredGuid.empty()) {
++        for (const auto &d : devs)
++            if (d.guid == preferredGuid) return &d;
++    }
++    for (const auto &d : devs) {
++        for (const auto &m : maps) {
++            if (m.complete && (m.guid == d.guid || (!d.name.empty() && m.name == d.name))) return &d;
++        }
++    }
++    for (const auto &d : devs)
++        if (d.looksLikeRadio) return &d;
++    for (const auto &d : devs)
++        if (!d.isGamepad) return &d;
++    return &devs[0];
++}
++
++static DeviceMapping *findTargetMappingMutable(std::vector<DeviceMapping> &mappings, const std::vector<RawDevice> &devices,
++                                               const std::string &activeGuid) {
++    if (!activeGuid.empty()) {
++        for (auto &m : mappings)
++            if (m.guid == activeGuid && m.complete) return &m;
++    }
++    for (const auto &d : devices) {
++        for (auto &m : mappings) {
++            if (m.complete && (m.guid == d.guid || (!d.name.empty() && m.name == d.name))) return &m;
++        }
++    }
++    for (auto &m : mappings)
++        if (m.complete) return &m;
++    return nullptr;
++}
++
++bool InputManager::rawRadioSnapshot(RawRadioSnapshot &out) {
++    std::lock_guard<std::mutex> lock(m_mutex);
++    out = RawRadioSnapshot{};
++    const RawDevice *dev = pickRawRadioDevice(m_devices, m_mappings, m_activeGuid, m_preferredGuid);
++    const DeviceMapping *map = nullptr;
++    if (dev) {
++        out.deviceName = dev->name;
++        out.guid = dev->guid;
++        out.axisCount = (int)dev->axes.size();
++        out.buttonCount = (int)dev->buttons.size();
++        for (int i = 0; i < 8 && i < (int)dev->axes.size(); i++) out.rawAxes[i] = dev->axes[i];
++        uint32_t mask = 0;
++        for (int i = 0; i < 32 && i < (int)dev->buttons.size(); i++) {
++            if (dev->buttons[i]) mask |= 1u << i;
++        }
++        out.rawButtons = mask;
++        for (const auto &m : m_mappings) {
++            if (m.complete && m.guid == dev->guid) { map = &m; break; }
++        }
++        if (!map) map = sameNameMapping(m_mappings, *dev);
++    } else {
++        for (const auto &m : m_mappings) {
++            if (m.complete) { map = &m; break; }
++        }
++        if (!map) return false;
++        out.deviceName = map->name;
++        out.guid = map->guid;
++    }
++    if (map) {
++        out.complete = map->complete;
++        out.deadzone = map->deadzone;
++        for (int c = 0; c < 4; c++) out.stickAxes[c] = map->channels[c].axis;
++        for (int a = 0; a < 6; a++) {
++            const ChannelBinding &b = map->channels[kAux1 + a];
++            if (b.button >= 0) {
++                out.auxKind[a] = 2;
++                out.auxIndex[a] = b.button;
++            } else if (b.axis >= 0) {
++                out.auxKind[a] = 1;
++                out.auxIndex[a] = b.axis;
++            } else {
++                out.auxKind[a] = 0;
++                out.auxIndex[a] = -1;
++            }
++            out.auxFlags[a] = (b.inverted ? 1u : 0u) | (b.toggle ? 2u : 0u) | (b.hold ? 4u : 0u);
++        }
++    }
++    return dev != nullptr || map != nullptr;
++}
++
++bool InputManager::applyCalibration(const RadioCalibrationSpec &spec) {
++    std::lock_guard<std::mutex> lock(m_mutex);
++    const RawDevice *dev = pickRawRadioDevice(m_devices, m_mappings, m_activeGuid, m_preferredGuid);
++    DeviceMapping m;
++    std::string guid = dev ? dev->guid : "";
++    std::string name = dev ? dev->name : "";
++    DeviceMapping *existing = nullptr;
++    if (!guid.empty()) {
++        for (auto &em : m_mappings)
++            if (em.guid == guid) { existing = &em; break; }
++    }
++    if (!existing && dev) {
++        if (const DeviceMapping *sn = sameNameMapping(m_mappings, *dev)) m = *sn;
++    } else if (!existing) {
++        existing = findTargetMappingMutable(m_mappings, m_devices, m_activeGuid);
++    }
++    if (existing) m = *existing;
++    if (!guid.empty()) m.guid = guid;
++    if (!name.empty()) m.name = name;
++    if (m.guid.empty()) return false;
++
++    for (int c = 0; c < 4; c++) {
++        ChannelBinding &b = m.channels[c];
++        b = ChannelBinding{};
++        b.axis = spec.stickAxes[c];
++        b.inverted = spec.stickInverted[c];
++        b.min = spec.stickMin[c];
++        b.center = spec.stickCenter[c];
++        b.max = spec.stickMax[c];
++        if (b.max <= b.min + 0.05f) { b.min = -1.0f; b.max = 1.0f; }
++    }
++    m.deadzone = std::clamp(spec.deadzone, 0.0f, 0.15f);
++    if (spec.setGimbal) {
++        m.gimbalTilt = ChannelBinding{};
++        m.gimbalTilt.axis = spec.gimbalAxis;
++        m.gimbalTilt.inverted = spec.gimbalInverted;
++        m.gimbalTilt.analog = spec.gimbalAnalog;
++        m.gimbalTilt.center = spec.gimbalCenter;
++        m.gimbalTilt.min = std::min(-1.0f, spec.gimbalMin);
++        m.gimbalTilt.max = std::max(1.0f, spec.gimbalMax);
++    }
++    m.complete = true;
++
++    auto it = std::find_if(m_mappings.begin(), m_mappings.end(), [&](const DeviceMapping &x) { return x.guid == m.guid; });
++    if (it != m_mappings.end()) *it = m;
++    else m_mappings.push_back(m);
++    m_activeGuid = m.guid;
++    m_toggleGuid.clear();
++    m_wizardActive = false;
++    saveMappings();
++    return true;
++}
++
++bool InputManager::setActiveDeadzone(float dz) {
++    std::lock_guard<std::mutex> lock(m_mutex);
++    DeviceMapping *found = findTargetMappingMutable(m_mappings, m_devices, m_activeGuid);
++    if (!found) return false;
++    found->deadzone = std::clamp(std::isfinite(dz) ? dz : 0.0f, 0.0f, 0.15f);
++    saveMappings();
++    return true;
++}
++
++bool InputManager::bindActiveAux(int auxIndex, int kind, int index, float onVal, float offVal, bool inverted, int toggleMode) {
++    if (auxIndex < 0 || auxIndex >= 6) return false;
++    std::lock_guard<std::mutex> lock(m_mutex);
++    DeviceMapping *found = findTargetMappingMutable(m_mappings, m_devices, m_activeGuid);
++    if (!found) return false;
++    ChannelBinding &b = found->channels[kAux1 + auxIndex];
++    b = ChannelBinding{};
++    if (kind == 1 && index >= 0) {
++        b.axis = index;
++        b.inverted = inverted;
++        b.toggle = (toggleMode == 1);
++        b.hold = (toggleMode == 2);
++        b.min = std::min(offVal, onVal);
++        b.max = std::max(offVal, onVal);
++        if (b.max <= b.min + 0.05f) { b.min = -1.0f; b.max = 1.0f; }
++        b.center = 0.5f * (b.min + b.max);
++    } else if (kind == 2 && index >= 0) {
++        b.button = index;
++        b.inverted = inverted;
++        b.toggle = (toggleMode == 1);
++        b.hold = (toggleMode == 2);
++    }
++    m_toggleGuid.clear();
++    saveMappings();
++    return true;
++}
++
++bool InputManager::forgetActiveMapping() {
++    std::lock_guard<std::mutex> lock(m_mutex);
++    DeviceMapping *found = findTargetMappingMutable(m_mappings, m_devices, m_activeGuid);
++    if (!found) return false;
++    std::string guid = found->guid;
++    m_mappings.erase(std::remove_if(m_mappings.begin(), m_mappings.end(), [&](const DeviceMapping &m) { return m.guid == guid; }),
++                     m_mappings.end());
++    m_toggleGuid.clear();
++    saveMappings();
++    return true;
++}
++
+ void InputManager::resetRadioLatch() {
+     std::lock_guard<std::mutex> lock(m_mutex);
+     m_radioWasActive = false;
+diff --git a/src/client/input/input.h b/src/client/input/input.h
+index 30a1a8f..59c957c 100644
+--- a/src/client/input/input.h
++++ b/src/client/input/input.h
+@@ -32,6 +32,9 @@ struct ChannelBinding {
+     // a push button (or momentary switch) that stands in for a switch: each
+     // press flips the channel on or off
+     bool toggle = false;
++    // a momentary button (e.g. DJI RC3 Start/Stop) that must be held ~0.8 s
++    // to toggle the channel on or off, preventing accidental taps
++    bool hold = false;
+     // A game control's radio switch, not a button (the setup's "It's a
+     // button" box unticked): an instant control acts on each flip of it,
+     // to ON and back to OFF.
+@@ -49,12 +52,47 @@ struct DeviceMapping {
+     std::string guid;
+     std::string name;
+     std::array<ChannelBinding, kChannelCount> channels{};
++    // Optional camera gimbal tilt dial/slider (axis = -1 when unbound/skipped;
++    // analog = false for spring-return scroll wheels like DJI RC3, true for sliders).
++    ChannelBinding gimbalTilt{};
++    float deadzone = 0.0f;  // center deadband on R/P/Y sticks (0..0.15)
+     // The game's own controls (fpv_controls_set) on this radio, by the
+     // control's name. Every game's are kept: the mappings file is shared.
+     std::map<std::string, ChannelBinding> controls;
+     bool complete = false;
+ };
+ 
++struct RawRadioSnapshot {
++    std::string deviceName;
++    std::string guid;
++    int axisCount = 0;
++    int buttonCount = 0;
++    float rawAxes[8] = {};
++    uint32_t rawButtons = 0;
++    bool complete = false;
++    float deadzone = 0.0f;
++    int stickAxes[4] = {-1, -1, -1, -1};
++    int auxKind[6] = {};
++    int auxIndex[6] = {-1, -1, -1, -1, -1, -1};
++    uint32_t auxFlags[6] = {};
++};
++
++struct RadioCalibrationSpec {
++    int stickAxes[4] = {-1, -1, -1, -1};
++    bool stickInverted[4] = {};
++    float stickMin[4] = {-1, -1, -1, -1};
++    float stickCenter[4] = {0, 0, 0, 0};
++    float stickMax[4] = {1, 1, 1, 1};
++    float deadzone = 0.0f;
++    bool setGimbal = false;
++    int gimbalAxis = -1;
++    bool gimbalInverted = false;
++    bool gimbalAnalog = false;
++    float gimbalCenter = 0.0f;
++    float gimbalMin = -1.0f;
++    float gimbalMax = 1.0f;
++};
++
+ // A switch binding `b` of mapping `m` (an AUX channel or a game control)
+ // for the raw axis value: +1 when the switch is nearer its "on" position
+ // than half the way to any other known position of that axis (rest, or
+@@ -299,13 +337,27 @@ public:
+     bool pollControl(uint32_t id, uint32_t &presses);
+     bool controlOn(uint32_t id);
+ 
++    // Camera gimbal tilt dial/slider (1000 Hz input thread -> host frame tick).
++    int consumeGimbalSteps();
++    bool gimbalAbsolute(float &norm);
++    bool activeGimbalInfo(int &axis, bool &inverted, bool &analog, std::string &guid);
++    bool setActiveGimbalOptions(bool inverted, bool analog);
++
++    // Liftoff-style calibration, deadzone & AUX switch binding from host/mod UI.
++    bool rawRadioSnapshot(RawRadioSnapshot &out);
++    bool applyCalibration(const RadioCalibrationSpec &spec);
++    bool setActiveDeadzone(float dz);
++    bool bindActiveAux(int auxIndex, int kind, int index, float onVal, float offVal, bool inverted, int toggleMode);
++    bool forgetActiveMapping();
++
+ private:
+     void loadMappings();
+     void saveMappings();
+-    bool mapRadio(const RawDevice &d, const DeviceMapping &m, float out[kChannelCount]);
++    bool mapRadio(const RawDevice &d, const DeviceMapping &m, float dt, float out[kChannelCount]);
+     void mapGamepad(const RawDevice &d, float dt, float out[kChannelCount]);
+     void mapKeyboard(float dt, bool radioDetected, float out[kChannelCount]);
+     void updateControls(const RawDevice *radio, const DeviceMapping *map, float dt, bool padsIgnored = false);
++    void updateGimbal(const RawDevice *radio, const DeviceMapping *map, float dt);
+ 
+     std::mutex m_mutex;
+     std::string m_dataDir;
+@@ -340,8 +392,9 @@ private:
+     bool m_padBomb = false, m_padBombPrev = false;
+ #endif
+     float m_lastOut[kChannelCount];
+-    // toggle bindings of the active radio: pressed last update, and on/off
+-    std::array<bool, kChannelCount> m_togglePressed{}, m_toggleOn{};
++    // toggle / hold bindings of the active radio: pressed last update, hold timer, and on/off
++    std::array<bool, kChannelCount> m_togglePressed{}, m_toggleOn{}, m_holdFired{};
++    std::array<float, kChannelCount> m_holdTime{};
+     std::string m_toggleGuid;
+ 
+     std::vector<ControlDesc> m_controls;
+@@ -354,6 +407,13 @@ private:
+     std::string m_preferredGuid, m_preferredName;
+     bool m_preferredWasMissing = false;
+     bool m_radioWasActive = false;
++
++    std::string m_gimbalGuid;
++    int m_gimbalZone = 0;
++    float m_gimbalHoldTime = 0.0f;
++    std::atomic<int> m_gimbalSteps{0};
++    std::atomic<float> m_gimbalAbsNorm{0.0f};
++    std::atomic<bool> m_gimbalAbsValid{false};
+ };
+ 
+ }  // namespace fpv
+diff --git a/src/client/input/sdl_backend.cpp b/src/client/input/sdl_backend.cpp
+index 4aaa6fb..59a7e31 100644
+--- a/src/client/input/sdl_backend.cpp
++++ b/src/client/input/sdl_backend.cpp
+@@ -34,6 +34,11 @@ public:
+         SDL_SetHint(SDL_HINT_JOYSTICK_RAWINPUT, "0");
+         SDL_SetHint(SDL_HINT_JOYSTICK_WGI, "0");
+         SDL_SetHint(SDL_HINT_JOYSTICK_GAMEINPUT, "0");
++        // Keep SDL3's HIDAPI PS5 driver off the DualSense so it never contends with
++        // Vodka / Windows Bluetooth HID reports and causes DualSense disconnects.
++        SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS5, "0");
++        SDL_SetHint(SDL_HINT_JOYSTICK_ENHANCED_REPORTS, "0");
++        SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS5_PLAYER_LED, "0");
+         if (!SDL_InitSubSystem(SDL_INIT_JOYSTICK | SDL_INIT_GAMEPAD)) {
+             error = SDL_GetError();
+             return false;
+diff --git a/src/client/lib.h b/src/client/lib.h
+index 8895acb..73d50d2 100644
+--- a/src/client/lib.h
++++ b/src/client/lib.h
+@@ -38,6 +38,10 @@ class AudioSynth;
+ // Off (LarpFPV): no drone sound at all, and the game hears its own sounds from the pilot.
+ enum class HearFrom { Auto = 0, Drone = 1, Pilot = 2, Off = 3 };
+ 
++constexpr float kCameraTiltPreset = -999.0f;
++constexpr float kGimbalMinDeg = -85.0f;
++constexpr float kGimbalMaxDeg = 75.0f;
++
+ struct Settings {
+     std::string preset;          // file name of the selected preset
+     int overlayToggleKey = FPV_KEY_F8;
+@@ -46,8 +50,9 @@ struct Settings {
+     float windNoiseVolume = 0.1f;  // the air over the onboard camera's mic
+     HearFrom hearFrom = HearFrom::Auto;
+     int osdStyle = FPV_OSD_STYLE_ANALOG;
+-    // camera overrides (< 0 = use the preset's value)
+-    float cameraUptilt = -1, cameraFov = -1;
++    // camera overrides (cameraUptilt <= -900 = use the preset's value)
++    float cameraUptilt = kCameraTiltPreset, cameraFov = -1;
++    float gimbalStepDeg = 5.0f;  // degrees per notch on scroll-wheel gimbal dial
+     float cameraFisheye = 0.5f;  // lens strength 0..1, 0 = off (the preset's own k1/k2)
+     bool chaseSmoothing = true;
+     // the video feed post-process (frame.video_feed), on by default in games that draw it
+@@ -370,6 +375,7 @@ const DronePreset &currentPreset();
+ // Betaflight's fpv_mix_degrees from the camera uptilt setting (the CLI
+ // through the server). Saving suspends RX briefly: disarm first.
+ void syncBetaflightCameraAngle();
++void applyGimbalInput();
+ // The OSD rows the current quad's video shows (13 when its camera preset asks
+ // for NTSC's 13 rows, else FPV_OSD_ROWS).
+ int osdVisibleRows();
+diff --git a/src/client/overlay/overlay.cpp b/src/client/overlay/overlay.cpp
+index ee25c8d..33921e1 100644
+--- a/src/client/overlay/overlay.cpp
++++ b/src/client/overlay/overlay.cpp
+@@ -721,6 +721,14 @@ void Overlay::wizardUi(const std::vector<RawDevice> &devs) {
+             ImGui::SetTooltip("Bind it here and unbind it from what used it (Back undoes it).");
+         ImGui::TextDisabled("Or use another switch.");
+     }
++    if (m_wizard.step() == RadioWizard::Step::GimbalDial) {
++        bool slider = m_wizard.gimbalSlider();
++        if (ui::checkbox("Absolute slider / knob (hold position instead of RC3 scroll steps)", &slider))
++            m_wizard.setGimbalSlider(slider);
++        if (ImGui::IsItemHovered())
++            ImGui::SetTooltip("Unticked (default): spring-return scroll wheel like the DJI RC3 top-left dial, where each notch steps camera tilt up or down.\n"
++                              "Ticked: continuous slider or rotary pot whose physical position sets the camera angle directly.");
++    }
+ #if defined(LIBFPV_KAMIKAZE)
+     if (m_wizard.step() == RadioWizard::Step::ExplodeSwitch)
+         ImGui::TextDisabled("A push button or a spring-loaded switch: press it once and let go. It explodes while "
+@@ -762,7 +770,13 @@ void Overlay::wizardUi(const std::vector<RawDevice> &devs) {
+         if (!m_wizardSaved) {
+             // persisted once; flight input switches to the mapped radio
+             DeviceMapping m = m_wizard.mapping();
+-            if (m_wizard.controlsOnly()) {
++            if (m_wizard.gimbalOnly()) {
++                DeviceMapping cur;
++                if (L.input.getMapping(m.guid, cur)) {
++                    cur.gimbalTilt = m.gimbalTilt;
++                    m = cur;
++                }
++            } else if (m_wizard.controlsOnly()) {
+                 // only the controls set up here change, whatever else is set up now
+                 DeviceMapping cur;
+                 if (L.input.getMapping(m.guid, cur)) {
+@@ -780,7 +794,7 @@ void Overlay::wizardUi(const std::vector<RawDevice> &devs) {
+                                                true);
+             }
+ #if defined(LIBFPV_KAMIKAZE)
+-            if (m_wizard.controlsOnly()) {
++            if (m_wizard.controlsOnly() || m_wizard.gimbalOnly()) {
+             } else if (m_wizard.bombSwitchesOnly()) {
+                 // only AUX7 / AUX8 change, whatever else is set up now
+                 DeviceMapping cur;
+@@ -800,12 +814,21 @@ void Overlay::wizardUi(const std::vector<RawDevice> &devs) {
+             L.input.setWizardActive(false);
+             m_wizardSaved = true;
+         }
++        if (m_wizard.gimbalOnly() || m_wizard.mapping().gimbalTilt.axis >= 0) {
++            if (!L.droneExists) applyGimbalInput();
++            float deg = L.settings.cameraUptilt > -900.0f ? L.settings.cameraUptilt : currentPreset().camera.uptiltDeg;
++            ImGui::TextColored(ImVec4(0.55f, 0.9f, 1.0f, 1), "Current camera tilt: %.0f deg (try rolling your dial)", deg);
++        }
+         if (m_wizard.controlsOnly()) controlStates();
+-        else channelBars(L.lastFrame.channels);
++        else if (!m_wizard.gimbalOnly()) channelBars(L.lastFrame.channels);
+         if (ImGui::Button("Finish")) m_wizard.cancel();
+         ImGui::SameLine();
+         if (ImGui::Button("Start over")) {
+-            if (m_wizard.controlsOnly()) {
++            if (m_wizard.gimbalOnly()) {
++                DeviceMapping cur;
++                L.input.getMapping(dev->guid, cur);
++                m_wizard.startGimbalDial(*dev, cur);
++            } else if (m_wizard.controlsOnly()) {
+                 DeviceMapping cur;
+                 L.input.getMapping(dev->guid, cur);
+                 std::vector<ControlDesc> controls = m_wizard.controlsBeingSetUp();
+@@ -950,6 +973,22 @@ void Overlay::tabRadio() {
+                     ImGui::SetTooltip("Put this game's own controls on switches or buttons of your radio. The sticks "
+                                       "and flight modes stay as they are.");
+             }
++            ImGui::SameLine();
++            if (ImGui::Button("Set up gimbal dial")) {
++                m_wizard.startGimbalDial(d, m);
++                m_wizardHint.clear();
++                m_wizardSaved = false;
++                L.input.setWizardActive(true);
++            }
++            if (ImGui::IsItemHovered())
++                ImGui::SetTooltip("Bind a dial or slider (e.g. DJI RC3 gimbal wheel) to adjust camera angle live, or Skip.");
++            if (m.gimbalTilt.axis >= 0) {
++                ImGui::TextDisabled("Gimbal dial: axis %d (%s%s)", m.gimbalTilt.axis + 1,
++                                    m.gimbalTilt.analog ? "slider" : "scroll",
++                                    m.gimbalTilt.inverted ? ", reversed" : "");
++            } else {
++                ImGui::TextDisabled("Gimbal dial: skipped / not set");
++            }
+         }
+         ImGui::PopID();
+         ImGui::Separator();
+@@ -973,6 +1012,29 @@ void Overlay::startControlSetup(const RawDevice &dev, const std::vector<ControlD
+     m_requestTab = &Overlay::tabRadio;
+ }
+ 
++void Overlay::startGimbalSetup() {
++    Lib &L = lib();
++    setOpen(true);
++    m_requestTab = &Overlay::tabRadio;
++    std::vector<RawDevice> devs = L.input.devicesSnapshot();
++    const RawDevice *found = nullptr;
++    DeviceMapping cur;
++    for (const RawDevice &d : devs) {
++        DeviceMapping m;
++        if (L.input.getMapping(d.guid, m) && m.complete) {
++            found = &d;
++            cur = m;
++            break;
++        }
++    }
++    if (found) {
++        m_wizard.startGimbalDial(*found, cur);
++        m_wizardHint.clear();
++        m_wizardSaved = false;
++        L.input.setWizardActive(true);
++    }
++}
++
+ namespace {
+ 
+ const char *padButtonName(int b) {
+@@ -1784,12 +1846,14 @@ void Overlay::tabImport() {
+ void Overlay::tabCamera() {
+     Lib &L = lib();
+     const DronePreset &p = currentPreset();
+-    float tilt = L.settings.cameraUptilt >= 0 ? L.settings.cameraUptilt : p.camera.uptiltDeg;
++    float tilt = L.settings.cameraUptilt > -900.0f ? L.settings.cameraUptilt : p.camera.uptiltDeg;
+     float fov = L.settings.cameraFov > 0 ? L.settings.cameraFov : p.camera.fovYDeg;
+-    bool changed = ui::sliderFloat("Camera uptilt (deg)", &tilt, 0, 70, "%.0f");
++    bool changed = ui::sliderFloat("Camera uptilt (deg)", &tilt, kGimbalMinDeg, kGimbalMaxDeg, "%.0f");
+     bool done = ImGui::IsItemDeactivatedAfterEdit();
+     changed |= ui::sliderFloat("Field of view (vertical, deg)", &fov, 60, 150, "%.0f");
+     done |= ImGui::IsItemDeactivatedAfterEdit();
++    ui::sliderFloat("Gimbal dial step (deg)", &L.settings.gimbalStepDeg, 1.0f, 15.0f, "%.0f");
++    done |= ImGui::IsItemDeactivatedAfterEdit();
+     if (changed) {
+         L.settings.cameraUptilt = tilt;
+         L.settings.cameraFov = fov;
+@@ -1802,8 +1866,9 @@ void Overlay::tabCamera() {
+     }
+     if (done) saveSettings();
+     if (ImGui::Button("Use the drone's defaults")) {
+-        L.settings.cameraUptilt = -1;
++        L.settings.cameraUptilt = kCameraTiltPreset;
+         L.settings.cameraFov = -1;
++        L.settings.gimbalStepDeg = 5.0f;
+         L.settings.cameraFisheye = Settings{}.cameraFisheye;
+         saveSettings();
+         done = true;
+diff --git a/src/client/overlay/overlay.h b/src/client/overlay/overlay.h
+index 7189564..11a2546 100644
+--- a/src/client/overlay/overlay.h
++++ b/src/client/overlay/overlay.h
+@@ -48,6 +48,8 @@ public:
+ 
+     // Opens the radio wizard automatically for a newly seen unmapped radio.
+     void notifyUnmappedRadio(const std::string &guid);
++    // Opens the overlay on the Radio tab directly into Gimbal dial setup when mapped.
++    void startGimbalSetup();
+ 
+     // Shows one of the notices now (FPV_OVERLAY_NOTICE_*), seen before or not.
+     void previewNotice(int notice);
+diff --git a/src/client/overlay/radio_wizard.cpp b/src/client/overlay/radio_wizard.cpp
+index 611645a..a37f318 100644
+--- a/src/client/overlay/radio_wizard.cpp
++++ b/src/client/overlay/radio_wizard.cpp
+@@ -14,6 +14,8 @@ constexpr float kMoveThreshold = 0.35f;  // raw units (-1..1) a stick must move
+ void RadioWizard::start(const RawDevice &dev, bool withBombSwitches) {
+     m_active = true;
+     m_bombOnly = false;
++    m_gimbalOnly = false;
++    m_gimbalSlider = false;
+ #if defined(LIBFPV_KAMIKAZE)
+     m_withBomb = withBombSwitches;
+ #else
+@@ -88,6 +90,16 @@ void RadioWizard::startControls(const RawDevice &dev, const DeviceMapping &curre
+     for (const ControlDesc &c : m_controls) m_mapping.controls.erase(c.name);
+ }
+ 
++void RadioWizard::startGimbalDial(const RawDevice &dev, const DeviceMapping &current) {
++    start(dev);
++    m_gimbalOnly = true;
++    m_mapping = current;
++    m_mapping.guid = dev.guid;
++    m_mapping.name = dev.name;
++    m_gimbalSlider = current.gimbalTilt.analog;
++    m_mapping.gimbalTilt = ChannelBinding{};
++}
++
+ const ControlDesc *RadioWizard::currentControl() const {
+     if (m_step != Step::GameControl || m_controlIndex >= m_controls.size()) return nullptr;
+     return &m_controls[m_controlIndex];
+@@ -168,7 +180,7 @@ RadioWizard::Step RadioWizard::lastSwitch() const {
+ #if defined(LIBFPV_KAMIKAZE)
+     if (m_bombOnly || m_withBomb) return Step::ExplodeSwitch;
+ #endif
+-    return Step::OsdSwitch;
++    return Step::GimbalDial;
+ }
+ 
+ bool RadioWizard::axisUsed(int axis) const {
+@@ -273,6 +285,22 @@ void RadioWizard::detectAxis(const RawDevice &dev, bool allowButtons) {
+     }
+ }
+ 
++void RadioWizard::detectGimbalDial(const RawDevice &dev) {
++    float best = m_candidate >= 0 && m_candidate < (int)m_rest.size()
++                     ? std::fabs(m_candidateValue - m_rest[m_candidate])
++                     : kMoveThreshold;
++    for (size_t i = 0; i < dev.axes.size() && i < m_rest.size(); i++) {
++        if (axisUsed((int)i)) continue;
++        float d = std::fabs(dev.axes[i] - m_rest[i]);
++        if (d > kMoveThreshold && d > best) {
++            best = d;
++            m_candidate = (int)i;
++            m_candidateValue = dev.axes[i];
++        }
++    }
++    m_conflict = -1;
++}
++
+ bool RadioWizard::owns(const ChannelBinding &b, int input, float value) {
+     if (input >= 1000) return b.button == input - 1000;
+     return input >= 0 && b.axis == input && std::fabs(value - b.switchOn()) < kMoveThreshold;
+@@ -399,6 +427,14 @@ void RadioWizard::update(const RawDevice &dev) {
+         }
+         return;
+     }
++    if (m_step == Step::GimbalDial) {
++        detectGimbalDial(dev);
++        for (size_t i = 0; i < dev.axes.size() && i < m_min.size(); i++) {
++            m_min[i] = std::min(m_min[i], dev.axes[i]);
++            m_max[i] = std::max(m_max[i], dev.axes[i]);
++        }
++        return;
++    }
+     if (channelForStep(m_step) >= 0 || m_step == Step::GameControl) {
+         bool sw = m_step >= Step::ArmSwitch;
+         int prev = m_candidate;
+@@ -444,6 +480,11 @@ bool RadioWizard::next(std::string &hint) {
+             enterControl();
+             return true;
+         }
++        if (m_gimbalOnly) {
++            m_step = Step::GimbalDial;
++            m_candidate = -1;
++            return true;
++        }
+         m_step = Step::Throttle;
+         return true;
+     case Step::Calibrate: {
+@@ -467,6 +508,28 @@ bool RadioWizard::next(std::string &hint) {
+     }
+     case Step::Done:
+         return false;
++    case Step::GimbalDial: {
++        if (m_candidate < 0 || m_candidate >= (int)m_rest.size()) {
++            hint = "Roll your gimbal dial UP (or move a slider/knob), or press Skip.";
++            return false;
++        }
++        ChannelBinding &gt = m_mapping.gimbalTilt;
++        gt = ChannelBinding{};
++        gt.axis = m_candidate;
++        float rest = m_rest[gt.axis];
++        gt.inverted = m_candidateValue < rest;
++        gt.analog = m_gimbalSlider;
++        gt.center = rest;
++        float lo = gt.axis < (int)m_min.size() ? m_min[gt.axis] : -1.0f;
++        float hi = gt.axis < (int)m_max.size() ? m_max[gt.axis] : 1.0f;
++        gt.min = std::min(-1.0f, lo);
++        gt.max = std::max(1.0f, hi);
++        m_candidate = -1;
++        m_momentary = false;
++        m_step = Step::Done;
++        if (!m_gimbalOnly) m_mapping.complete = true;
++        return true;
++    }
+     default:
+         break;
+     }
+@@ -573,6 +636,14 @@ void RadioWizard::skip() {
+         else m_step = Step::Done;
+         return;
+     }
++    if (m_step == Step::GimbalDial) {
++        m_mapping.gimbalTilt = ChannelBinding{};
++        m_candidate = -1;
++        m_momentary = false;
++        m_step = Step::Done;
++        if (!m_gimbalOnly) m_mapping.complete = true;
++        return;
++    }
+     m_mapping.channels[channelForStep(m_step)] = ChannelBinding{};
+     m_candidate = -1;
+     m_momentary = false;
+@@ -586,6 +657,17 @@ void RadioWizard::skip() {
+ 
+ void RadioWizard::back() {
+     if (m_step <= Step::Rest) return;
++    if (m_gimbalOnly) {
++        if (m_step == Step::Done) {
++            m_step = Step::GimbalDial;
++            m_mapping.gimbalTilt = ChannelBinding{};
++        } else {
++            m_step = Step::Rest;
++        }
++        m_candidate = -1;
++        m_momentary = false;
++        return;
++    }
+     if (controlsOnly()) {
+         // Done -> the last control, a control -> the one before, the first -> Rest
+         if (m_step == Step::Done) m_controlIndex = m_controls.size();
+@@ -632,6 +714,7 @@ const char *RadioWizard::title() const {
+     case Step::TurtleSwitch: return "Turtle (crash flip) switch";
+     case Step::AirModeSwitch: return "Air mode switch";
+     case Step::OsdSwitch: return "OSD disable switch";
++    case Step::GimbalDial: return "Camera gimbal dial";
+ #if defined(LIBFPV_KAMIKAZE)
+     case Step::BombArmSwitch: return "Bomb arm switch";
+     case Step::ExplodeSwitch: return "Explode switch";
+@@ -649,6 +732,9 @@ const char *RadioWizard::instruction() const {
+         if (controlsOnly())
+             return "Put every switch in its OFF position, then press Next. Only the game's own controls are set up "
+                    "here; the rest of your radio setup stays as it is.";
++        if (m_gimbalOnly)
++            return "Leave your camera dial/slider centered or resting, then press Next. Only the camera gimbal dial "
++                   "is set up here; the rest of your radio setup stays as it is.";
+ #if defined(LIBFPV_KAMIKAZE)
+         if (m_bombOnly)
+             return "Put every switch in its OFF position (the bomb switches too), then press Next. Only the bomb arm "
+@@ -680,6 +766,9 @@ const char *RadioWizard::instruction() const {
+     case Step::OsdSwitch:
+         return "Optional: flip a switch to the position that should DISABLE THE OSD (hide everything drawn over the "
+                "video), or Skip. It can be another position of the air mode switch.";
++    case Step::GimbalDial:
++        return "Optional: roll your camera tilt dial UP (or move a slider/knob up), or press Skip. On a DJI RC3, "
++               "flick the top-left gimbal wheel up once. Pilots without a dial can press Skip.";
+ #if defined(LIBFPV_KAMIKAZE)
+     case Step::BombArmSwitch:
+         return "Flip the switch that should ARM THE BOMB to its armed position. Use a switch of its own, away from "
+@@ -693,6 +782,9 @@ const char *RadioWizard::instruction() const {
+     case Step::Done:
+         if (controlsOnly())
+             return "The game's controls are set; the rest of your radio setup is unchanged. Try them below.";
++        if (m_gimbalOnly)
++            return "Camera gimbal dial setup finished; the rest of your radio setup is unchanged. Check the live tilt "
++                   "below.";
+ #if defined(LIBFPV_KAMIKAZE)
+         if (m_bombOnly)
+             return "The bomb switches are set; the rest of your radio setup is unchanged. Check the bars below.";
+@@ -709,6 +801,8 @@ std::string RadioWizard::detectedLabel() const {
+     if (m_momentary) return "axis " + std::to_string(m_candidate + 1) + ", button";
+     float rest = m_rest[m_candidate];
+     std::string label = "axis " + std::to_string(m_candidate + 1);
++    if (m_step == Step::GimbalDial)
++        return label + (m_candidateValue < rest ? ", reversed" : "");
+     if (m_step >= Step::ArmSwitch) {
+         int other = sharedWith(m_candidate);
+         if (other < 0 && axisUsed(m_candidate)) return label + ", same switch as another control in another position";
+@@ -722,6 +816,7 @@ float RadioWizard::progress() const {
+     if (m_step == Step::Done) return 1;
+     if (controlsOnly())
+         return m_step == Step::Rest ? 0.0f : (float)(m_controlIndex + 1) / (float)(m_controls.size() + 1);
++    if (m_gimbalOnly) return m_step == Step::Rest ? 0.0f : 0.5f;
+ #if defined(LIBFPV_KAMIKAZE)
+     if (m_bombOnly) return m_step == Step::Rest ? 0.0f : m_step == Step::BombArmSwitch ? 1 / 3.0f : 2 / 3.0f;
+ #endif
+diff --git a/src/client/overlay/radio_wizard.h b/src/client/overlay/radio_wizard.h
+index cbc51b0..6c1a918 100644
+--- a/src/client/overlay/radio_wizard.h
++++ b/src/client/overlay/radio_wizard.h
+@@ -27,6 +27,7 @@ public:
+         TurtleSwitch,
+         AirModeSwitch,
+         OsdSwitch,
++        GimbalDial,
+ #if defined(LIBFPV_KAMIKAZE)
+         BombArmSwitch,
+         ExplodeSwitch,
+@@ -67,6 +68,11 @@ public:
+                               bool onlyIfFree);
+     // Every control name bound in `m`.
+     static std::vector<std::string> controlNames(const DeviceMapping &m);
++    // Standalone gimbal dial setup on an already mapped radio.
++    void startGimbalDial(const RawDevice &dev, const DeviceMapping &current);
++    bool gimbalOnly() const { return m_gimbalOnly; }
++    bool gimbalSlider() const { return m_gimbalSlider; }
++    void setGimbalSlider(bool on) { m_gimbalSlider = on; }
+     void cancel() { m_active = false; }
+     bool active() const { return m_active; }
+     Step step() const { return m_step; }
+@@ -96,7 +102,8 @@ public:
+     // release, and the channel toggles on each press (the explode switch
+     // stays on while pressed).
+     bool isSwitchStep() const {
+-        return (m_step >= Step::ArmSwitch && m_step <= lastSwitch()) || m_step == Step::GameControl;
++        return ((m_step >= Step::ArmSwitch && m_step <= lastSwitch()) && m_step != Step::GimbalDial) ||
++               m_step == Step::GameControl;
+     }
+     // The explode switch is pressed, not held, by nature: its step always
+     // keeps a press after the release, and it never toggles, so it has no
+@@ -133,6 +140,7 @@ private:
+ #endif
+     }
+     void detectAxis(const RawDevice &dev, bool allowButtons);
++    void detectGimbalDial(const RawDevice &dev);
+     bool axisUsed(int axis) const;
+     bool stickAxisUsed(int axis) const;
+     bool positionFree(int axis, float value) const;
+@@ -145,6 +153,8 @@ private:
+     bool m_active = false;
+     bool m_bombOnly = false;  // startBombSwitches: AUX7 and AUX8 only
+     bool m_withBomb = false;  // the full setup goes on to AUX7 and AUX8
++    bool m_gimbalOnly = false;  // startGimbalDial: gimbalTilt only
++    bool m_gimbalSlider = false;  // gimbal step: false = scroll steps (RC3), true = absolute slider
+     Step m_step = Step::PickDevice;
+     DeviceMapping m_mapping;
+     std::vector<float> m_rest;
+diff --git a/tests/test_input.cpp b/tests/test_input.cpp
+index a59cec3..0a77d9a 100644
+--- a/tests/test_input.cpp
++++ b/tests/test_input.cpp
+@@ -250,6 +250,89 @@ int main() {
+         absent.update(6.2, 0.01f, out, lost);
+         CHECK(lost, "chosen radio gone: failsafe as before");
+     }
++    {
++        // Gimbal dial 1000 Hz scroll steps (pulse, hysteresis, hold repeat) and absolute slider mode
++        fs::create_directories(dir / "gimbal");
++        InputManager gim;
++        gim.setDataDir((dir / "gimbal").string());
++        gim.setBackend(std::make_unique<FakeBackend>(&devices));
++        DeviceMapping gm;
++        gm.guid = radio.guid;
++        gm.name = radio.name;
++        gm.complete = true;
++        for (int c = 0; c < 4; c++) gm.channels[c].axis = c;
++        gm.gimbalTilt.axis = 4;
++        gm.gimbalTilt.center = 0.0f;
++        gm.gimbalTilt.min = -1.0f;
++        gm.gimbalTilt.max = 1.0f;
++        gm.gimbalTilt.analog = false;
++        gm.gimbalTilt.inverted = false;
++        gim.setMapping(gm);
++
++        RawDevice rc = radio;
++        rc.axes[4] = 0.0f;
++        devices = {rc};
++        double t = 7.0;
++        gim.update(t, 0.01f, out, lost);
++        CHECK(gim.consumeGimbalSteps() == 0, "centered dial produces 0 steps");
++
++        // Single notch up
++        rc.axes[4] = 1.0f; devices = {rc};
++        t += 0.01; gim.update(t, 0.01f, out, lost);
++        CHECK(gim.consumeGimbalSteps() == 1, "rising edge produces +1 step");
++        // Staying slightly above hysteresis drop threshold (0.20 > 0.18) does not retrigger
++        rc.axes[4] = 0.20f; devices = {rc};
++        t += 0.01; gim.update(t, 0.01f, out, lost);
++        CHECK(gim.consumeGimbalSteps() == 0, "hysteresis holds zone without retriggering");
++        // Returning inside <= 0.18 resets zone so next pulse triggers again
++        rc.axes[4] = 0.0f; devices = {rc};
++        t += 0.01; gim.update(t, 0.01f, out, lost);
++        rc.axes[4] = -1.0f; devices = {rc};
++        t += 0.01; gim.update(t, 0.01f, out, lost);
++        CHECK(gim.consumeGimbalSteps() == -1, "negative notch produces -1 step");
++
++        // Hold repeat after 0.38 s initial delay + 0.08 s repeat
++        rc.axes[4] = 1.0f; devices = {rc};
++        t += 0.01; gim.update(t, 0.01f, out, lost);
++        CHECK(gim.consumeGimbalSteps() == 1, "hold initial +1 step");
++        for (int i = 0; i < 47; i++) {
++            t += 0.01; gim.update(t, 0.01f, out, lost);
++        }
++        int heldSteps = gim.consumeGimbalSteps();
++        CHECK(heldSteps >= 2, "holding dial >= 0.47 s repeats steps (got %d)", heldSteps);
++
++        // Toggle inverted + absolute slider via setActiveGimbalOptions & verify persistence
++        CHECK(gim.setActiveGimbalOptions(true, true), "setActiveGimbalOptions succeeds");
++        rc.axes[4] = 0.5f; devices = {rc};
++        t += 0.01; gim.update(t, 0.01f, out, lost);
++        float absNorm = 0.0f;
++        CHECK(gim.gimbalAbsolute(absNorm) && std::fabs(absNorm - (-0.5f)) < 1e-4f,
++              "inverted slider 0.5 reads -0.5 (got %.3f)", absNorm);
++
++        InputManager reloaded;
++        reloaded.setDataDir((dir / "gimbal").string());
++        DeviceMapping rdm;
++        CHECK(reloaded.getMapping(radio.guid, rdm) && rdm.gimbalTilt.axis == 4 &&
++              rdm.gimbalTilt.inverted && rdm.gimbalTilt.analog,
++              "gimbalTilt persists in radio_mappings.json");
++
++        // Calibration application, deadzone deadband, and AUX switch binding/clearing
++        CHECK(gim.bindActiveAux(0, 2, 7, 1.0f, -1.0f, false, false), "bind AUX1 to button 7");
++        RadioCalibrationSpec spec;
++        spec.stickAxes[0] = 0; spec.stickAxes[1] = 1; spec.stickAxes[2] = 2; spec.stickAxes[3] = 3;
++        spec.stickCenter[2] = 0.0f; spec.stickMin[2] = -1.0f; spec.stickMax[2] = 1.0f;
++        spec.deadzone = 0.10f;
++        CHECK(gim.applyCalibration(spec), "applyCalibration succeeds");
++        RawRadioSnapshot snap;
++        CHECK(gim.rawRadioSnapshot(snap) && snap.complete && snap.auxKind[0] == 2 && snap.auxIndex[0] == 7 &&
++              std::fabs(snap.deadzone - 0.10f) < 1e-4f, "applyCalibration preserves AUX1 and deadzone");
++        rc.axes = {0.06f, 0.0f, -1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
++        devices = {rc};
++        t += 0.01; gim.update(t, 0.01f, out, lost);
++        CHECK(std::fabs(out[kRoll]) < 1e-5f, "deadzone 0.10 zeroes 0.06 roll input (got %.3f)", out[kRoll]);
++        CHECK(gim.bindActiveAux(0, 0, -1, 1.0f, -1.0f, false, false), "clear AUX1 binding");
++        CHECK(gim.rawRadioSnapshot(snap) && snap.auxKind[0] == 0, "AUX1 cleared cleanly");
++    }
+     fs::remove_all(dir);
+     std::printf("%d checks, %d failures\n", g_checks, g_failures);
+     return g_failures ? 1 : 0;
+diff --git a/tests/test_wizard.cpp b/tests/test_wizard.cpp
+index 5ad0067..15b59a4 100644
+--- a/tests/test_wizard.cpp
++++ b/tests/test_wizard.cpp
+@@ -94,8 +94,10 @@ void testSharedThreePositionSwitch() {
+     CHECK(!w.detected(), "air mode's position is not offered for OSD");
+     r.d.axes[7] = 1;  // all the way up: OSD disable
+     CHECK(step(w, r), "OSD disable");
++    CHECK(w.step() == RadioWizard::Step::GimbalDial, "gimbal dial step after OSD disable");
++    w.skip();
+     // the full setup never asks for the bomb switches
+-    CHECK(w.step() == RadioWizard::Step::Done, "wizard done after OSD disable");
++    CHECK(w.step() == RadioWizard::Step::Done, "wizard done after gimbal dial");
+ 
+     const DeviceMapping &m = w.mapping();
+     CHECK(m.channels[kAux3].axis == 6 && m.channels[kAux4].axis == 6, "beeper and turtle share axis 6: %d %d",
+@@ -206,12 +208,15 @@ void testSkipOptionalSwitches() {
+         w.skip();
+         skipped++;
+     }
+-    CHECK(skipped == 5, "angle, beeper, turtle, air mode and OSD are optional (%d skipped)", skipped);
++    CHECK(skipped == 6, "angle, beeper, turtle, air mode, OSD and gimbal are optional (%d skipped)", skipped);
+     CHECK(w.step() == RadioWizard::Step::Done && w.mapping().complete, "done after skipping");
++    CHECK(w.mapping().gimbalTilt.axis < 0, "gimbal dial unbound after skip");
+     for (int c = kAux2; c < kChannelCount; c++)
+         CHECK(w.mapping().channels[c].axis < 0 && w.mapping().channels[c].button < 0, "AUX%d unbound", c - kAux1 + 1);
+     w.back();
+-    CHECK(w.step() == RadioWizard::Step::OsdSwitch, "back from done returns to OSD");
++    CHECK(w.step() == RadioWizard::Step::GimbalDial, "back from done returns to gimbal dial");
++    w.back();
++    CHECK(w.step() == RadioWizard::Step::OsdSwitch, "back from gimbal dial returns to OSD");
+ #if defined(LIBFPV_KAMIKAZE)
+     // the bomb switches' setup: both optional, back from the first one is rest
+     RadioWizard b;
+@@ -634,6 +639,75 @@ int main() {
+     testSkipOptionalSwitches();
+     testPushButtons();
+     testMiddleOnly();
++
++    // Gimbal dial pulse latch (DJI RC3 style), reversed pulse, and standalone setup + skip.
++    {
++        FakeRadio fr;
++        RawDevice &dji = fr.d;
++        dji.guid = "rc3-guid";
++        dji.name = "DJI HID Interface";
++        dji.axes = {0, 0, -1, 0, 0};  // 4 sticks + axis 4 gimbal dial centered at 0
++        dji.buttons.assign(8, 0);
++
++        RadioWizard w;
++        w.start(dji);
++        CHECK(step(w, fr), "rc3 rest");
++        dji.axes[2] = 1; CHECK(step(w, fr), "rc3 throttle"); dji.axes[2] = -1;
++        dji.axes[3] = 1; CHECK(step(w, fr), "rc3 yaw"); dji.axes[3] = 0;
++        dji.axes[1] = 1; CHECK(step(w, fr), "rc3 pitch"); dji.axes[1] = 0;
++        dji.axes[0] = 1; CHECK(step(w, fr), "rc3 roll"); dji.axes[0] = 0;
++        for (float v : {-1.0f, 1.0f, 0.0f}) {
++            for (int a = 0; a < 4; a++) dji.axes[a] = v;
++            w.update(dji);
++        }
++        dji.axes[0] = dji.axes[1] = dji.axes[3] = 0;
++        dji.axes[2] = -1;
++        CHECK(step(w, fr), "rc3 calibrate");
++        dji.buttons[7] = 1; CHECK(step(w, fr), "rc3 arm"); dji.buttons[7] = 0;
++        w.skip();  // angle
++        w.skip();  // beeper
++        w.skip();  // turtle
++        w.skip();  // air mode
++        w.skip();  // osd
++        CHECK(w.step() == RadioWizard::Step::GimbalDial, "reached gimbal dial step");
++        CHECK(!w.momentaryChoice() && w.canSkip(), "gimbal dial has no momentary button box and can skip");
++
++        // Send a brief +1 pulse on axis 4 and return to 0 before Next (DJI RC3 dial behavior)
++        dji.axes[4] = 1.0f;
++        w.update(dji);
++        dji.axes[4] = 0.0f;
++        w.update(dji);
++        CHECK(w.detected(), "rc3 dial pulse latched after returning to 0");
++        CHECK(step(w, fr), "rc3 gimbal dial accepted");
++        CHECK(w.step() == RadioWizard::Step::Done && w.mapping().complete, "rc3 setup done");
++        CHECK(w.mapping().gimbalTilt.axis == 4 && !w.mapping().gimbalTilt.inverted && !w.mapping().gimbalTilt.analog,
++              "rc3 gimbal axis %d, inv %d, analog %d", w.mapping().gimbalTilt.axis,
++              w.mapping().gimbalTilt.inverted, w.mapping().gimbalTilt.analog);
++
++        // Standalone gimbal setup with reversed -1 pulse + slider option, then back & skip
++        DeviceMapping base = w.mapping();
++        RadioWizard g;
++        g.startGimbalDial(dji, base);
++        CHECK(g.gimbalOnly() && g.step() == RadioWizard::Step::Rest, "standalone starts at rest");
++        CHECK(step(g, fr), "standalone rest -> gimbal dial");
++        CHECK(g.step() == RadioWizard::Step::GimbalDial, "on gimbal dial step");
++        dji.axes[4] = -1.0f;
++        g.update(dji);
++        dji.axes[4] = 0.0f;
++        g.update(dji);
++        g.setGimbalSlider(true);
++        CHECK(step(g, fr), "reversed gimbal pulse saved");
++        CHECK(g.mapping().gimbalTilt.axis == 4 && g.mapping().gimbalTilt.inverted && g.mapping().gimbalTilt.analog,
++              "reversed gimbal slider axis %d inv %d analog %d", g.mapping().gimbalTilt.axis,
++              g.mapping().gimbalTilt.inverted, g.mapping().gimbalTilt.analog);
++        g.back();
++        CHECK(g.step() == RadioWizard::Step::GimbalDial && g.mapping().gimbalTilt.axis < 0,
++              "back from done clears gimbalTilt");
++        g.skip();
++        CHECK(g.step() == RadioWizard::Step::Done && g.mapping().gimbalTilt.axis < 0 && g.mapping().complete,
++              "skip clears gimbalTilt and preserves complete");
++    }
++
+     std::printf("%d checks, %d failures\n", g_checks, g_failures);
+     return g_failures ? 1 : 0;
+ }

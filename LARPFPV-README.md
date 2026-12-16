@@ -23,7 +23,7 @@ works but gets less thorough testing.
 - **Pilot gear** gives Jason and Lucia FPV goggles and a two-handed radio grip. Enable it in **F4 → Fly** before takeoff or resume. You can also switch **NPC reactions** on or off mid-flight.
 - **Wind** is optional and starts off, including on upgrades. **Fly** also lets you paste Betaflight CLI rates.
 
-Download the complete [v0.12.0 ZIP](https://github.com/Printathan/LarpFPV/releases/tag/v0.12.0) and update all the mod files together. If you build from source, use [libfpv v1.5.4 with patches through 0015](#building).
+Download the complete [v0.12.0 ZIP](https://github.com/Printathan/LarpFPV/releases/tag/v0.12.0) and update all the mod files together. If you build from source, use [libfpv v1.8.0 with patches through 0018](#building).
 
 ## Install
 
@@ -260,8 +260,8 @@ Windows, with Rust (MSVC target, rust-lld), MinGW-w64 gcc and g++ with D3D12 hea
 `tools/env.ps1` puts portable copies on PATH; say where they are in `tools/env.local.ps1` (see the
 comment in `env.ps1`).
 
-1. Clone **libfpv v1.5.4** with submodules into `refs/libfpv`. Apply `patches/libfpv-*.patch` in
-   numerical order through `0015` in `refs/libfpv`. Apply `patches/sdl-*.patch` in
+1. Clone **[libfpv v1.8.0](https://github.com/hammerill/libfpv/releases/tag/v1.8.0)** with submodules into `refs/libfpv`. Apply `patches/libfpv-*.patch` in
+   numerical order through `0018` in `refs/libfpv`. Apply `patches/sdl-*.patch` in
    `refs/libfpv/third_party/SDL` and `patches/betaflight-0001-*.patch` in
    `refs/libfpv/third_party/betaflight`. LarpFPV's SimITL
    change comes in through `libfpv-0010` as libfpv's own SimITL patch 0034, so libfpv's configure
