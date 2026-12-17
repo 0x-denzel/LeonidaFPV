@@ -5,6 +5,11 @@ All notable changes to LeonidaFPV are documented in this file.
 ## [1.0.0] - 2026-12-17
 
 ### Added
+- **Open-Source Public Release & Landing Page Deployment (`README.md`, `patches/libfpv-0019-leonidafpv-battery-drain-scale.patch`, `derafpv.com/leonidafpv/`):**
+  - Exported `patches/libfpv-0019-leonidafpv-battery-drain-scale.patch` capturing the `0.22×` LiPo discharge scaling in `src/server/sim/flight.cpp` for reproducible open-source `libfpv.dll` builds.
+  - Updated `README.md` for `v1.0.0` with full feature summary, quick controls, and direct release download links.
+  - Pushed `main` (`a2aa94e`), changed `0x-denzel/LeonidaFPV` visibility to `PUBLIC`, and published GitHub Release `v1.0.0` with `LeonidaFPV-v1.0.0-Setup.exe` and `LeonidaFPV-v1.0.0.zip`.
+  - Updated `derafpv.com/leonidafpv/` (HTML, JS, and `sitemap.xml`) to `v1.0.0` with direct GitHub Release download links and deployed live.
 - **Self-Contained Windows GUI Installer (`installer/Cargo.toml`, `installer/build.rs`, `installer/src/installer.rs`, `installer/src/main.rs`, `tools/package.ps1`)**:
   - Built a standalone Win32 GUI installer (`LeonidaFPV-v<version>-Setup.exe`, ~12.6 MB with DEFLATE-compressed embedded payload; zero external runtime dependencies, `asInvoker` manifest — no admin rights needed) styled to match the in-game LeonidaFPV menu (`Saira Condensed` & `Saira` embedded fonts, `#ff3d8b` → `#ff8a3d` gradient pills/buttons, `#1c161e` frosted glass panel, teal `#4fd1c5` toggles, `INSTALL` / `CONTENTS` tabs with description card, `CHECK UPDATES` button querying GitHub Releases via WinHTTP, and footer credits with clickable `@derafpv` Instagram link).
   - Auto-detects installed runners in `%LOCALAPPDATA%` (`larp` / Vodka, `darner`, `victory`, `CNF-Larp`, `CNF-Larp-Community`, `CNF-Larp-AMD`) with multi-target selection and a `Browse...` custom folder option (defaults to `%LOCALAPPDATA%\larp\mods` on fresh PCs).
