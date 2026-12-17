@@ -60,13 +60,21 @@ Under the hood it runs a real Betaflight flight controller through `libfpv` and 
 
 > Quick-action hotkeys (`F-Keys`, top-row `Numbers 1–5`, or custom keys) can be changed anytime under `F12 → RADIO → ADVANCED → Hotkeys`.
 
-## Build From Source
+## Guides
 
-Follow the full build steps in [LARPFPV-README.md](LARPFPV-README.md#building) and then build the mod, Scaleform movie, and installer packages using `tools/package.ps1 -Version 1.0.0`. All LeonidaFPV patches on top of upstream `libfpv 1.8.0` live in `patches/libfpv-0001` through `patches/libfpv-0019`.
+- **Step-by-Step Setup & Flight Guide:** [How to Fly an FPV Drone in GTA VI with the LeonidaFPV Mod](https://derafpv.com/blog/how-to-fly-fpv-drone-in-gta-vi-leonidafpv-mod/)
+- **Official Mod Page & Feature Matrix:** [derafpv.com/leonidafpv](https://derafpv.com/leonidafpv/)
+- **Companion Browser Tools:** [DJI FPV Remote Controller 3 Tester](https://derafpv.com/tools/dji-rc3-controller-tester/) · [Generic EdgeTX / USB Radio Tester](https://derafpv.com/tools/fpv-controller-tester/) · [DJI Goggles 3 & O4 OSD Explorer](https://derafpv.com/tools/dji-goggles-3-osd/)
+
+## Coming Soon
+
+- **Multiplayer & Live Spectating:** Fly with friends in the same Leonida session, see each other's drones and spinning props in real time, and tune into another pilot's live goggles feed.
+- **Community Races & Gates:** Shared race starts, Top Fun courses, timed FPV gates through Vice City and the Keys, ghost replays, and community lap leaderboards.
+- **PS5 Support:** Investigating PS5 runner compatibility and DualSense / USB radio workflows so console players can fly LeonidaFPV alongside PC pilots.
 
 ## Credits
 
-LeonidaFPV is made by [DeraFPV](https://derafpv.com/) (Chidera Okonkwo). It is a fork of [LarpFPV](https://github.com/Printathan/LarpFPV) by Printathan and contributors, and is built on [libfpv](https://github.com/hammerill/libfpv) by Hammerill, [SimITL](https://github.com/AJ92/SimITL), and [Betaflight](https://github.com/betaflight/betaflight). The original upstream README is preserved in [LARPFPV-README.md](LARPFPV-README.md).
+LeonidaFPV is made by [DeraFPV](https://derafpv.com/) (Chidera Okonkwo). It is a fork of [LarpFPV](https://github.com/Printathan/LarpFPV), and is built on [libfpv](https://github.com/hammerill/libfpv) by Hammerill, [SimITL](https://github.com/AJ92/SimITL), and [Betaflight](https://github.com/betaflight/betaflight). The original upstream README is preserved in [LARPFPV-README.md](LARPFPV-README.md).
 
 LeonidaFPV is an independent fan project. It is not affiliated with or endorsed by Rockstar Games, Take-Two Interactive, or DJI.
 
