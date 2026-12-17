@@ -2,69 +2,91 @@
   <img src="docs/cover.jpg" alt="LeonidaFPV cover art: FPV pilots, radios and drones over Leonida at sunset" width="100%">
 </p>
 
+<div align="center">
+
 # LeonidaFPV
 
-By [DeraFPV](https://derafpv.com/leonidafpv/).
+**Fly a real Betaflight FPV drone across Grand Theft Auto VI on PC with your own radio or gamepad.**
 
-LeonidaFPV lets you fly a real Betaflight FPV drone through Grand Theft Auto VI on PC using your own radio or gamepad, from tight cinewhoop lines down Ocean Drive to full-send 5-inch skyscraper dives across Leonida.
+By **[DeraFPV](https://derafpv.com/leonidafpv/)** (Chidera Okonkwo)
 
-Under the hood it runs a real Betaflight flight controller through `libfpv` and `SimITL`, so your rates, PIDs, propwash, voltage sag, and muscle memory carry straight over from the field and the sims you already fly.
+<p>
+  <a href="https://github.com/0x-denzel/LeonidaFPV/releases/tag/v1.0.0"><img src="https://img.shields.io/badge/Version-v1.0.0-ff3d8b?style=for-the-badge" alt="Version v1.0.0"></a>
+  <a href="https://github.com/0x-denzel/LeonidaFPV/releases"><img src="https://img.shields.io/github/downloads/0x-denzel/LeonidaFPV/total?style=for-the-badge&color=ff8a3d&label=Downloads" alt="GitHub Downloads"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/Changelog-v1.0.0-4fd1c5?style=for-the-badge" alt="Changelog"></a>
+  <a href="https://derafpv.com/leonidafpv/"><img src="https://img.shields.io/badge/Website-derafpv.com-1c161e?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Official Website"></a>
+  <a href="https://derafpv.com/blog/how-to-fly-fpv-drone-in-gta-vi-leonidafpv-mod/"><img src="https://img.shields.io/badge/Setup%20Guide-Read%20Post-ff8a3d?style=for-the-badge" alt="Setup Guide"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-4fd1c5?style=for-the-badge" alt="GPL-3.0 License"></a>
+  <a href="https://ko-fi.com/derafpv"><img src="https://img.shields.io/badge/Ko--fi-Tip%20Me-ff3d8b?style=for-the-badge&logo=ko-fi&logoColor=white" alt="Support on Ko-fi"></a>
+</p>
 
-## Download (v1.0.0)
+<p>
+  <a href="https://github.com/0x-denzel/LeonidaFPV/releases/download/v1.0.0/LeonidaFPV-v1.0.0-Setup.exe"><img src="https://img.shields.io/badge/Download%20v1.0.0-Setup.exe%20(Recommended)-ff3d8b?style=for-the-badge&logo=windows&logoColor=white" alt="Download Setup.exe"></a>
+  &nbsp;
+  <a href="https://github.com/0x-denzel/LeonidaFPV/releases/download/v1.0.0/LeonidaFPV-v1.0.0.zip"><img src="https://img.shields.io/badge/Download%20v1.0.0-Portable%20ZIP-1c161e?style=for-the-badge" alt="Download Portable ZIP"></a>
+</p>
 
-- **Windows GUI Installer (recommended):** [LeonidaFPV-v1.0.0-Setup.exe](https://github.com/0x-denzel/LeonidaFPV/releases/download/v1.0.0/LeonidaFPV-v1.0.0-Setup.exe) — auto-detects Vodka, Larp, Darner, Victory, and CNF folders, preserves existing settings (`leonidafpv.ini`, `spots.txt`, `QuadCache`), and includes clean uninstall and update checks.
-- **Portable Release ZIP:** [LeonidaFPV-v1.0.0.zip](https://github.com/0x-denzel/LeonidaFPV/releases/download/v1.0.0/LeonidaFPV-v1.0.0.zip)
-- **Official Page & Interactive OSD/Radio Guides:** [derafpv.com/leonidafpv](https://derafpv.com/leonidafpv/)
+</div>
+
+---
+
+LeonidaFPV lets you fly a real Betaflight FPV drone through **Grand Theft Auto VI on PC** using your own USB radio or gamepad, from tight cinewhoop lines down Ocean Drive to full-send 5-inch skyscraper dives across Leonida.
+
+Under the hood it runs a real Betaflight flight controller through `libfpv` and `SimITL`, so your rates, PIDs, propwash, voltage sag, and muscle memory carry straight over from the field and the simulators you already fly.
 
 ## Features
 
-- **5-Tab `F12` Scaleform Menu & Native Phone App:** Framed GTA-style mod menu (`F12` or `2`, plus `ABOUT` with 7 languages and Ko-fi QR) alongside a circular Vice Sunset **LeonidaFPV** tile inside GTA VI's in-game smartphone to launch or park on foot.
-- **Guided 3D Radio Calibration & Switch Binding:** Liftoff-style step-by-step setup with interactive 3D controller prompts for any USB-HID radio (ExpressLRS, EdgeTX, RadioMaster, DJI FPV Remote Controller 3) or gamepad, Stick Mode 1–4 picker, `Hold 0.8s` arming safety, and plain-English bindings (`Arm`, `Angle`, `Acro`, `Turtle`, `Reset`, `Beeper`, `RTH`, `Toggle OSD`, `Gimbal dial`).
-- **4 Switchable OSDs + 4:3 Analog Feed:** Cycle between **DJI Avata 2**, **DJI O4**, **Betaflight** (`LEONIDAFPV` craft/pilot telemetry, single crosshair), and **Simple** HUD, or turn on **Analog** 4:3 RF video with scanlines and distance-based signal breakup.
-- **11 Drone Presets Including Custom 3D DJI Avata 2:** Fly a custom 377 g **DJI Avata 2** cinewhoop (with animated props and live `-85°` to `+75°` gimbal dial control), 5" freestyle quads, 65 mm and 75 mm whoops, and 7" quads with `0.22×` LiPo battery drain pacing.
-- **Trick Combo Scoring & High Score:** Detects Backflips, Frontflips, Rolls, Double/Triple flips, Split-S, Power Loops, Matty Flips, Inverted Yaw, Power Dives, Proximity Skims, and Gaps with a 3-second combo chain up to `×10` and persistent `HIGH SCORE` tracking (`highscore.txt`).
-- **Distance-Adaptive 3-Phase Return to Home (RTH):** Auto-flips upright if inverted, climbs, cruises fast back toward the pilot (up to `55 m/s` on long-range runs), flares along a smooth S-curve to a `4 m` landing offset beside your character, and auto-disarms—with instant stick takeover at any time and a 0% battery cutoff.
-- **Direction Radar, Pilot Marker & Saved FPV Spots:** 4-way radar (`Compass`, GTA VI `Minimap`, `Both`, or `Off`), in-view cyan `PILOT` reticle, pause-map ped blip, and `FLY → Saved FPV spots` (add, inline rename, 1-click teleport, and delete in `spots.txt`).
-- **Live Rates, Hotkeys & Flight Replay:** Tune Betaflight/Raceflight/KISS/Actual/Quick rates live, paste and edit Betaflight CLI `set` rates in `RADIO → ADVANCED`, toggle persistent `Air mode`, switch quick-action hotkeys between `F-Keys`, `Numbers (1–5)`, or `Custom`, and replay recorded `.fpvrec` flights from goggles or free camera (`libfpv 1.8.0`).
-- **Living Streets, Pilot Gear & War Mode:** Jason and Lucia wear FPV goggles and hold a radio in the world, pedestrians duck or scatter, cars knock the drone around or carry it on roofs, and optional **War mode** turns impacts into an orbiting blast cam.
+| Category | What's Included in v1.0.0 |
+| :--- | :--- |
+| **F12 Menu & Phone App** | Framed 5-tab Scaleform menu (`F12` or `2`) with **7 interface languages** (English, Español, Português BR, Français, Deutsch, Chinese, Japanese), mouse-wheel scrolling, and a circular Vice Sunset **LeonidaFPV** tile inside GTA VI's in-game smartphone. |
+| **3D Radio Setup & Controls** | Liftoff-style guided 3D calibration for any USB-HID radio (**ExpressLRS**, **EdgeTX**, **DJI FPV Remote Controller 3**) or Xbox/PlayStation gamepad, Stick Mode 1–4 picker, `Hold 0.8s` arming safety, and plain-English switch binding (`Arm`, `Angle`, `Acro`, `Turtle`, `Reset`, `Beeper`, `RTH`, `Toggle OSD`, `Gimbal dial`). |
+| **4 OSDs & 4:3 Analog Feed** | Switch live between **DJI Avata 2** (53-tick gimbal ladder), **DJI O4**, **Betaflight** (`LEONIDAFPV`, single crosshair), and **Simple** HUD, or enable **Analog 4:3** RF video with scanlines and distance-based signal breakup. |
+| **11 Airframes & Avata 2** | Custom 377 g **DJI Avata 2** 3D cinewhoop with animated props and `-85°` to `+75°` live gimbal dial control, alongside 5" freestyle/race quads, 65 mm / 75 mm whoops, and 7" cruisers with `0.22×` LiPo battery drain pacing. |
+| **Trick Combos & High Score** | Detects Backflips, Frontflips, Rolls, Double/Triple flips, Split-S, Power Loops, Matty Flips, Inverted Yaw, Power Dives, Proximity Skims, and Gaps up to `×10`, saving your all-time `HIGH SCORE` in `highscore.txt`. |
+| **Distance-Adaptive RTH** | Auto-flips upright if inverted, climbs, cruises back up to `55 m/s`, flares down a smooth S-curve to a `4 m` landing offset beside your character, and auto-disarms—with instant stick takeover and a 0% battery cutoff. |
+| **Navigation & Saved Spots** | 4-way **Direction Radar** (`Compass`, GTA VI `Minimap`, `Both`, or `Off`), in-view cyan `PILOT` reticle, pause-map ped blip, and `FLY → Saved FPV spots` (add, inline rename, 1-click teleport, and delete in `spots.txt`). |
+| **Rates, Hotkeys & Replay** | Tune Betaflight/Raceflight/KISS/Actual/Quick curves live, paste/edit Betaflight CLI `set` rates in `RADIO → ADVANCED`, toggle persistent `Air mode`, switch hotkeys (`F-Keys` / `Numbers 1–5` / `Custom`), and watch `.fpvrec` replays from goggles or free camera (`libfpv 1.8.0`). |
+| **Living Streets & War Mode** | Jason and Lucia equip physical FPV goggles and hold a radio in the world, peds duck or scatter, cars knock the drone around or carry it on roofs, and optional **War mode** turns impacts into an orbiting blast cam. |
 
-## Requirements
+## Requirements & Install
 
-- Grand Theft Auto VI on PC (Windows)
-- [Vodka](https://github.com/skuza-oss/vodka) 0.7.0 or later (recommended), or a compatible Larp / CNF runner (Larp, Darner, Victory, CNF)
-- A USB-HID FPV radio (ExpressLRS, EdgeTX, DJI RC 3), or an Xbox / PlayStation gamepad
+- **Game:** Grand Theft Auto VI on PC (Windows)
+- **Runner:** [Vodka](https://github.com/skuza-oss/vodka) 0.7.0 or later (recommended), or a compatible Larp / CNF runner (Larp, Darner, Victory, CNF)
+- **Controller:** A USB-HID FPV radio (ExpressLRS, EdgeTX, DJI RC 3), or an Xbox / PlayStation gamepad
 
-## Install
+> [!TIP]
+> **Option 1 — Windows Installer (Recommended):** Close GTA VI and your runner, run [`LeonidaFPV-v1.0.0-Setup.exe`](https://github.com/0x-denzel/LeonidaFPV/releases/download/v1.0.0/LeonidaFPV-v1.0.0-Setup.exe), select your detected runner folder(s), and click **Install**. Existing `leonidafpv.ini`, `spots.txt`, `QuadCache`, and radio profiles are preserved automatically.
 
-### Option 1: Windows Installer (Recommended)
-1. Close GTA VI and your runner (Vodka / Larp / CNF).
-2. Run [`LeonidaFPV-v1.0.0-Setup.exe`](https://github.com/0x-denzel/LeonidaFPV/releases/download/v1.0.0/LeonidaFPV-v1.0.0-Setup.exe).
-3. Select your detected runner folder(s) and click **Install**.
+<details>
+<summary><strong>Option 2 — Manual Portable ZIP Install</strong></summary>
 
-### Option 2: Portable ZIP
 1. Close GTA VI and your runner.
-2. Extract `LeonidaFPV.dll` and the `LeonidaFPV/` folder from [`LeonidaFPV-v1.0.0.zip`](https://github.com/0x-denzel/LeonidaFPV/releases/download/v1.0.0/LeonidaFPV-v1.0.0.zip) into your runner's `mods/` directory (for example `Larp\mods\` or the `mods\` folder beside `vodka.exe`).
-3. Start the game as usual.
+2. Download [`LeonidaFPV-v1.0.0.zip`](https://github.com/0x-denzel/LeonidaFPV/releases/download/v1.0.0/LeonidaFPV-v1.0.0.zip).
+3. Extract `LeonidaFPV.dll` and the `LeonidaFPV/` folder into your runner's `mods/` directory (e.g., `Larp\mods\` or the `mods\` folder beside `vodka.exe`).
+4. Start the game as usual.
+
+</details>
 
 ## Quick Controls
 
-| Action | Default Keys / Input |
-| :--- | :--- |
-| **Take off / Park / Fly on** | `F2`, `1`, or Phone **LeonidaFPV** tile (hold `0.6s` for fresh drone) |
-| **Open Mod Menu** | `F12` or `2` (`F4` left unbound for VISE; legacy F4 UI in `RADIO → ADVANCED`) |
-| **Outside / LOS Camera** | Tap `F1` for outside view, hold `F1` for pilot ground LOS tracking |
-| **Flip Upright / Save Spot** | `F3` (or Gamepad `B` / `○`); hold `F3` on foot/map to save spot |
-| **Return to Home (RTH)** | `R` or bound radio switch |
-| **Turtle Mode / Arm** | `T` (`Y` / `△` / `AUX4`) · Arm via `Space` or bound switch (`Hold 0.8s`) |
-| **Clear Bound Control** | `Delete` or Right-click inside `RADIO → CONTROL` |
+| Action | `F-Keys` (Default) | `Numbers` Preset | Gamepad / Radio |
+| :--- | :--- | :--- | :--- |
+| **Take off / Park / Fly on** | `F2` (hold `0.6s` fresh drone) | `1` (hold `0.6s` fresh) | Phone **LeonidaFPV** tile |
+| **Open / Close Mod Menu** | `F12` | `2` | `Start` / Menu button |
+| **Outside / LOS Camera** | `F1` (tap / hold `0.6s`) | `4` (tap / hold `0.6s`) | — |
+| **Flip Upright / Save Spot** | `F3` (hold on foot/map = spot) | `3` | Gamepad `B` / `○` |
+| **Return to Home (RTH)** | `R` | `5` | Bound radio switch |
+| **Turtle Mode / Arm** | `T` · Arm: `Space` | `T` · Arm: `Space` | `Y` / `△` / `AUX4` · Arm: `AUX1` (`Hold 0.8s`) |
+| **Clear Bound Control** | `Delete` or Right-click in `RADIO → CONTROL` | `Delete` or Right-click | — |
 
-> Quick-action hotkeys (`F-Keys`, top-row `Numbers 1–5`, or custom keys) can be changed anytime under `F12 → RADIO → ADVANCED → Hotkeys`.
+> `F4` is left unbound to prevent VISE clashes (the legacy developer UI lives under `RADIO → ADVANCED → Legacy PID / CLI UI`). Switch presets or bind custom keys anytime in `F12 → RADIO → ADVANCED → Hotkeys`.
 
-## Guides
+## Guides & Tools
 
 - **Step-by-Step Setup & Flight Guide:** [How to Fly an FPV Drone in GTA VI with the LeonidaFPV Mod](https://derafpv.com/blog/how-to-fly-fpv-drone-in-gta-vi-leonidafpv-mod/)
-- **Official Mod Page & Feature Matrix:** [derafpv.com/leonidafpv](https://derafpv.com/leonidafpv/)
-- **Companion Browser Tools:** [DJI FPV Remote Controller 3 Tester](https://derafpv.com/tools/dji-rc3-controller-tester/) · [Generic EdgeTX / USB Radio Tester](https://derafpv.com/tools/fpv-controller-tester/) · [DJI Goggles 3 & O4 OSD Explorer](https://derafpv.com/tools/dji-goggles-3-osd/)
+- **Official Mod Page & Interactive OSD Preview:** [derafpv.com/leonidafpv](https://derafpv.com/leonidafpv/)
+- **Release History:** [CHANGELOG.md](CHANGELOG.md) · [GitHub Releases](https://github.com/0x-denzel/LeonidaFPV/releases)
+- **Companion Browser Tools:** [DJI RC 3 Tester](https://derafpv.com/tools/dji-rc3-controller-tester/) · [Generic EdgeTX / USB Radio Tester](https://derafpv.com/tools/fpv-controller-tester/) · [DJI Goggles 3 & O4 OSD Explorer](https://derafpv.com/tools/dji-goggles-3-osd/)
 
 ## Coming Soon
 
@@ -72,12 +94,18 @@ Under the hood it runs a real Betaflight flight controller through `libfpv` and 
 - **Community Races & Gates:** Shared race starts, Top Fun courses, timed FPV gates through Vice City and the Keys, ghost replays, and community lap leaderboards.
 - **PS5 Support:** Investigating PS5 runner compatibility and DualSense / USB radio workflows so console players can fly LeonidaFPV alongside PC pilots.
 
-## Credits
+## Support LeonidaFPV
 
-LeonidaFPV is made by [DeraFPV](https://derafpv.com/) (Chidera Okonkwo). It is a fork of [LarpFPV](https://github.com/Printathan/LarpFPV), and is built on [libfpv](https://github.com/hammerill/libfpv) by Hammerill, [SimITL](https://github.com/AJ92/SimITL), and [Betaflight](https://github.com/betaflight/betaflight). The original upstream README is preserved in [LARPFPV-README.md](LARPFPV-README.md).
+LeonidaFPV is 100% free and open source. If you enjoy flying across Leonida or it saved you setup time, consider leaving a tip to help fund ongoing updates, new airframe presets, and upcoming multiplayer & race features!
 
-LeonidaFPV is an independent fan project. It is not affiliated with or endorsed by Rockstar Games, Take-Two Interactive, or DJI.
+<p>
+  <a href="https://ko-fi.com/derafpv"><img src="https://img.shields.io/badge/Support%20on%20Ko--fi-Tip%20Me%20☕-ff3d8b?style=for-the-badge&logo=ko-fi&logoColor=white" alt="Tip me on Ko-fi"></a>
+</p>
 
-## Licence
+## Credits & Licence
 
-GPL-3.0. See [LICENSE](LICENSE).
+LeonidaFPV is made by **[DeraFPV](https://derafpv.com/)** (Chidera Okonkwo). It is a fork of [LarpFPV](https://github.com/Printathan/LarpFPV) and is built on [libfpv](https://github.com/hammerill/libfpv) by Hammerill, [SimITL](https://github.com/AJ92/SimITL), and [Betaflight](https://github.com/betaflight/betaflight).
+
+LeonidaFPV is an independent fan project and is not affiliated with or endorsed by Rockstar Games, Take-Two Interactive, or DJI.
+
+Licensed under **GPL-3.0**. See [LICENSE](LICENSE).
