@@ -24,7 +24,8 @@ pub const MAX_MULTIPLIER: u32 = 10;
 /// How long the bank badge and the bail callout stay up.
 const BANK_SHOW_S: f32 = 2.0;
 const BAIL_SHOW_S: f32 = 1.2;
-/// The session score stays up this long after the bank or bail callout ends, then fades.
+/// The session score stays up this long after the bank or bail callout ends, switching to
+/// HIGH SCORE cleanly before fading out.
 const SCORE_HOLD_S: f32 = 4.0;
 const SCORE_FADE_S: f32 = 0.6;
 /// Tricks listed under the score; older ones are counted as "+N".
@@ -330,7 +331,7 @@ impl Combo {
         }
         let score = self.score();
         self.session = self.session.saturating_add(score);
-        self.best = self.best.max(score);
+        self.best = self.best.max(self.session);
         self.finish(Phase::Bank, BANK_SHOW_S, score);
     }
 
@@ -432,6 +433,9 @@ impl Combo {
         };
         let session_alpha = if self.session == 0 {
             0
+        } else if self.phase == Phase::Idle && self.best > 0 && self.score_timer <= 2.3 {
+            let a = libm::roundf((self.score_timer / SCORE_FADE_S).clamp(0.0, 1.0) * 100.0) as i32;
+            if a > 0 { 100 + a } else { 0 }
         } else {
             libm::roundf((self.score_timer / SCORE_FADE_S).clamp(0.0, 1.0) * 100.0) as i32
         };
@@ -496,10 +500,21 @@ impl TrickTracker {
         }
     }
 
-    /// New flight or F4 reset: everything back to zero, session score included.
+    /// New flight or F4 reset: everything back to zero, session score included,
+    /// while preserving the all-time best combo score.
     pub fn reset_all(&mut self, impact_count: u32) {
+        let best = self.combo.best;
         *self = Self::new();
+        self.combo.best = best;
         self.last_impact_count = impact_count;
+    }
+
+    pub fn best(&self) -> u32 {
+        self.combo.best
+    }
+
+    pub fn set_best(&mut self, best: u32) {
+        self.combo.best = self.combo.best.max(best);
     }
 
     /// The flight ended or the drone was respawned: the running combo is dropped quietly.

@@ -163,6 +163,12 @@ struct Flight {
     /// F1: the game's own camera shows instead of the drone's; the drone flies on.
     outside: bool,
     /// Pilot tracking or the optional glass inspection view. The host keeps its FPV camera.
+    was_armed: bool,
+    arm_toast_until: u64,
+    arm_toast_armed: bool,
+    last_gimbal_deg: Option<i32>,
+    gimbal_toast_deg: i32,
+    gimbal_toast_until: u64,
     los: Option<los::Tracking>,
     /// Confirmed flight geometry, independent of which render object we got.
     kind: Airframe,
@@ -208,6 +214,25 @@ static TRICKS: TrickSlot = TrickSlot(UnsafeCell::new(tricks::TrickTracker::new()
 fn trick_tracker() -> &'static mut tricks::TrickTracker {
     // SAFETY: home thread only.
     unsafe { &mut *TRICKS.0.get() }
+}
+
+fn highscore_path() -> zrox_rt::sys::WidePath {
+    zrox_rt::sys::WidePath::join(&[&zrox_rt::sys::exe_dir()], "highscore.txt")
+}
+
+fn load_highscore() -> u32 {
+    let p = highscore_path();
+    let Some(bytes) = zrox_rt::sys::read_file(&p, 64) else { return 0 };
+    core::str::from_utf8(&bytes)
+        .ok()
+        .and_then(|s| s.trim().parse::<u32>().ok())
+        .unwrap_or(0)
+}
+
+fn save_highscore(best: u32) {
+    let p = highscore_path();
+    let body = alloc::format!("{best}\n");
+    let _ = zrox_rt::sys::write_file_atomic(&p, body.as_bytes());
 }
 
 fn flight() -> &'static mut Option<Flight> {
@@ -301,6 +326,8 @@ fn register(module: &mut Mod) {
         let mut glass_chord = false;
         let mut rth_was_down = false;
         let mut last_trick_ms = 0u64;
+        let mut saved_best = load_highscore();
+        trick_tracker().set_best(saved_best);
         let (mut last_timer, mut timer_moved, mut was_paused) = (0u32, 0u64, false);
         game.every(1, move |game| {
             // libfpv's settings window (fpvhost) is a window of this process too: while it is
@@ -308,13 +335,19 @@ fn register(module: &mut Mod) {
             let settings_open = bridge::get().map(|b| b.overlay_open()).unwrap_or(false);
             let f1_settings = bridge::get().map(|b| b.f1_is_settings_key()).unwrap_or(false);
             let focused = zrox_rt::win32::focused_window().is_some() && !settings_open;
+            let (hotkeys, hk_preset_fkeys, menu_typing, menu_open) = {
+                // SAFETY: home thread only, see `MenuSlot`.
+                let m = unsafe { &mut *MENU.0.get() };
+                (m.hotkeys(), m.hotkey_is_default_fkeys(), m.is_typing(), m.blocks_controls())
+            };
+            let [hk_fly, hk_flip, hk_view, hk_rth, _hk_menu] = hotkeys;
             let watching = flight().as_ref().is_some_and(|f| f.recorded.track.watching());
-            let flip_down = !watching && focused && zrox_rt::win32::async_key_down(FLIP_KEY);
+            let flip_down = !watching && focused && !menu_open && !menu_typing && zrox_rt::win32::async_key_down(hk_flip);
             if flip_down && !flip_was_down && flight().is_some() {
                 if let Ok(b) = bridge::get() {
                     if b.idle() {
                         b.flip();
-                        zrox::log!("leonidafpv: F3: flip upright");
+                        zrox::log!("leonidafpv: flip upright");
                     }
                 }
             }
@@ -327,10 +360,10 @@ fn register(module: &mut Mod) {
                 spots::toggle(game, was_paused);
             }
             flip_was_down = flip_down;
-            let view_down = zrox_rt::win32::async_key_down(VIEW_KEY);
-            let allowed = !watching && focused && !f1_settings && !was_paused && flight().is_some()
-                && !zrox_rt::win32::async_key_down(FLY_KEY) && !was_down;
-            // Latch Ctrl while F1 is down so release order doesn't matter.
+            let view_down = zrox_rt::win32::async_key_down(hk_view);
+            let allowed = !watching && focused && !menu_open && !menu_typing && !f1_settings && !was_paused && flight().is_some()
+                && !zrox_rt::win32::async_key_down(hk_fly) && !was_down;
+            // Latch Ctrl while the View key is down so release order doesn't matter.
             if allowed && view_down && model::inspection_enabled() && zrox_rt::win32::async_key_down(0x11) {
                 glass_chord = true;
             }
@@ -352,9 +385,12 @@ fn register(module: &mut Mod) {
             if !allowed || !view_down { glass_chord = false; }
             // A tap parks the drone or flies on; a hold gives a fresh drone.
             // Use both held (bit 15) and latched-tap (bit 0) so light taps never drop at 20 FPS.
-            let menu_open = unsafe { &*MENU.0.get() }.blocks_controls();
-            let (f2_held, f2_tapped) = poll_vk(FLY_KEY);
-            let (k1_held, k1_tapped) = if !menu_open && !was_paused {
+            let (f2_held, f2_tapped) = if !menu_open && !menu_typing {
+                poll_vk(hk_fly)
+            } else {
+                (false, false)
+            };
+            let (k1_held, k1_tapped) = if hk_preset_fkeys && !menu_open && !menu_typing && !was_paused {
                 let (a_h, a_t) = poll_vk(ALT_FLY_KEY);
                 let (n_h, n_t) = poll_vk(NUM_FLY_KEY);
                 (a_h || n_h, a_t || n_t)
@@ -459,9 +495,9 @@ fn register(module: &mut Mod) {
             let radar_minimap = menu_ref.radar_minimap();
             game_hud::update(game, (flight().is_some() || cinematic) && !paused, radar_minimap);
             // SAFETY: home thread only, like FLIGHT.
-            let menu_blocking = menu_ref.blocks_controls();
-            let rth_down = focused && !was_paused && !menu_blocking && flight().is_some()
-                && zrox_rt::win32::async_key_down(RTH_KEY);
+            let menu_blocking = focused && !paused && menu_open;
+            let rth_down = focused && !was_paused && !menu_blocking && !menu_typing && flight().is_some()
+                && zrox_rt::win32::async_key_down(hk_rth);
             if rth_down && !rth_was_down {
                 if let Ok(b) = bridge::get() {
                     b.toggle_rth();
@@ -490,6 +526,11 @@ fn register(module: &mut Mod) {
                             [b.velocity().x, b.velocity().y, b.velocity().z],
                             f_alt,
                         );
+                        let cur_best = trick_tracker().best();
+                        if cur_best > saved_best {
+                            saved_best = cur_best;
+                            save_highscore(saved_best);
+                        }
                     }
                 }
                 last_trick_ms = now;
@@ -511,7 +552,7 @@ fn register(module: &mut Mod) {
                     park(game, "phone FPV tile");
                 }
             }
-            pad_block::set((flight().is_some() || cinematic) && !paused, settings_open || menu_blocking);
+            pad_block::set((flight().is_some() || cinematic || settings_open || menu_blocking) && !paused, settings_open || menu_blocking);
             if settings_open || menu_blocking {
                 for c in FLY_BLOCKED.into_iter().chain(menu::BLOCKED) {
                     controls::disable_with_related(game, c);
@@ -542,6 +583,21 @@ fn register(module: &mut Mod) {
                         if let Ok(b) = bridge::get() {
                             b.send_host_cmd(4);
                         }
+                    }
+                    menu::MenuAction::ToggleSpot => {
+                        spots::toggle(game, false);
+                    }
+                    menu::MenuAction::RemoveSpot(idx) => {
+                        spots::remove_at(game, idx);
+                    }
+                    menu::MenuAction::RenameSpot(idx) => {
+                        spots::rename_cycle(game, idx);
+                    }
+                    menu::MenuAction::RenameSpotTo(idx, name) => {
+                        spots::rename_to(game, idx, &name);
+                    }
+                    menu::MenuAction::TeleportSpot(idx) => {
+                        spots::teleport_to(game, idx);
                     }
                 }
             }
@@ -627,6 +683,12 @@ fn new_flight(game: &Game<'_>, camera: Camera, start: Vec3, home: Vec3, model: O
         outside: false,
         los: None,
         next_selection: 0,
+        was_armed: false,
+        arm_toast_until: 0,
+        arm_toast_armed: false,
+        last_gimbal_deg: None,
+        gimbal_toast_deg: 0,
+        gimbal_toast_until: 0,
     }
 }
 
@@ -1100,11 +1162,12 @@ fn show_overlay(game: &Game<'_>, focused: bool, paused: bool, altitude: Option<f
     // SAFETY: home thread only, like FLIGHT.
     let menu = unsafe { &mut *MENU.0.get() };
     let b = bridge::get().ok();
-    let view = menu.tick(game, b, focused && !paused);
+    let view = menu.tick(game, b, focused, paused);
+    let hk_names = menu.hotkey_names();
     let values = menu.values();
     let value = |i: usize| values.get(i).copied().unwrap_or(0);
     let mut cells = [0u8; bridge::OSD_CELLS];
-    let mut frame = overlay::Frame { simple: None, grid: None, digital: value(bridge::OPT_VIDEO) == 1, wide: value(bridge::OPT_ASPECT) == 1, props: None, video: None, signal: None, sticks: None, crosshair: false, nav: None, trick: None, menu: view };
+    let mut frame = overlay::Frame { simple: None, grid: None, digital: value(bridge::OPT_VIDEO) == 1, wide: value(bridge::OPT_ASPECT) == 1, props: None, video: None, signal: None, sticks: None, crosshair: false, nav: None, trick: None, osd_warn: None, menu: view };
     let mut signal = alloc::vec::Vec::new();
     if paused {
         // Hide the FPV OSD, props, and analog video over GTA VI's pause/map menu.
@@ -1114,9 +1177,11 @@ fn show_overlay(game: &Game<'_>, focused: bool, paused: bool, altitude: Option<f
     if flight().as_ref().is_some_and(|f| f.settle.show_help(game.now_ms())) {
         // The game's own hints are hidden in flight. Show recovery even with OSD off.
         cells.fill(b' ');
-        for (row, text) in [(7, "WAITING FOR GROUND"), (9, "HOLD F2 FOR A FRESH DRONE")] {
-            let start = row * bridge::OSD_COLS + (bridge::OSD_COLS - text.len()) / 2;
-            cells[start..start + text.len()].copy_from_slice(text.as_bytes());
+        let fresh_hint = alloc::format!("HOLD {} FOR A FRESH DRONE", hk_names[0].to_ascii_uppercase());
+        for (row, text) in [(7, "WAITING FOR GROUND"), (9, fresh_hint.as_str())] {
+            let start = row * bridge::OSD_COLS + (bridge::OSD_COLS - text.len().min(bridge::OSD_COLS)) / 2;
+            let len = text.len().min(bridge::OSD_COLS);
+            cells[start..start + len].copy_from_slice(&text.as_bytes()[..len]);
         }
         // Normal grid updates always use even sequence numbers.
         frame.grid = Some((-1, &cells, 16));
@@ -1125,9 +1190,11 @@ fn show_overlay(game: &Game<'_>, focused: bool, paused: bool, altitude: Option<f
         // Tracking is latched while the game is declining new props. Give the
         // pilot a reason for the empty view and a way back to the flight.
         cells.fill(b' ');
-        for (row, text) in [(12, "WAITING FOR DRONE MODEL"), (13, "TAP F1 FOR FPV")] {
-            let start = row * bridge::OSD_COLS + (bridge::OSD_COLS - text.len()) / 2;
-            cells[start..start + text.len()].copy_from_slice(text.as_bytes());
+        let fpv_hint = alloc::format!("TAP {} FOR FPV", hk_names[2].to_ascii_uppercase());
+        for (row, text) in [(12, "WAITING FOR DRONE MODEL"), (13, fpv_hint.as_str())] {
+            let start = row * bridge::OSD_COLS + (bridge::OSD_COLS - text.len().min(bridge::OSD_COLS)) / 2;
+            let len = text.len().min(bridge::OSD_COLS);
+            cells[start..start + len].copy_from_slice(&text.as_bytes()[..len]);
         }
         frame.grid = Some((-3, &cells, 16));
     } else if let (Some(b), Some(alt)) = (b, altitude) {
@@ -1136,11 +1203,56 @@ fn show_overlay(game: &Game<'_>, focused: bool, paused: bool, altitude: Option<f
         let home_pt = flight().as_ref().map(|f| [f.home.x, f.home.y]);
         let pilot_pos_v3 = game.player().ok().and_then(|p| p.position().ok());
         let session_secs = flight().as_ref().map_or(0, |f| ((game.now_ms().saturating_sub(f.started)) / 1000) as u32);
-        match value(bridge::OPT_OSD) {
+        let (rc_src, rc_needs_setup, _, _, _) = b.rc_live();
+        let rr = b.raw_radio();
+        let radio_only = rr.radio_only;
+        let rc_connected = if radio_only {
+            rc_src == 1 || (rc_src == 4 && rr.axis_count > 0)
+        } else {
+            rc_src == 1 || rc_src == 2 || (rc_src == 4 && rr.axis_count > 0)
+        };
+        let arm_bound = rr.aux_kind[0] != 0 && rr.aux_index[0] >= 0;
+        let now_ms = game.now_ms();
+        let armed_now = (b.flags() & bridge::FLAG_ARMED) != 0;
+        let (arm_toast, gimbal_toast) = if replay.is_none() {
+            let cur_gimbal = (b.dji_telemetry().camera_tilt_deg.clamp(-85.0, 75.0) + if b.dji_telemetry().camera_tilt_deg >= 0.0 { 0.5 } else { -0.5 }) as i32;
+            if let Some(f) = flight().as_mut() {
+                if armed_now != f.was_armed {
+                    f.was_armed = armed_now;
+                    f.arm_toast_armed = armed_now;
+                    f.arm_toast_until = now_ms.saturating_add(2000);
+                }
+                if let Some(prev) = f.last_gimbal_deg {
+                    if (cur_gimbal - prev).abs() >= 1 {
+                        f.last_gimbal_deg = Some(cur_gimbal);
+                        f.gimbal_toast_deg = cur_gimbal;
+                        f.gimbal_toast_until = now_ms.saturating_add(1500);
+                    }
+                } else {
+                    f.last_gimbal_deg = Some(cur_gimbal);
+                }
+                let at = if now_ms < f.arm_toast_until { Some(f.arm_toast_armed) } else { None };
+                let gt = if now_ms < f.gimbal_toast_until { Some(f.gimbal_toast_deg) } else { None };
+                (at, gt)
+            } else {
+                (None, None)
+            }
+        } else {
+            (None, None)
+        };
+        let osd_mode = value(bridge::OPT_OSD);
+        match osd_mode {
             mode @ (0 | 1) if !osd_off => {
                 let telem = b.dji_telemetry();
                 let variant = if mode == 1 { dji::DjiVariant::O4 } else { dji::DjiVariant::Avata2 };
-                frame.simple = Some(dji::dji_text(dji::DjiOsdInput {
+                let hk_refs = [
+                    hk_names[0].as_str(),
+                    hk_names[1].as_str(),
+                    hk_names[2].as_str(),
+                    hk_names[3].as_str(),
+                    hk_names[4].as_str(),
+                ];
+                frame.simple = Some(dji::dji_text_with_hotkeys(dji::DjiOsdInput {
                     variant,
                     telemetry: &telem,
                     altitude: alt,
@@ -1153,10 +1265,29 @@ fn show_overlay(game: &Game<'_>, focused: bool, paused: bool, altitude: Option<f
                     gimbal_ladder: menu.gimbal_ladder(),
                     player_marker: menu.player_marker(),
                     pilot_pos: pilot_pos_v3.map(|p| [p.x, p.y, p.z]),
-                }));
+                    rc_connected: if replay.is_some() { true } else { rc_connected },
+                    rc_needs_setup: if replay.is_some() { false } else { rc_needs_setup },
+                    radio_only,
+                    arm_bound,
+                    arm_toast,
+                    gimbal_toast,
+                }, hk_refs));
             }
             2 if !osd_off => {
                 if let Some((seq, rows)) = b.osd(&mut cells) {
+                    // Strip Betaflight's baked center `-+-` glyphs (0x72, 0x73, 0x74)
+                    // so `OSD -> Crosshair` controls the single reticle cleanly across presets.
+                    let strip_rows = (rows as usize).min(bridge::OSD_CELLS / bridge::OSD_COLS);
+                    for r in 6..strip_rows.min(9) {
+                        let base = r * bridge::OSD_COLS;
+                        for c in 12..=14 {
+                            if cells[base + c] == 0x72 && cells[base + c + 1] == 0x73 && cells[base + c + 2] == 0x74 {
+                                cells[base + c] = b' ';
+                                cells[base + c + 1] = b' ';
+                                cells[base + c + 2] = b' ';
+                            }
+                        }
+                    }
                     frame.grid = Some((seq, &cells[..], rows));
                 }
             }
@@ -1165,6 +1296,33 @@ fn show_overlay(game: &Game<'_>, focused: bool, paused: bool, altitude: Option<f
                 frame.simple = Some(overlay::simple_text(volts, speed, alt));
             }
             _ => {}
+        }
+        if replay.is_none() && !matches!(osd_mode, 0 | 1 if !osd_off) {
+            let telem = b.dji_telemetry();
+            let upside_down = dji::is_upside_down(&telem);
+            if !rc_connected {
+                frame.osd_warn = Some(alloc::string::String::from(if radio_only {
+                    "No controller detected. Connect radio or turn off Radio-only"
+                } else {
+                    "No controller detected. Connect a radio or gamepad"
+                }));
+            } else if rc_connected && rc_needs_setup {
+                frame.osd_warn = Some(alloc::format!("Controller not calibrated. Open {} > RADIO > CALIBRATE", hk_names[4]));
+            } else if ((b.flags() & bridge::FLAG_CRASHED) != 0 || upside_down) && (b.flags() & bridge::FLAG_TURTLE == 0) && arm_toast != Some(true) {
+                frame.osd_warn = Some(alloc::format!("Upside down - Press {} to flip upright (or use Turtle mode)", hk_names[1]));
+            } else if let Some(is_armed) = arm_toast {
+                frame.osd_warn = Some(alloc::string::String::from(if is_armed { "ARMED" } else { "DISARMED" }));
+            } else if let Some(g_deg) = gimbal_toast {
+                frame.osd_warn = Some(alloc::format!("{g_deg}°"));
+            } else if !armed_now && telem.arming_disable.split_whitespace().any(|t| t == "THROTTLE") {
+                frame.osd_warn = Some(alloc::format!("Lower throttle & press Arm to take off ({} > RADIO > CONTROL)", hk_names[4]));
+            } else if !armed_now && rc_connected && !rc_needs_setup && telem.arming_disable.split_whitespace().all(|t| matches!(t, "CMS" | "OSD_MENU" | "CLI" | "MSP")) {
+                frame.osd_warn = Some(if arm_bound {
+                    alloc::format!("Ready - Press Arm button to take off ({} > RADIO > CONTROL)", hk_names[4])
+                } else {
+                    alloc::format!("Bind Arm switch in {} > RADIO > CONTROL to take off", hk_names[4])
+                });
+            }
         }
         frame.video = Some(b.video_noise());
         if let Some((seq, n, pic, roll)) = b.signal(&mut signal) {

@@ -28,6 +28,12 @@ pub struct DjiOsdInput<'a> {
     pub gimbal_ladder: bool,
     pub player_marker: bool,
     pub pilot_pos: Option<[f32; 3]>,
+    pub rc_connected: bool,
+    pub rc_needs_setup: bool,
+    pub radio_only: bool,
+    pub arm_bound: bool,
+    pub arm_toast: Option<bool>,
+    pub gimbal_toast: Option<i32>,
 }
 
 fn norm3(v: [f32; 3]) -> Option<[f32; 3]> {
@@ -36,6 +42,17 @@ fn norm3(v: [f32; 3]) -> Option<[f32; 3]> {
         return None;
     }
     Some([v[0] / len, v[1] / len, v[2] / len])
+}
+
+pub fn is_upside_down(t: &DjiTelemetry) -> bool {
+    let [x, y, z, w] = t.rotation;
+    let norm2 = x * x + y * y + z * z + w * w;
+    if !norm2.is_finite() || norm2 < 0.5 {
+        return false;
+    }
+    let up_z = (w * w + z * z - x * x - y * y) / norm2;
+    let settled = (t.flags & FLAG_ON_GROUND) != 0 || (t.speed_kmh < 6.0 && t.velocity[2].abs() < 1.8);
+    up_z < 0.2 && settled
 }
 
 fn dot3(a: [f32; 3], b: [f32; 3]) -> f32 {
@@ -52,6 +69,12 @@ fn cross3(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
 
 /// Formats the DJI Goggles 3 / O4 OSD command payload for `root.fpv_osd("dji", payload, alerts)`.
 pub fn dji_text(inp: DjiOsdInput<'_>) -> (String, String, String) {
+    dji_text_with_hotkeys(inp, ["F2", "F3", "F1", "R", "F12"])
+}
+
+/// Formats the DJI Goggles 3 / O4 OSD command payload using the pilot's active quick-action hotkeys
+/// (`[fly, flip, view, rth, menu]`).
+pub fn dji_text_with_hotkeys(inp: DjiOsdInput<'_>, hotkeys: [&str; 5]) -> (String, String, String) {
     let t = inp.telemetry;
     let flags = t.flags;
     let is_o4 = inp.variant == DjiVariant::O4;
@@ -245,21 +268,38 @@ pub fn dji_text(inp: DjiOsdInput<'_>) -> (String, String, String) {
     );
 
     let arm_reason = if (flags & FLAG_ARMED == 0) && !t.arming_disable.is_empty() {
-        format_arming_reason(&t.arming_disable)
+        format_arming_reason(&t.arming_disable, hotkeys)
     } else {
         None
     };
 
-    let (sev, msg): (&str, String) = if flags & FLAG_FAILSAFE != 0 {
+    let upside_down = is_upside_down(t);
+    let (sev, msg): (&str, String) = if !inp.rc_connected {
+        ("crit", String::from(if inp.radio_only {
+            "No controller detected. Connect radio or turn off Radio-only"
+        } else {
+            "No controller detected. Connect a radio or gamepad"
+        }))
+    } else if inp.rc_connected && inp.rc_needs_setup {
+        ("crit", format!("Controller not calibrated. Open {} > RADIO > CALIBRATE", hotkeys[4]))
+    } else if flags & FLAG_FAILSAFE != 0 {
         ("crit", String::from("RC signal lost (Failsafe)"))
-    } else if flags & FLAG_CRASHED != 0 {
-        ("crit", String::from("Aircraft crashed - Press F3 to flip"))
+    } else if (flags & FLAG_CRASHED != 0 || upside_down) && (flags & FLAG_TURTLE == 0) && inp.arm_toast != Some(true) {
+        ("crit", format!("Upside down - Press {} to flip upright (or use Turtle mode)", hotkeys[1]))
     } else if batt_state == 2 {
         ("crit", String::from("Battery level critically low. Land immediately"))
+    } else if let Some(is_armed) = inp.arm_toast {
+        if is_armed {
+            ("ok", String::from("ARMED"))
+        } else {
+            ("disarmed", String::from("DISARMED"))
+        }
+    } else if let Some(g_deg) = inp.gimbal_toast {
+        ("neutral", format!("{g_deg}°"))
     } else if flags & FLAG_TURTLE != 0 {
         ("warn", String::from("Turtle mode active"))
-    } else if let Some(reason) = arm_reason {
-        ("warn", reason)
+    } else if let Some(reason) = arm_reason.as_ref() {
+        ("warn", reason.clone())
     } else if batt_state == 1 {
         ("warn", String::from("Low aircraft battery. Return to home in time"))
     } else if hd_level == 1 || rc_level == 1 {
@@ -267,10 +307,24 @@ pub fn dji_text(inp: DjiOsdInput<'_>) -> (String, String, String) {
     } else {
         ("", String::new())
     };
-    let alerts = if sev.is_empty() {
+    let info = if (flags & FLAG_ARMED == 0)
+        && inp.rc_connected
+        && !inp.rc_needs_setup
+        && arm_reason.is_none()
+        && sev != "crit"
+    {
+        if inp.arm_bound {
+            format!("Ready: Press Arm button to take off ({} > RADIO > CONTROL)", hotkeys[4])
+        } else {
+            format!("Bind Arm switch in {} > RADIO > CONTROL to take off", hotkeys[4])
+        }
+    } else {
+        String::new()
+    };
+    let alerts = if info.is_empty() && sev.is_empty() {
         String::new()
     } else {
-        format!("\t{sev}\t{msg}")
+        format!("{info}\t{sev}\t{msg}")
     };
 
     (String::from("dji"), payload, alerts)
@@ -278,7 +332,7 @@ pub fn dji_text(inp: DjiOsdInput<'_>) -> (String, String, String) {
 
 /// Turns raw Betaflight arming-disable flags (e.g. "THROTTLE CMS ARM_SWITCH") into a single
 /// plain-English DJI-style pilot prompt. Ignores internal "CMS" noise when no real blocker exists.
-fn format_arming_reason(raw: &str) -> Option<String> {
+fn format_arming_reason(raw: &str, hotkeys: [&str; 5]) -> Option<String> {
     let mut has_rxloss = false;
     let mut has_throttle = false;
     let mut has_angle = false;
@@ -308,15 +362,13 @@ fn format_arming_reason(raw: &str) -> Option<String> {
     if has_rxloss {
         Some(String::from("No RC signal. Check controller connection"))
     } else if has_throttle {
-        Some(String::from("Lower throttle stick to zero to arm"))
-    } else if has_angle {
-        Some(String::from("Aircraft tilted. Place on level ground to arm"))
+        Some(format!("Lower throttle & press Arm to take off\n({} > RADIO > CONTROL)", hotkeys[4]))
+    } else if has_angle || has_crash {
+        Some(format!("Upside down - Press {} to flip upright, or hold {} for fresh drone", hotkeys[1], hotkeys[0]))
     } else if has_arm_switch {
         Some(String::from("Toggle arm switch off, then arm again"))
     } else if has_prearm {
         Some(String::from("Hold pre-arm switch to arm"))
-    } else if has_crash {
-        Some(String::from("Aircraft flipped. Press F3 to flip upright"))
     } else if has_batt {
         Some(String::from("Battery too low to arm"))
     } else if has_calib {

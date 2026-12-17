@@ -216,6 +216,8 @@ pub struct RawRadio {
     pub raw_axes: [f32; 8],
     pub deadzone: f32,
     pub radio_only: bool,
+    pub airmode: bool,
+    pub wheel_seq: i16,
     pub stick_axes: [i32; 4],
     pub aux_kind: [i32; 6],
     pub aux_index: [i32; 6],
@@ -259,6 +261,7 @@ pub struct DjiTelemetry {
     pub speed_kmh: f32,
     pub position: [f32; 3],
     pub velocity: [f32; 3],
+    pub rotation: [f32; 4],
 }
 
 /// One coherent snapshot for the recorded aircraft. No member participates
@@ -832,6 +835,7 @@ impl Bridge {
                 speed_kmh: read_volatile(addr_of!(self.speed_kmh)),
                 position: read_volatile(addr_of!(self.position)),
                 velocity: read_volatile(addr_of!(self.velocity)),
+                rotation: read_volatile(addr_of!(self.rotation)),
             }
         }
     }
@@ -937,6 +941,7 @@ impl Bridge {
 
     pub fn raw_radio(&self) -> RawRadio {
         unsafe {
+            let ro = read_volatile(addr_of!(self.radio_only));
             RawRadio {
                 axis_count: read_volatile(addr_of!(self.raw_axis_count)),
                 button_count: read_volatile(addr_of!(self.raw_button_count)),
@@ -944,7 +949,9 @@ impl Bridge {
                 complete: read_volatile(addr_of!(self.radio_complete)) != 0,
                 raw_axes: read_volatile(addr_of!(self.raw_axes)),
                 deadzone: read_volatile(addr_of!(self.stick_deadzone)),
-                radio_only: read_volatile(addr_of!(self.radio_only)) != 0,
+                radio_only: (ro & 1) != 0,
+                airmode: (ro & 2) != 0,
+                wheel_seq: (ro >> 16) as u16 as i16,
                 stick_axes: read_volatile(addr_of!(self.stick_axes)),
                 aux_kind: read_volatile(addr_of!(self.aux_kind)),
                 aux_index: read_volatile(addr_of!(self.aux_index)),

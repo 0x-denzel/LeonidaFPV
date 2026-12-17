@@ -181,6 +181,7 @@ class DjiOsd extends Sprite {
 		t.visible = true;
 		t.alpha = alpha;
 		var fmt = new TextFormat(font, sz, color);
+		if (t.multiline) fmt.leading = -Math.round(sz * 0.34);
 		t.defaultTextFormat = fmt;
 		t.text = txt;
 		t.setTextFormat(fmt);
@@ -443,59 +444,93 @@ class DjiOsd extends Sprite {
 	}
 
 	function drawPrompts(g:Graphics, rightEdge:Float, botEdge:Float) {
-		var cardW = s(564);
+		var cardW = s(640);
 		var cardX = rightEdge - s(128) - cardW;
 		var curBottom = botEdge - s(132);
-		var gap = s(12);
+		var gap = s(10);
 		var rad = s(8);
 
 		if (statusSev != "" && statusText != "") {
 			var isCrit = (statusSev == "crit");
-			var col = COL_WHITE;
-			var bgCol = isCrit ? COL_RED : COL_CARD_DARK;
-			var bgAlp = isCrit ? 0.94 : 0.88;
+			var isOk = (statusSev == "ok");
+			var isDisarmed = (statusSev == "disarmed");
+			var isNeutral = (statusSev == "neutral");
+			var isInfo = (statusSev == "info");
+			var col = isOk ? 0xD1FAE5 : (isDisarmed ? 0xFEF08A : COL_WHITE);
+			var bgCol = isCrit ? COL_RED : (isOk ? 0x10281A : (isDisarmed ? 0x2E2206 : COL_CARD_DARK));
+			var bgAlp = isCrit ? 0.94 : (isNeutral ? 0.82 : 0.90);
+			var borderCol = isCrit ? 0xFF8A8E : (isOk ? 0x34D399 : (isDisarmed ? 0xFBBF24 : (isNeutral ? 0xFFFFFF : (isInfo ? 0x22D3EE : COL_ORANGE))));
+			var barCol = isCrit ? COL_WHITE : (isOk ? 0x34D399 : (isDisarmed ? 0xFBBF24 : (isNeutral ? COL_WHITE : (isInfo ? 0x22D3EE : COL_ORANGE))));
 
-			var padX = s(20);
-			var padY = s(14);
+			var padX = isNeutral ? s(14) : s(20);
+			var padY = isNeutral ? s(10) : s(12);
 			var barW = s(6);
-			var innerGap = s(16);
-			tfPromptStatus.width = cardW - padX * 2 - barW - innerGap;
-			setText(tfPromptStatus, statusText, fOs, s(22), col, 0.98);
+			var innerGap = isNeutral ? s(10) : s(14);
+			var compactPill = isOk || isDisarmed || isNeutral;
+			tfPromptStatus.wordWrap = false;
+			setText(tfPromptStatus, statusText, fOs, s(21), col, 0.98);
+			var minW = isNeutral ? s(60) : (compactPill ? s(72) : s(260));
+			var needW = tfPromptStatus.textWidth + padX * 2 + barW + innerGap + (isNeutral ? s(0) : (compactPill ? s(2) : s(12)));
+			var curW = Math.min(cardW, Math.max(minW, needW));
+			if (!compactPill && needW > cardW) {
+				tfPromptStatus.wordWrap = true;
+				tfPromptStatus.width = curW - padX * 2 - barW - innerGap;
+				setText(tfPromptStatus, statusText, fOs, s(21), col, 0.98);
+			}
+			var curX = rightEdge - s(128) - curW;
 
-			var contentH = Math.max(s(30), tfPromptStatus.textHeight + s(4));
+			var contentH = Math.max(s(28), tfPromptStatus.textHeight + s(4));
 			var cardH = padY * 2 + contentH;
 			var cardY = curBottom - cardH;
 
-			g.lineStyle(s(1.2), isCrit ? 0xFF8A8E : COL_ORANGE, 0.45);
+			g.lineStyle(s(1.2), borderCol, 0.55);
 			g.beginFill(bgCol, bgAlp);
-			g.drawRoundRect(cardX, cardY, cardW, cardH, rad);
+			g.drawRoundRect(curX, cardY, curW, cardH, rad);
 			g.endFill();
 			g.lineStyle();
 
-			var barCol = isCrit ? COL_WHITE : COL_ORANGE;
-			var barH = Math.min(s(30), contentH);
+			var barH = Math.min(s(28), contentH);
 			g.beginFill(barCol, 1.0);
-			g.drawRoundRect(cardX + padX, cardY + (cardH - barH) * 0.5, barW, barH, s(3));
+			g.drawRoundRect(curX + padX, cardY + (cardH - barH) * 0.5, barW, barH, s(3));
 			g.endFill();
 
-			tfPromptStatus.x = cardX + padX + barW + innerGap;
+			tfPromptStatus.x = curX + padX + barW + innerGap;
 			tfPromptStatus.y = cardY + (cardH - tfPromptStatus.textHeight) * 0.48;
 			curBottom = cardY - gap;
 		}
 
 		if (infoText != "") {
-			var padX = s(24);
-			var padY = s(20);
-			tfPromptInfo.width = cardW - padX * 2;
-			setText(tfPromptInfo, infoText, fOs, s(21.5), COL_WHITE, 0.94);
-			var cardH = padY * 2 + tfPromptInfo.textHeight + s(4);
+			var padX = s(20);
+			var padY = s(12);
+			var barW = s(5);
+			var innerGap = s(14);
+			tfPromptInfo.wordWrap = false;
+			setText(tfPromptInfo, infoText, fOs, s(19.5), COL_WHITE, 0.94);
+			var maxInfoW = s(760);
+			var needInfoW = tfPromptInfo.textWidth + padX * 2 + barW + innerGap + s(12);
+			var curInfoW = Math.min(maxInfoW, Math.max(s(420), needInfoW));
+			if (needInfoW > maxInfoW) {
+				tfPromptInfo.wordWrap = true;
+				tfPromptInfo.width = curInfoW - padX * 2 - barW - innerGap;
+				setText(tfPromptInfo, infoText, fOs, s(19.5), COL_WHITE, 0.94);
+			}
+			var curInfoX = rightEdge - s(128) - curInfoW;
+			var contentH = Math.max(s(26), tfPromptInfo.textHeight + s(4));
+			var cardH = padY * 2 + contentH;
 			var cardY = curBottom - cardH;
 
-			g.beginFill(COL_CARD_DARK, 0.92);
-			g.drawRoundRect(cardX, cardY, cardW, cardH, rad);
+			g.lineStyle(s(1.0), 0x22D3EE, 0.35);
+			g.beginFill(COL_CARD_DARK, 0.90);
+			g.drawRoundRect(curInfoX, cardY, curInfoW, cardH, rad);
+			g.endFill();
+			g.lineStyle();
+
+			var barH = Math.min(s(26), contentH);
+			g.beginFill(0x22D3EE, 0.9);
+			g.drawRoundRect(curInfoX + padX, cardY + (cardH - barH) * 0.5, barW, barH, s(3));
 			g.endFill();
 
-			tfPromptInfo.x = cardX + padX;
+			tfPromptInfo.x = curInfoX + padX + barW + innerGap;
 			tfPromptInfo.y = cardY + (cardH - tfPromptInfo.textHeight) * 0.48;
 		}
 	}
@@ -580,11 +615,11 @@ class DjiOsd extends Sprite {
 			var arcsCol = gnssCount < 6 ? COL_GNSS_DARK_RED : gnssCol;
 
 			setText(tfGnss, Std.string(gnssCount), fEbi, s(20), gnssCol);
-			var padR = Math.max(s(24), tfGnss.textWidth + s(4));
+			var padR = s(38);
 			var gnssLeft = rX - (antW + padR);
 			DjiIcons.draw(g, DjiIcons.ANT_DISH, gnssLeft, cy - antH * 0.5, antW / 86.0, gnssCol, 1.0);
 			DjiIcons.draw(g, DjiIcons.ANT_ARCS, gnssLeft, cy - antH * 0.5, antW / 86.0, arcsCol, 1.0);
-			tfGnss.x = rX - tfGnss.textWidth - s(2);
+			tfGnss.x = gnssLeft + antW + s(2);
 			tfGnss.y = cy - antH * 0.5 - s(4);
 			rX = gnssLeft - gap;
 

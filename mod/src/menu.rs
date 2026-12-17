@@ -16,6 +16,8 @@ const VK_BACK: i32 = 0x08;
 const VK_TAB: i32 = 0x09;
 const VK_RETURN: i32 = 0x0D;
 const VK_SHIFT: i32 = 0x10;
+const VK_CONTROL: i32 = 0x11;
+const VK_ESCAPE: i32 = 0x1B;
 const VK_SPACE: i32 = 0x20;
 const VK_PRIOR: i32 = 0x21; // Page Up
 const VK_NEXT: i32 = 0x22; // Page Down
@@ -30,26 +32,16 @@ const VK_D: i32 = 0x44;
 const VK_E: i32 = 0x45;
 const VK_Q: i32 = 0x51;
 const VK_S: i32 = 0x53;
+const VK_V: i32 = 0x56;
 const VK_W: i32 = 0x57;
 const VK_F12: i32 = 0x7B;
+const VK_OEM_MINUS: i32 = 0xBD;
 const VK_OEM_4: i32 = 0xDB; // '[' previous Radio submenu
 const VK_OEM_6: i32 = 0xDD; // ']' next Radio submenu
 
-// Controller navigation inputs (enabled while FLY_BLOCKED + menu::BLOCKED suppress character & weapons).
-const FRONTEND_UP: Control = Control::named("INPUT_FRONTEND_UP");
-const FRONTEND_DOWN: Control = Control::named("INPUT_FRONTEND_DOWN");
-const FRONTEND_LEFT: Control = Control::named("INPUT_FRONTEND_LEFT");
-const FRONTEND_RIGHT: Control = Control::named("INPUT_FRONTEND_RIGHT");
-const FRONTEND_ACCEPT: Control = Control::named("INPUT_FRONTEND_ACCEPT");
-const FRONTEND_CANCEL: Control = Control::named("INPUT_FRONTEND_CANCEL");
-const FRONTEND_LB: Control = Control::named("INPUT_FRONTEND_LB");
-const FRONTEND_RB: Control = Control::named("INPUT_FRONTEND_RB");
-const SCRIPT_LB: Control = Control::named("INPUT_SCRIPT_LB");
-const SCRIPT_RB: Control = Control::named("INPUT_SCRIPT_RB");
-
 /// Controls suppressed while the menu is open (or right after Esc/B closes it) so 1-6, Q/E,
 /// Space, F, Backspace, mouse look and D-Pad/bumpers don't move the player or spin the camera.
-pub const BLOCKED: [Control; 36] = [
+pub const BLOCKED: [Control; 37] = [
     controls::PHONE,
     controls::LOOK_LR,
     controls::LOOK_UD,
@@ -86,6 +78,7 @@ pub const BLOCKED: [Control; 36] = [
     Control::named("INPUT_SELECT_WEAPON_AUTO_RIFLE"),
     Control::named("INPUT_SELECT_WEAPON_SNIPER"),
     controls::FRONTEND_PAUSE,
+    Control::named("INPUT_FRONTEND_PAUSE_ALTERNATE"),
 ];
 
 const HOLD_DELAY_MS: u64 = 320;
@@ -226,11 +219,16 @@ pub struct View {
     pub footer: String,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum MenuAction {
     StartFlight,
     OpenF4,
     OpenGimbalSetup,
+    ToggleSpot,
+    RemoveSpot(usize),
+    RenameSpot(usize),
+    RenameSpotTo(usize, String),
+    TeleportSpot(usize),
 }
 
 #[inline]
@@ -298,8 +296,10 @@ enum RowTarget {
     DirectionRadar,
     PlayerMarker,
     TricksCounter,
+    ToggleSpot,
     OpenF4,
     OpenGimbalSetup,
+    PasteRatesFocus,
     // Tab 4 (Radio) targets
     CalStart,
     CalBack,
@@ -324,9 +324,13 @@ enum RowTarget {
     StickModeSelect,
     DeadzoneStep,
     RadioStatusInfo,
+    // Hotkeys submenu targets
+    OpenHotkeys,
+    HotkeyBind(usize),
     // About view targets
     LangStep,
     AboutNoop,
+    AboutOpenUrl(i32),
     AboutBack,
 }
 
@@ -481,6 +485,238 @@ struct LiftoffCal {
 
 const CAL_SETTLE_MS: u64 = 650;
 
+const HOTKEYS_FILE: &str = "hotkeys.txt";
+// [Fly/Park, Flip/Spot, Outside/LOS, RTH, Mod Menu]
+const HOTKEYS_FKEYS: [i32; 5] = [0x71, 0x72, 0x70, 0x52, 0x7B]; // F2, F3, F1, R, F12
+const HOTKEYS_NUMBERS: [i32; 5] = [0x31, 0x33, 0x34, 0x35, 0x32]; // 1, 3, 4, 5, 2 (top-row QWERTY)
+
+struct Hotkeys {
+    loaded: bool,
+    preset: u8, // 0=F-Keys, 1=Numbers, 2=Custom
+    keys: [i32; 5],
+}
+
+impl Hotkeys {
+    const fn new() -> Self {
+        Self {
+            loaded: false,
+            preset: 0,
+            keys: HOTKEYS_FKEYS,
+        }
+    }
+
+    fn sync_preset(&mut self) {
+        self.preset = if self.keys == HOTKEYS_FKEYS {
+            0
+        } else if self.keys == HOTKEYS_NUMBERS {
+            1
+        } else {
+            2
+        };
+    }
+
+    fn preset_label(&self) -> &'static str {
+        preset_label_for(&self.keys)
+    }
+
+    fn is_default_fkeys(&self) -> bool {
+        self.keys == HOTKEYS_FKEYS
+    }
+
+    fn ensure_loaded(&mut self) {
+        if self.loaded {
+            return;
+        }
+        self.loaded = true;
+        let path = zrox_rt::sys::WidePath::join(&[&zrox_rt::sys::exe_dir()], HOTKEYS_FILE);
+        let Some(bytes) = zrox_rt::sys::read_file(&path, 2048) else {
+            return;
+        };
+        let Ok(text) = core::str::from_utf8(&bytes) else {
+            return;
+        };
+        let mut parsed = self.keys;
+        let mut preset_hint: Option<&str> = None;
+        for raw in text.lines() {
+            let line = raw.trim();
+            if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+                continue;
+            }
+            if let Some((k, v)) = line.split_once('=') {
+                let key = k.trim();
+                let val = v.trim();
+                if key.eq_ignore_ascii_case("preset") {
+                    preset_hint = Some(val);
+                } else if key.eq_ignore_ascii_case("fly") {
+                    if let Some(vk) = parse_vk(val) { parsed[0] = vk; }
+                } else if key.eq_ignore_ascii_case("flip") {
+                    if let Some(vk) = parse_vk(val) { parsed[1] = vk; }
+                } else if key.eq_ignore_ascii_case("view") {
+                    if let Some(vk) = parse_vk(val) { parsed[2] = vk; }
+                } else if key.eq_ignore_ascii_case("rth") {
+                    if let Some(vk) = parse_vk(val) { parsed[3] = vk; }
+                } else if key.eq_ignore_ascii_case("menu") {
+                    if let Some(vk) = parse_vk(val) { parsed[4] = vk; }
+                }
+            }
+        }
+        if parsed == self.keys {
+            if let Some(p) = preset_hint {
+                if p.eq_ignore_ascii_case("numbers") || p.eq_ignore_ascii_case("numpad") {
+                    parsed = HOTKEYS_NUMBERS;
+                }
+            }
+        }
+        self.keys = parsed;
+        self.sync_preset();
+    }
+
+    fn save(&self) {
+        let path = zrox_rt::sys::WidePath::join(&[&zrox_rt::sys::exe_dir()], HOTKEYS_FILE);
+        let body = format!(
+            "# LeonidaFPV quick-action hotkeys\npreset={}\nfly={}\nflip={}\nview={}\nrth={}\nmenu={}\n",
+            self.preset_label(),
+            vk_name(self.keys[0]),
+            vk_name(self.keys[1]),
+            vk_name(self.keys[2]),
+            vk_name(self.keys[3]),
+            vk_name(self.keys[4]),
+        );
+        let _ = zrox_rt::sys::write_file_atomic(&path, body.as_bytes());
+    }
+}
+
+fn is_locked_nav_vk(vk: i32) -> bool {
+    matches!(
+        vk,
+        0x09 | 0x0D | 0x20 | 0x21 | 0x22 | 0x25..=0x28 | 0x2E | 0x41 | 0x44 | 0x45 | 0x51
+            | 0x53 | 0x57 | 0xDB | 0xDD
+    )
+}
+
+fn is_bindable_vk(vk: i32) -> bool {
+    // Lock menu navigation, directional (W/A/S/D/Arrows), tab-switch (Q/E/Tab/PgUp/PgDn/[/]),
+    // Space, Enter, Esc, and Delete keys out of quick-action hotkey binding so they never conflict.
+    if vk == 0x1B || is_locked_nav_vk(vk) {
+        return false;
+    }
+    matches!(
+        vk,
+        0x23 | 0x24 | 0x2D | 0x30..=0x39 | 0x41..=0x5A | 0x60..=0x6B | 0x6D..=0x87
+            | 0xBA..=0xC0 | 0xDC | 0xDE
+    )
+}
+
+pub(crate) fn preset_label_for(keys: &[i32; 5]) -> &'static str {
+    if *keys == HOTKEYS_FKEYS {
+        "F-Keys"
+    } else if *keys == HOTKEYS_NUMBERS {
+        "Numbers"
+    } else {
+        "Custom"
+    }
+}
+
+fn vk_name(vk: i32) -> String {
+    match vk {
+        0x09 => "Tab".into(),
+        0x20 => "Space".into(),
+        0x21 => "PgUp".into(),
+        0x22 => "PgDn".into(),
+        0x23 => "End".into(),
+        0x24 => "Home".into(),
+        0x25 => "Left".into(),
+        0x26 => "Up".into(),
+        0x27 => "Right".into(),
+        0x28 => "Down".into(),
+        0x2D => "Ins".into(),
+        0x2E => "Del".into(),
+        0x30..=0x39 => format!("{}", (vk - 0x30) as u8),
+        0x41..=0x5A => format!("{}", (vk as u8) as char),
+        0x60..=0x69 => format!("Num {}", vk - 0x60),
+        0x6A => "Num *".into(),
+        0x6B => "Num +".into(),
+        0x6D => "Num -".into(),
+        0x6E => "Num .".into(),
+        0x6F => "Num /".into(),
+        0x70..=0x87 => format!("F{}", vk - 0x70 + 1),
+        0xBA => ";".into(),
+        0xBB => "=".into(),
+        0xBC => ",".into(),
+        0xBD => "-".into(),
+        0xBE => ".".into(),
+        0xBF => "/".into(),
+        0xC0 => "`".into(),
+        0xDB => "[".into(),
+        0xDC => "\\".into(),
+        0xDD => "]".into(),
+        0xDE => "'".into(),
+        _ => format!("0x{:02X}", vk),
+    }
+}
+
+fn parse_vk(s: &str) -> Option<i32> {
+    let t = s.trim();
+    if t.is_empty() {
+        return None;
+    }
+    if let Some(hex) = t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")) {
+        return i32::from_str_radix(hex, 16).ok().filter(|&v| is_bindable_vk(v));
+    }
+    let up = t.to_ascii_uppercase();
+    match up.as_str() {
+        "TAB" => return Some(0x09),
+        "SPACE" => return Some(0x20),
+        "PGUP" | "PAGEUP" => return Some(0x21),
+        "PGDN" | "PAGEDOWN" => return Some(0x22),
+        "END" => return Some(0x23),
+        "HOME" => return Some(0x24),
+        "LEFT" => return Some(0x25),
+        "UP" => return Some(0x26),
+        "RIGHT" => return Some(0x27),
+        "DOWN" => return Some(0x28),
+        "INS" | "INSERT" => return Some(0x2D),
+        "DEL" | "DELETE" => return Some(0x2E),
+        "NUM *" | "NUM*" => return Some(0x6A),
+        "NUM +" | "NUM+" => return Some(0x6B),
+        "NUM -" | "NUM-" => return Some(0x6D),
+        "NUM ." | "NUM." => return Some(0x6E),
+        "NUM /" | "NUM/" => return Some(0x6F),
+        ";" => return Some(0xBA),
+        "=" => return Some(0xBB),
+        "," => return Some(0xBC),
+        "-" => return Some(0xBD),
+        "." => return Some(0xBE),
+        "/" => return Some(0xBF),
+        "`" => return Some(0xC0),
+        "[" => return Some(0xDB),
+        "\\" => return Some(0xDC),
+        "]" => return Some(0xDD),
+        "'" => return Some(0xDE),
+        _ => {}
+    }
+    if let Some(n) = up.strip_prefix('F').and_then(|r| r.parse::<i32>().ok()) {
+        if (1..=24).contains(&n) {
+            return Some(0x70 + n - 1);
+        }
+    }
+    if let Some(rest) = up.strip_prefix("NUM").map(|r| r.trim()) {
+        if let Ok(n) = rest.parse::<i32>() {
+            if (0..=9).contains(&n) {
+                return Some(0x60 + n);
+            }
+        }
+    }
+    let bytes = up.as_bytes();
+    if bytes.len() == 1 {
+        let b = bytes[0];
+        if b.is_ascii_digit() || b.is_ascii_uppercase() {
+            return Some(b as i32);
+        }
+    }
+    None
+}
+
 fn ceil_secs(remaining_ms: u64) -> i32 {
     (((remaining_ms + 999) / 1000).max(1)) as i32
 }
@@ -545,9 +781,16 @@ impl LiftoffCal {
         self.center_alert = false;
         self.base = rr.raw_axes;
         self.claimed = [false; 8];
-        for &a in self.phys_axis.iter().chain(rr.stick_axes.iter()) {
+        for &a in self.phys_axis.iter() {
             if (0..8).contains(&a) {
                 self.claimed[a as usize] = true;
+            }
+        }
+        if self.gimbal_only {
+            for &a in rr.stick_axes.iter() {
+                if (0..8).contains(&a) {
+                    self.claimed[a as usize] = true;
+                }
             }
         }
         self.status_hint = Self::default_hint(12).into();
@@ -925,7 +1168,7 @@ impl LiftoffCal {
                         best_ax = i as i32;
                     }
                 }
-                if best_ax >= 0 && best_d > 0.30 {
+                if best_ax >= 0 && best_d > 0.18 {
                     let ui = best_ax as usize;
                     let v = rr.raw_axes[ui];
                     if self.gimbal_axis != best_ax || self.gimbal_auto_ms == 0 {
@@ -1071,7 +1314,7 @@ impl LiftoffCal {
             7 => "Push your right stick all the way UP and hold for 5s",
             9 => "Push your right stick all the way RIGHT and hold for 5s",
             11 => "Pick the stick mode that matches your radio",
-            12 => "Turn your gimbal dial to bind it, or skip if you have none",
+            12 => "Turn dial and hold 2s · Scroll = DJI RC3 wheel, Slider = pot/slider",
             13 => "Review the mapping, then save",
             _ => "Start calibration to set up your radio step by step",
         }
@@ -1120,6 +1363,7 @@ pub struct Menu {
     radio_sub: usize,
     radio_sel: [usize; 4],
     scroll_top: usize,
+    list_hovered: bool,
     input_dev: &'static str, // "kb" | "xbox" | "ps"
     auto_cal_prompted: bool,
     toggle_was: bool,
@@ -1149,6 +1393,36 @@ pub struct Menu {
     aux_wait: Option<AuxListen>,
     sounds: SoundBank,
     pending_action: Option<MenuAction>,
+    spot_edit: Option<(usize, String)>,
+    spot_key_was: [bool; 42],
+    spot_hover: i32,
+    spot_click_id: i32,
+    spot_click_until: u64,
+    chev_hover_slot: i32,
+    chev_hover_dir: i32,
+    about_hover: i32,
+    rates_clip: String,
+    rates_clip_valid: usize,
+    rates_board_hover: i32,
+    rates_feedback: String,
+    rates_feedback_kind: u8, // 0 info/idle, 1 ok (green), 2 err (red)
+    rates_apply_until: u64,
+    rates_editing: bool,
+    rates_key_was: [bool; 45],
+    ctrl_v_was: bool,
+    edit_back_rep: RepeatKey,
+    edit_del_rep: RepeatKey,
+    hotkeys: Hotkeys,
+    hotkeys_draft: [i32; 5],
+    hotkeys_draft_init: bool,
+    hotkeys_dirty: bool,
+    hotkeys_hover: i32,
+    hotkeys_saved_until: u64,
+    hotkey_locked_until: u64,
+    hotkey_nav_suppress_until: u64,
+    hotkey_wait: Option<usize>,
+    hotkey_listen_was: [bool; 256],
+    last_wheel_seq: i16,
     target_preset: Option<&'static str>,
     target_steps: u8,
     values: Vec<i32>,
@@ -1166,6 +1440,7 @@ impl Menu {
             radio_sub: 0,
             radio_sel: [0; 4],
             scroll_top: 0,
+            list_hovered: false,
             input_dev: "kb",
             auto_cal_prompted: false,
             toggle_was: false,
@@ -1195,6 +1470,36 @@ impl Menu {
             aux_wait: None,
             sounds: SoundBank::new(),
             pending_action: None,
+            spot_edit: None,
+            spot_key_was: [false; 42],
+            spot_hover: 0,
+            spot_click_id: 0,
+            spot_click_until: 0,
+            chev_hover_slot: -1,
+            chev_hover_dir: 0,
+            about_hover: 0,
+            rates_clip: String::new(),
+            rates_clip_valid: 0,
+            rates_board_hover: 0,
+            rates_feedback: String::new(),
+            rates_feedback_kind: 0,
+            rates_apply_until: 0,
+            rates_editing: false,
+            rates_key_was: [false; 45],
+            ctrl_v_was: false,
+            edit_back_rep: RepeatKey::new(),
+            edit_del_rep: RepeatKey::new(),
+            hotkeys: Hotkeys::new(),
+            hotkeys_draft: HOTKEYS_FKEYS,
+            hotkeys_draft_init: false,
+            hotkeys_dirty: false,
+            hotkeys_hover: 0,
+            hotkeys_saved_until: 0,
+            hotkey_locked_until: 0,
+            hotkey_nav_suppress_until: 0,
+            hotkey_wait: None,
+            hotkey_listen_was: [false; 256],
+            last_wheel_seq: 0,
             target_preset: None,
             target_steps: 0,
             values: Vec::new(),
@@ -1207,6 +1512,30 @@ impl Menu {
         if self.about_open { 5 } else { self.tab.min(4) }
     }
 
+    fn discard_hotkeys_draft(&mut self) {
+        self.hotkeys_draft = self.hotkeys.keys;
+        self.hotkeys_dirty = false;
+        self.hotkey_wait = None;
+        self.hotkey_locked_until = 0;
+    }
+
+    fn commit_hotkeys(&mut self, keys: [i32; 5], now: u64) {
+        // Flush any stale bit-0 GetAsyncKeyState edges before activating the new Mod Menu key,
+        // otherwise switching hk_menu could immediately close the menu on the next tick.
+        let _ = vk_edge(keys[4]);
+        let _ = vk_edge(VK_1 + 1);
+        let _ = vk_edge(VK_F12);
+        self.toggle_was = true;
+        self.hotkeys_draft = keys;
+        self.hotkeys.keys = keys;
+        self.hotkeys.sync_preset();
+        self.hotkeys.save();
+        self.hotkeys_dirty = false;
+        self.hotkey_wait = None;
+        self.hotkey_locked_until = 0;
+        self.hotkeys_saved_until = now.saturating_add(2000);
+    }
+
     fn stop_wizard(&mut self, bridge: Option<&Bridge>) {
         if self.cal.active() {
             self.cal.reset();
@@ -1215,10 +1544,12 @@ impl Menu {
             }
         }
         self.aux_wait = None;
+        self.discard_hotkeys_draft();
     }
 
     fn set_tab(&mut self, new_tab: usize, bridge: Option<&Bridge>) {
         self.about_open = false;
+        self.discard_hotkeys_draft();
         let nt = new_tab.min(4);
         if self.tab != nt {
             if self.tab == 4 {
@@ -1231,6 +1562,7 @@ impl Menu {
 
     fn set_radio_sub(&mut self, new_sub: usize, bridge: Option<&Bridge>) {
         let s = new_sub.min(3);
+        self.discard_hotkeys_draft();
         if self.radio_sub != s {
             self.radio_sel[self.radio_sub] = self.sel[4];
             if self.radio_sub == 0 {
@@ -1289,17 +1621,47 @@ impl Menu {
         self.open || self.close_guard > 0
     }
 
+    pub fn is_typing(&self) -> bool {
+        self.spot_edit.is_some() || self.rates_editing || self.hotkey_wait.is_some()
+    }
+
+    pub fn hotkeys(&mut self) -> [i32; 5] {
+        self.hotkeys.ensure_loaded();
+        self.hotkeys.keys
+    }
+
+    pub fn hotkey_is_default_fkeys(&self) -> bool {
+        self.hotkeys.preset == 0
+    }
+
+    pub fn hotkey_names(&mut self) -> [String; 5] {
+        self.hotkeys.ensure_loaded();
+        [
+            vk_name(self.hotkeys.keys[0]),
+            vk_name(self.hotkeys.keys[1]),
+            vk_name(self.hotkeys.keys[2]),
+            vk_name(self.hotkeys.keys[3]),
+            vk_name(self.hotkeys.keys[4]),
+        ]
+    }
+
     pub fn take_action(&mut self) -> Option<MenuAction> {
         self.pending_action.take()
     }
 
-    pub fn tick(&mut self, game: &Game<'_>, bridge: Option<&Bridge>, focused: bool) -> Option<View> {
-        let view = self.tick_inner(game, bridge, focused);
-        crate::menu_mouse::set_open(self.open, bridge);
+    pub fn tick(&mut self, game: &Game<'_>, bridge: Option<&Bridge>, focused: bool, paused: bool) -> Option<View> {
+        let view = self.tick_inner(game, bridge, focused, paused);
+        crate::menu_mouse::set_open(self.open && focused && !paused, bridge);
         view
     }
 
-    fn tick_inner(&mut self, game: &Game<'_>, bridge: Option<&Bridge>, focused: bool) -> Option<View> {
+    fn tick_inner(&mut self, game: &Game<'_>, bridge: Option<&Bridge>, focused: bool, paused: bool) -> Option<View> {
+        self.hotkeys.ensure_loaded();
+        if !self.hotkeys_draft_init {
+            self.hotkeys_draft = self.hotkeys.keys;
+            self.hotkeys_draft_init = true;
+            self.hotkeys_dirty = false;
+        }
         if let Some(b) = bridge {
             if let Some(rows) = b.menu_rows() {
                 self.values = rows.values;
@@ -1322,24 +1684,139 @@ impl Menu {
             self.close_guard -= 1;
         }
 
-        if !focused {
+        if paused {
             self.reset_edges();
-            if self.open {
-                self.open = false;
-                self.stop_wizard(bridge);
-            }
             return None;
         }
 
-        let (f12_h, f12_t) = vk_edge(VK_F12);
-        // F12 and '2' (top-row or Numpad) both open and close the Mod Menu.
-        let (k2_h, k2_t) = {
-            let (a_h, a_t) = vk_edge(VK_1 + 1);
-            let (n_h, n_t) = vk_edge(0x62);
-            (a_h || n_h, a_t || n_t)
+        if !focused {
+            self.reset_edges();
+            if !self.open {
+                return None;
+            }
+            // Keep the Scaleform menu rendered visually even if Windows focus leaves (e.g. Win / Win+Shift+S),
+            // without processing input or capturing the mouse cursor.
+            let rows = self.build_rows(bridge);
+            if !rows.is_empty() && self.sel[self.st()] >= rows.len() {
+                self.sel[self.st()] = rows.len() - 1;
+            }
+            let cur_sel = if rows.is_empty() {
+                -1
+            } else {
+                self.sel[self.st()].min(rows.len() - 1) as i32
+            };
+            let caption = if cur_sel >= 0 { rows[cur_sel as usize].caption } else { "" };
+            let payload = self.encode_payload(game, bridge, &rows);
+            return Some(View {
+                rows: payload,
+                selected: cur_sel,
+                footer: caption.to_string(),
+            });
+        }
+
+        if self.open && self.hotkey_wait.is_some() {
+            let slot = self.hotkey_wait.unwrap();
+            let now_hk = game.now_ms();
+            if self.about_open || self.tab != 4 || self.radio_sub != 3 || slot >= 5 {
+                self.hotkey_wait = None;
+                self.hotkey_locked_until = 0;
+            } else {
+                let esc_down = vk_edge(VK_ESCAPE).0;
+                if esc_down && !self.cancel_was {
+                    self.hotkey_wait = None;
+                    self.hotkey_locked_until = 0;
+                    self.cancel_was = true;
+                    self.hotkey_nav_suppress_until = now_hk.saturating_add(350);
+                    self.sounds.play(game, UiSound::Close);
+                } else {
+                    self.cancel_was = esc_down;
+                    if let Some(m) = crate::menu_mouse::poll(self.open, bridge) {
+                        if m.clicked {
+                            self.hotkey_wait = None;
+                            self.hotkey_locked_until = 0;
+                            self.hotkey_nav_suppress_until = now_hk.saturating_add(250);
+                            self.sounds.play(game, UiSound::Close);
+                            self.reset_edges();
+                        }
+                    }
+                    if self.hotkey_wait.is_some() {
+                        for vk in 0x08..=0xFE {
+                            let locked = is_locked_nav_vk(vk);
+                            if !locked && !is_bindable_vk(vk) {
+                                continue;
+                            }
+                            let down = vk_edge(vk).0;
+                            if down && !self.hotkey_listen_was[vk as usize] {
+                                if locked {
+                                    self.hotkey_listen_was[vk as usize] = true;
+                                    self.hotkey_locked_until = now_hk.saturating_add(1600);
+                                    self.hotkey_nav_suppress_until = now_hk.saturating_add(350);
+                                    self.sounds.play(game, UiSound::Close);
+                                    break;
+                                }
+                                let old = self.hotkeys_draft[slot];
+                                if let Some(other) = (0..5).find(|&i| i != slot && self.hotkeys_draft[i] == vk) {
+                                    self.hotkeys_draft[other] = old;
+                                }
+                                self.hotkeys_draft[slot] = vk;
+                                self.hotkeys_dirty = self.hotkeys_draft != self.hotkeys.keys;
+                                self.hotkeys_saved_until = 0;
+                                self.hotkey_wait = None;
+                                self.hotkey_locked_until = 0;
+                                self.hotkey_nav_suppress_until = now_hk.saturating_add(350);
+                                self.sounds.play(game, UiSound::Select);
+                                self.reset_edges();
+                                self.toggle_was = true;
+                                self.accept_was = true;
+                                self.cancel_was = true;
+                                break;
+                            }
+                            if !down {
+                                self.hotkey_listen_was[vk as usize] = false;
+                            }
+                        }
+                    }
+                }
+                let rows = self.build_rows(bridge);
+                let cur_sel = if rows.is_empty() { -1 } else { self.sel[self.st()].min(rows.len() - 1) as i32 };
+                let caption = if self.hotkey_wait.is_some() {
+                    if now_hk < self.hotkey_locked_until {
+                        "Cannot bind menu / directional keys — press another key (Esc cancels)"
+                    } else {
+                        "Press any key to bind this action (nav/WASD locked, duplicates swap, Esc cancels)"
+                    }
+                } else if cur_sel >= 0 {
+                    rows[cur_sel as usize].caption
+                } else {
+                    ""
+                };
+                let payload = self.encode_payload(game, bridge, &rows);
+                return Some(View {
+                    rows: payload,
+                    selected: cur_sel,
+                    footer: caption.to_string(),
+                });
+            }
+        }
+
+        let hk_menu = self.hotkeys.keys[4];
+        let (mk_h, mk_t) = if self.spot_edit.is_some() || self.rates_editing || self.aux_wait.is_some() {
+            (false, false)
+        } else {
+            vk_edge(hk_menu)
         };
-        let toggle_down = f12_h || k2_h;
-        let toggled = (toggle_down && !self.toggle_was) || (!toggle_down && !self.toggle_was && (f12_t || k2_t));
+        // In default F-Keys preset, top-row '2' also toggles the Mod Menu cleanly.
+        let (k2_h, k2_t) = if self.spot_edit.is_some()
+            || self.rates_editing
+            || self.aux_wait.is_some()
+            || !self.hotkeys.is_default_fkeys()
+        {
+            (false, false)
+        } else {
+            vk_edge(VK_1 + 1)
+        };
+        let toggle_down = mk_h || k2_h;
+        let toggled = (toggle_down && !self.toggle_was) || (!toggle_down && !self.toggle_was && (mk_t || k2_t));
         self.toggle_was = toggle_down;
 
         if toggled {
@@ -1349,8 +1826,12 @@ impl Menu {
                 if !self.auto_cal_prompted {
                     if let Some(b) = bridge {
                         let (rc_src, rc_needs_setup, _, _, _) = b.rc_live();
-                        let rc_conn = rc_src != 0;
                         let rr = b.raw_radio();
+                        let rc_conn = if rr.radio_only {
+                            rc_src == 1 || (rc_src == 4 && rr.axis_count > 0)
+                        } else {
+                            rc_src == 1 || rc_src == 2 || (rc_src == 4 && rr.axis_count > 0)
+                        };
                         if rc_conn && rc_needs_setup && rr.axis_count > 0 {
                             self.auto_cal_prompted = true;
                             self.about_open = false;
@@ -1376,11 +1857,184 @@ impl Menu {
         }
 
         let now = game.now_ms();
+        // Inline keyboard typing when renaming a Saved FPV spot.
+        if self.spot_edit.is_some() {
+            const TYPE_KEYS: [(i32, char); 40] = [
+                (VK_RETURN, '\n'),
+                (VK_ESCAPE, '\x1b'),
+                (VK_SPACE, ' '),
+                (VK_OEM_MINUS, '-'),
+                (0x30, '0'), (0x31, '1'), (0x32, '2'), (0x33, '3'), (0x34, '4'),
+                (0x35, '5'), (0x36, '6'), (0x37, '7'), (0x38, '8'), (0x39, '9'),
+                (0x41, 'A'), (0x42, 'B'), (0x43, 'C'), (0x44, 'D'), (0x45, 'E'),
+                (0x46, 'F'), (0x47, 'G'), (0x48, 'H'), (0x49, 'I'), (0x4A, 'J'),
+                (0x4B, 'K'), (0x4C, 'L'), (0x4D, 'M'), (0x4E, 'N'), (0x4F, 'O'),
+                (0x50, 'P'), (0x51, 'Q'), (0x52, 'R'), (0x53, 'S'), (0x54, 'T'),
+                (0x55, 'U'), (0x56, 'V'), (0x57, 'W'), (0x58, 'X'), (0x59, 'Y'),
+                (0x5A, 'Z'),
+            ];
+            let mut commit_edit = false;
+            let mut cancel_edit = false;
+            for (ki, &(vk, ch)) in TYPE_KEYS.iter().enumerate() {
+                let (h, t) = vk_edge(vk);
+                let fire = (h && !self.spot_key_was[ki]) || (!h && !self.spot_key_was[ki] && t);
+                self.spot_key_was[ki] = h;
+                if !fire {
+                    continue;
+                }
+                match ch {
+                    '\n' => {
+                        commit_edit = true;
+                        break;
+                    }
+                    '\x1b' => {
+                        cancel_edit = true;
+                        break;
+                    }
+                    c => {
+                        if let Some((_, ref mut buf)) = self.spot_edit {
+                            if buf.len() < 24 {
+                                buf.push(c);
+                                self.sounds.play(game, UiSound::Nav);
+                            }
+                        }
+                    }
+                }
+            }
+            if !commit_edit && !cancel_edit {
+                let back_down = vk_edge(VK_BACK).0 || vk_edge(VK_DELETE).0;
+                if self.edit_back_rep.poll(back_down, now) {
+                    if let Some((_, ref mut buf)) = self.spot_edit {
+                        if buf.pop().is_some() {
+                            self.sounds.play(game, UiSound::Step);
+                        }
+                    }
+                }
+            }
+            if commit_edit || cancel_edit {
+                if commit_edit {
+                    if let Some((idx, buf)) = self.spot_edit.take() {
+                        if !buf.trim().is_empty() {
+                            self.pending_action = Some(MenuAction::RenameSpotTo(idx, buf));
+                        }
+                        self.sounds.play(game, UiSound::Select);
+                    }
+                } else {
+                    self.spot_edit = None;
+                    self.sounds.play(game, UiSound::Close);
+                }
+                self.reset_edges();
+                self.cancel_was = true;
+                self.accept_was = true;
+                let rows = self.build_rows(bridge);
+                let cur_sel = if rows.is_empty() { -1 } else { self.sel[self.st()].min(rows.len() - 1) as i32 };
+                let caption = if cur_sel >= 0 { rows[cur_sel as usize].caption } else { "" };
+                let payload = self.encode_payload(game, bridge, &rows);
+                return Some(View {
+                    rows: payload,
+                    selected: cur_sel,
+                    footer: caption.to_string(),
+                });
+            } else {
+                // Only commit rename on clicking the Check icon (not on clicking the input box or elsewhere).
+                self.spot_hover = 0;
+                if let Some(m) = crate::menu_mouse::poll(self.open, bridge) {
+                    if let Some((edit_idx, _)) = self.spot_edit {
+                        let sy = 442.0 + (edit_idx as f32) * 72.0;
+                        let on_check = (1526.0..=1564.0).contains(&m.sx) && (sy + 8.0..=sy + 54.0).contains(&m.sy);
+                        if on_check {
+                            self.spot_hover = 10 + (edit_idx as i32) * 3 + 1;
+                        }
+                        if m.clicked && on_check {
+                            if let Some((idx, buf)) = self.spot_edit.take() {
+                                if !buf.trim().is_empty() {
+                                    self.pending_action = Some(MenuAction::RenameSpotTo(idx, buf));
+                                }
+                                self.sounds.play(game, UiSound::Select);
+                            }
+                            self.reset_edges();
+                        }
+                    }
+                }
+                let rows = self.build_rows(bridge);
+                let cur_sel = if rows.is_empty() { -1 } else { self.sel[self.st()].min(rows.len() - 1) as i32 };
+                let caption = "Type a new spot name — Enter or Check to save, Esc to cancel";
+                let payload = self.encode_payload(game, bridge, &rows);
+                return Some(View {
+                    rows: payload,
+                    selected: cur_sel,
+                    footer: caption.to_string(),
+                });
+            }
+        }
+        if self.rates_editing {
+            if self.about_open || self.tab != 4 || self.radio_sub != 3 {
+                self.rates_editing = false;
+            } else {
+                self.poll_rates_editor(game, now);
+                let ctrl_v_now = poll_vk(VK_CONTROL).0 && poll_vk(VK_V).0;
+                if ctrl_v_now && !self.ctrl_v_was {
+                    self.load_rates_from_clipboard();
+                    self.sounds.play(game, UiSound::Step);
+                }
+                self.ctrl_v_was = ctrl_v_now;
+                if let Some(m) = crate::menu_mouse::poll(self.open, bridge) {
+                    self.rates_board_hover = 0;
+                    if (758.0..=802.0).contains(&m.sy) {
+                        if (969.0..=1195.0).contains(&m.sx) {
+                            self.rates_board_hover = 1;
+                            if m.clicked {
+                                self.input_dev = "kb";
+                                self.load_rates_from_clipboard();
+                                self.sounds.play(game, UiSound::Step);
+                            }
+                        } else if (1207.0..=1465.0).contains(&m.sx) {
+                            self.rates_board_hover = 2;
+                            if m.clicked {
+                                self.input_dev = "kb";
+                                self.rates_editing = false;
+                                self.apply_pasted_rates(bridge, now);
+                                self.sounds.play(game, UiSound::Select);
+                            }
+                        } else if (1477.0..=1624.0).contains(&m.sx) {
+                            self.rates_board_hover = 3;
+                            if m.clicked {
+                                self.input_dev = "kb";
+                                self.rates_clip.clear();
+                                self.rates_clip_valid = 0;
+                                self.rates_feedback.clear();
+                                self.rates_feedback_kind = 0;
+                                self.rates_apply_until = 0;
+                                self.sounds.play(game, UiSound::Step);
+                            }
+                        }
+                    } else if m.clicked && !((969.0..=1624.0).contains(&m.sx) && (430.0..=682.0).contains(&m.sy)) {
+                        self.rates_editing = false;
+                        self.reset_edges();
+                    }
+                }
+                if self.rates_editing {
+                    let rows = self.build_rows(bridge);
+                    let cur_sel = if rows.is_empty() { -1 } else { self.sel[self.st()].min(rows.len() - 1) as i32 };
+                    let caption = "Editing Betaflight CLI rates — type or Ctrl+V to paste, Esc to finish";
+                    let payload = self.encode_payload(game, bridge, &rows);
+                    return Some(View {
+                        rows: payload,
+                        selected: cur_sel,
+                        footer: caption.to_string(),
+                    });
+                }
+            }
+        }
         if !self.about_open && self.tab == 4 && self.radio_sub == 0 && self.cal.active() {
             if let Some(b) = bridge {
                 let rr = b.raw_radio();
+                let prev_stage = self.cal.stage;
                 if self.cal.step(&rr, now) {
                     self.sounds.play(game, UiSound::Step);
+                }
+                if prev_stage != 11 && self.cal.stage == 11 {
+                    self.sel[4] = (self.cal.mode_preview.saturating_sub(1) as usize).min(3);
                 }
                 if self.cal.pending_commit {
                     self.cal.pending_commit = false;
@@ -1392,68 +2046,115 @@ impl Menu {
         if let Some(wait) = self.aux_wait.as_ref() {
             if now.saturating_sub(wait.started_ms) >= 6000 || self.about_open || self.tab != 4 || self.radio_sub != 2 {
                 self.aux_wait = None;
-            } else if let Some(b) = bridge {
-                let rr = b.raw_radio();
-                let pressed_bits = rr.raw_buttons & !wait.base_btns;
-                let mut bound_kind = 0i32;
-                let mut bound_idx = -1i32;
-                let mut bound_f = [0.0f32; 4];
-                let mut bound_flags = 0u32;
-                let max_b = rr.button_count.clamp(0, 32) as usize;
-                for i in 0..max_b {
-                    if ((pressed_bits >> i) & 1) != 0 {
-                        bound_kind = 2;
-                        bound_idx = i as i32;
-                        // Arm / Disarm button defaults to Hold (~0.8 s, like DJI RC3 Start/Stop);
-                        // other push buttons default to tap Toggle.
-                        bound_flags = if wait.aux_idx == 0 { 4 } else { 2 };
-                        bound_f = [1.0, -1.0, 0.0, 0.0];
-                        break;
+            } else {
+                let esc_down = vk_edge(VK_ESCAPE).0;
+                if esc_down && !self.cancel_was {
+                    self.aux_wait = None;
+                    self.cancel_was = true;
+                    self.hotkey_nav_suppress_until = now.saturating_add(350);
+                    self.sounds.play(game, UiSound::Close);
+                } else {
+                    self.cancel_was = esc_down;
+                    if let Some(m) = crate::menu_mouse::poll(self.open, bridge) {
+                        if m.clicked {
+                            self.aux_wait = None;
+                            self.hotkey_nav_suppress_until = now.saturating_add(250);
+                            self.sounds.play(game, UiSound::Close);
+                            self.reset_edges();
+                        }
                     }
-                }
-                if bound_kind == 0 {
-                    let max_a = rr.axis_count.clamp(0, 8) as usize;
-                    let mut best_d = 0.0f32;
-                    for i in 0..max_a {
-                        let d = (rr.raw_axes[i] - wait.base_axes[i]).abs();
-                        if d > 0.45 && d > best_d {
-                            best_d = d;
-                            bound_kind = 1;
-                            bound_idx = i as i32;
-                            bound_flags = 0; // switch hold by default
-                            bound_f = [rr.raw_axes[i], wait.base_axes[i], 0.0, 0.0];
+                    if let Some(wait) = self.aux_wait.as_ref() {
+                        if let Some(b) = bridge {
+                            let rr = b.raw_radio();
+                            let pressed_bits = rr.raw_buttons & !wait.base_btns;
+                            let mut bound_kind = 0i32;
+                            let mut bound_idx = -1i32;
+                            let mut bound_f = [0.0f32; 4];
+                            let mut bound_flags = 0u32;
+                            let max_b = rr.button_count.clamp(0, 32) as usize;
+                            for i in 0..max_b {
+                                if ((pressed_bits >> i) & 1) != 0 {
+                                    bound_kind = 2;
+                                    bound_idx = i as i32;
+                                    // Arm / Disarm button defaults to Hold (~0.8 s, like DJI RC3 Start/Stop);
+                                    // other push buttons default to tap Toggle.
+                                    bound_flags = if wait.aux_idx == 0 { 4 } else { 2 };
+                                    bound_f = [1.0, -1.0, 0.0, 0.0];
+                                    break;
+                                }
+                            }
+                            if bound_kind == 0 {
+                                let max_a = rr.axis_count.clamp(0, 8) as usize;
+                                let mut best_d = 0.0f32;
+                                for i in 0..max_a {
+                                    let d = (rr.raw_axes[i] - wait.base_axes[i]).abs();
+                                    if d > 0.45 && d > best_d {
+                                        best_d = d;
+                                        bound_kind = 1;
+                                        bound_idx = i as i32;
+                                        bound_flags = 0; // switch hold by default
+                                        bound_f = [rr.raw_axes[i], wait.base_axes[i], 0.0, 0.0];
+                                    }
+                                }
+                            }
+                            if bound_kind != 0 {
+                                let aux_idx = wait.aux_idx;
+                                self.aux_wait = None;
+                                self.hotkey_nav_suppress_until = now.saturating_add(350);
+                                self.reset_edges();
+                                self.toggle_was = true;
+                                self.accept_was = true;
+                                self.cancel_was = true;
+                                if aux_idx == 6 {
+                                    b.bind_rth(bound_kind, bound_idx, bound_flags);
+                                } else {
+                                    b.send_host_cmd_args(12, aux_idx as i32, bound_kind, bound_idx, bound_flags, bound_f);
+                                }
+                                self.sounds.play(game, UiSound::Select);
+                            }
                         }
                     }
                 }
-                if bound_kind != 0 {
-                    let aux_idx = wait.aux_idx;
-                    self.aux_wait = None;
-                    if aux_idx == 6 {
-                        b.bind_rth(bound_kind, bound_idx, bound_flags);
-                    } else {
-                        b.send_host_cmd_args(12, aux_idx as i32, bound_kind, bound_idx, bound_flags, bound_f);
-                    }
-                    self.sounds.play(game, UiSound::Select);
-                }
+                let rows = self.build_rows(bridge);
+                let cur_sel = if rows.is_empty() { -1 } else { self.sel[self.st()].min(rows.len() - 1) as i32 };
+                let caption = if self.aux_wait.is_some() {
+                    "Flip a switch or press a button on your controller (Esc or Click cancels)"
+                } else if cur_sel >= 0 {
+                    rows[cur_sel as usize].caption
+                } else {
+                    ""
+                };
+                let payload = self.encode_payload(game, bridge, &rows);
+                return Some(View {
+                    rows: payload,
+                    selected: cur_sel,
+                    footer: caption.to_string(),
+                });
             }
         }
-        let pad_allowed = now >= self.kb_suppress_pad_until;
+        let nav_kb_ready = now >= self.hotkey_nav_suppress_until;
+        let pad_allowed = nav_kb_ready && now >= self.kb_suppress_pad_until;
         let pad_btns = if pad_allowed { crate::pad_block::buttons() } else { 0 };
+        let (lx, ly) = if pad_allowed { crate::pad_block::left_stick() } else { (0.0, 0.0) };
+        if pad_allowed && (pad_btns != 0 || lx.abs() > 0.35 || ly.abs() > 0.35) {
+            self.input_dev = crate::pad_block::pad_family();
+        }
 
-        let (bk_h, bk_t) = vk_edge(VK_BACK);
-        let kb_cancel = bk_h;
-        if kb_cancel || bk_t {
+        let (esc_h, esc_t) = vk_edge(VK_ESCAPE);
+        let kb_cancel = esc_h;
+        let kb_cancel_tap = esc_t;
+        if kb_cancel || kb_cancel_tap {
             self.kb_suppress_pad_until = now + 250;
         }
         let pad_cancel = !kb_cancel
             && pad_allowed
-            && ((pad_btns & crate::pad_block::BTN_B) != 0 || controls::pressed(game, FRONTEND_CANCEL));
+            && ((pad_btns & crate::pad_block::BTN_B) != 0);
         let cancel_down = kb_cancel || pad_cancel;
-        let canceled = (cancel_down && !self.cancel_was) || (!cancel_down && !self.cancel_was && bk_t);
+        let canceled = (cancel_down && !self.cancel_was) || (!cancel_down && !self.cancel_was && kb_cancel_tap);
         self.cancel_was = cancel_down;
         if pad_cancel {
             self.input_dev = crate::pad_block::pad_family();
-        } else if kb_cancel || bk_t {
+        } else if kb_cancel || kb_cancel_tap {
             self.input_dev = "kb";
         }
         if canceled {
@@ -1463,18 +2164,19 @@ impl Menu {
             } else {
                 self.sounds.play(game, UiSound::Close);
                 self.open = false;
-                self.close_guard = 4;
+                self.close_guard = 8;
                 self.stop_wizard(bridge);
                 return None;
             }
         }
 
-        // Direct 1, 3, 4, 5 tab selection ('2' is reserved as Mod Menu toggle).
+        // Direct 1, 3, 4, 5 tab selection ('2' is reserved as Mod Menu toggle; skip any key bound to Mod Menu).
         for i in 0..5 {
-            if i == 1 {
+            let vk_tab = VK_1 + i as i32;
+            if i == 1 || vk_tab == hk_menu {
                 continue;
             }
-            let (down, tap) = vk_edge(VK_1 + i as i32);
+            let (down, tap) = if nav_kb_ready { vk_edge(vk_tab) } else { (false, false) };
             if (down && !self.num_was[i]) || (!down && !self.num_was[i] && tap) {
                 self.kb_suppress_pad_until = now + 250;
                 if self.about_open || self.tab != i {
@@ -1487,20 +2189,19 @@ impl Menu {
         }
 
         // Q/E, PageUp/PageDown, Tab/Shift+Tab, LB/RB tab stepping.
-        let (shift_h, _) = vk_edge(VK_SHIFT);
-        let (tab_h, tab_t) = vk_edge(VK_TAB);
-        let (q_h, q_t) = vk_edge(VK_Q);
-        let (pu_h, pu_t) = vk_edge(VK_PRIOR);
+        let (shift_h, _) = if nav_kb_ready { vk_edge(VK_SHIFT) } else { (false, false) };
+        let (tab_h, tab_t) = if nav_kb_ready { vk_edge(VK_TAB) } else { (false, false) };
+        let (q_h, q_t) = if nav_kb_ready { vk_edge(VK_Q) } else { (false, false) };
+        let (pu_h, pu_t) = if nav_kb_ready { vk_edge(VK_PRIOR) } else { (false, false) };
         let kb_prev = q_h || pu_h || (shift_h && tab_h);
         let prev_tap = q_t || pu_t || (shift_h && tab_t);
         if kb_prev || prev_tap {
             self.kb_suppress_pad_until = now + 250;
         }
         let pad_prev = !kb_prev
+            && nav_kb_ready
             && now >= self.kb_suppress_pad_until
-            && ((pad_btns & crate::pad_block::BTN_LB) != 0
-                || controls::pressed(game, FRONTEND_LB)
-                || controls::pressed(game, SCRIPT_LB));
+            && ((pad_btns & crate::pad_block::BTN_LB) != 0);
         let prev_down = kb_prev || pad_prev;
         if (prev_down && !self.tab_prev_was) || (!prev_down && !self.tab_prev_was && prev_tap) {
             let next_t = if self.about_open { self.tab } else { (self.tab + 4) % 5 };
@@ -1510,18 +2211,17 @@ impl Menu {
         }
         self.tab_prev_was = prev_down;
 
-        let (e_h, e_t) = vk_edge(VK_E);
-        let (pd_h, pd_t) = vk_edge(VK_NEXT);
+        let (e_h, e_t) = if nav_kb_ready { vk_edge(VK_E) } else { (false, false) };
+        let (pd_h, pd_t) = if nav_kb_ready { vk_edge(VK_NEXT) } else { (false, false) };
         let kb_next = e_h || pd_h || (!shift_h && tab_h);
         let next_tap = e_t || pd_t || (!shift_h && tab_t);
         if kb_next || next_tap {
             self.kb_suppress_pad_until = now + 250;
         }
         let pad_next = !kb_next
+            && nav_kb_ready
             && now >= self.kb_suppress_pad_until
-            && ((pad_btns & crate::pad_block::BTN_RB) != 0
-                || controls::pressed(game, FRONTEND_RB)
-                || controls::pressed(game, SCRIPT_RB));
+            && ((pad_btns & crate::pad_block::BTN_RB) != 0);
         let next_down = kb_next || pad_next;
         if (next_down && !self.tab_next_was) || (!next_down && !self.tab_next_was && next_tap) {
             let next_t = if self.about_open { self.tab } else { (self.tab + 1) % 5 };
@@ -1533,7 +2233,7 @@ impl Menu {
 
         // '[' and ']' switch Radio submenus on Tab 4 (hidden in dedicated Calibration Mode).
         let rad_sub_locked = self.about_open || self.cal.active();
-        let (sp_h, sp_t) = vk_edge(VK_OEM_4);
+        let (sp_h, sp_t) = if nav_kb_ready { vk_edge(VK_OEM_4) } else { (false, false) };
         let sp_down = sp_h;
         if !rad_sub_locked && self.tab == 4 && ((sp_down && !self.sub_prev_was) || (!sp_down && !self.sub_prev_was && sp_t)) {
             self.kb_suppress_pad_until = now + 250;
@@ -1543,7 +2243,7 @@ impl Menu {
         }
         self.sub_prev_was = sp_down;
 
-        let (sn_h, sn_t) = vk_edge(VK_OEM_6);
+        let (sn_h, sn_t) = if nav_kb_ready { vk_edge(VK_OEM_6) } else { (false, false) };
         let sn_down = sn_h;
         if !rad_sub_locked && self.tab == 4 && ((sn_down && !self.sub_next_was) || (!sn_down && !self.sub_next_was && sn_t)) {
             self.kb_suppress_pad_until = now + 250;
@@ -1559,8 +2259,8 @@ impl Menu {
             self.sel[self.st()] = rows.len() - 1;
         }
 
-        let (up_h, up_t) = vk_edge(VK_UP);
-        let (w_h, w_t) = vk_edge(VK_W);
+        let (up_h, up_t) = if nav_kb_ready { vk_edge(VK_UP) } else { (false, false) };
+        let (w_h, w_t) = if nav_kb_ready { vk_edge(VK_W) } else { (false, false) };
         let kb_up = up_h || w_h || up_t || w_t;
         if kb_up {
             self.kb_suppress_pad_until = now + 250;
@@ -1568,7 +2268,7 @@ impl Menu {
         let pad_up = !kb_up
             && now >= self.kb_suppress_pad_until
             && ((pad_btns & crate::pad_block::BTN_DPAD_UP) != 0
-                || controls::pressed(game, FRONTEND_UP));
+                || ly > 0.45);
         if self.up.poll(kb_up || pad_up, now) {
             if pad_up {
                 self.input_dev = crate::pad_block::pad_family();
@@ -1581,12 +2281,15 @@ impl Menu {
                 } else {
                     self.sel[self.st()] - 1
                 };
+                if !self.about_open && self.tab == 4 && self.radio_sub == 0 && self.cal.stage == 11 && self.sel[4] < 4 {
+                    self.cal.mode_preview = (self.sel[4] + 1) as u8;
+                }
                 self.sounds.play(game, UiSound::Nav);
             }
         }
 
-        let (dn_h, dn_t) = vk_edge(VK_DOWN);
-        let (s_h, s_t) = vk_edge(VK_S);
+        let (dn_h, dn_t) = if nav_kb_ready { vk_edge(VK_DOWN) } else { (false, false) };
+        let (s_h, s_t) = if nav_kb_ready { vk_edge(VK_S) } else { (false, false) };
         let kb_down = dn_h || s_h || dn_t || s_t;
         if kb_down {
             self.kb_suppress_pad_until = now + 250;
@@ -1594,7 +2297,7 @@ impl Menu {
         let pad_down = !kb_down
             && now >= self.kb_suppress_pad_until
             && ((pad_btns & crate::pad_block::BTN_DPAD_DOWN) != 0
-                || controls::pressed(game, FRONTEND_DOWN));
+                || ly < -0.45);
         if self.down.poll(kb_down || pad_down, now) {
             if pad_down {
                 self.input_dev = crate::pad_block::pad_family();
@@ -1603,12 +2306,15 @@ impl Menu {
             }
             if !rows.is_empty() {
                 self.sel[self.st()] = (self.sel[self.st()] + 1) % rows.len();
+                if !self.about_open && self.tab == 4 && self.radio_sub == 0 && self.cal.stage == 11 && self.sel[4] < 4 {
+                    self.cal.mode_preview = (self.sel[4] + 1) as u8;
+                }
                 self.sounds.play(game, UiSound::Nav);
             }
         }
 
-        let (lt_h, lt_t) = vk_edge(VK_LEFT);
-        let (a_h, a_t) = vk_edge(VK_A);
+        let (lt_h, lt_t) = if nav_kb_ready { vk_edge(VK_LEFT) } else { (false, false) };
+        let (a_h, a_t) = if nav_kb_ready { vk_edge(VK_A) } else { (false, false) };
         let kb_left = lt_h || a_h || lt_t || a_t;
         if kb_left {
             self.kb_suppress_pad_until = now + 250;
@@ -1616,17 +2322,23 @@ impl Menu {
         let pad_left = !kb_left
             && now >= self.kb_suppress_pad_until
             && ((pad_btns & crate::pad_block::BTN_DPAD_LEFT) != 0
-                || controls::pressed(game, FRONTEND_LEFT));
+                || lx < -0.45);
         if self.left.poll(kb_left || pad_left, now) {
             self.input_dev = if pad_left { crate::pad_block::pad_family() } else { "kb" };
-            if let Some(r) = rows.get(self.sel[self.st()]) {
+            if !self.about_open && self.tab == 4 && self.radio_sub == 0 && self.cal.stage == 11 && rows.len() == 6 {
+                self.sel[4] ^= 1;
+                if self.sel[4] < 4 {
+                    self.cal.mode_preview = (self.sel[4] + 1) as u8;
+                }
+                self.sounds.play(game, UiSound::Nav);
+            } else if let Some(r) = rows.get(self.sel[self.st()]) {
                 self.apply_delta(bridge, r.target, -1);
                 self.sounds.play(game, UiSound::Step);
             }
         }
 
-        let (rt_h, rt_t) = vk_edge(VK_RIGHT);
-        let (d_h, d_t) = vk_edge(VK_D);
+        let (rt_h, rt_t) = if nav_kb_ready { vk_edge(VK_RIGHT) } else { (false, false) };
+        let (d_h, d_t) = if nav_kb_ready { vk_edge(VK_D) } else { (false, false) };
         let kb_right = rt_h || d_h || rt_t || d_t;
         if kb_right {
             self.kb_suppress_pad_until = now + 250;
@@ -1634,24 +2346,30 @@ impl Menu {
         let pad_right = !kb_right
             && now >= self.kb_suppress_pad_until
             && ((pad_btns & crate::pad_block::BTN_DPAD_RIGHT) != 0
-                || controls::pressed(game, FRONTEND_RIGHT));
+                || lx > 0.45);
         if self.right.poll(kb_right || pad_right, now) {
             self.input_dev = if pad_right { crate::pad_block::pad_family() } else { "kb" };
-            if let Some(r) = rows.get(self.sel[self.st()]) {
+            if !self.about_open && self.tab == 4 && self.radio_sub == 0 && self.cal.stage == 11 && rows.len() == 6 {
+                self.sel[4] ^= 1;
+                if self.sel[4] < 4 {
+                    self.cal.mode_preview = (self.sel[4] + 1) as u8;
+                }
+                self.sounds.play(game, UiSound::Nav);
+            } else if let Some(r) = rows.get(self.sel[self.st()]) {
                 self.apply_delta(bridge, r.target, 1);
                 self.sounds.play(game, UiSound::Step);
             }
         }
 
-        let (ret_h, ret_t) = vk_edge(VK_RETURN);
-        let (spc_h, spc_t) = vk_edge(VK_SPACE);
+        let (ret_h, ret_t) = if nav_kb_ready { vk_edge(VK_RETURN) } else { (false, false) };
+        let (spc_h, spc_t) = if nav_kb_ready { vk_edge(VK_SPACE) } else { (false, false) };
         let kb_accept = ret_h || spc_h;
         if kb_accept || ret_t || spc_t {
             self.kb_suppress_pad_until = now + 250;
         }
         let pad_accept = !kb_accept
             && now >= self.kb_suppress_pad_until
-            && ((pad_btns & crate::pad_block::BTN_A) != 0 || controls::pressed(game, FRONTEND_ACCEPT));
+            && ((pad_btns & crate::pad_block::BTN_A) != 0);
         let accept_down = kb_accept || pad_accept;
         let accepted = (accept_down && !self.accept_was) || (!accept_down && !self.accept_was && (ret_t || spc_t));
         self.accept_was = accept_down;
@@ -1671,27 +2389,14 @@ impl Menu {
         self.del_was = del_h;
         if del_fire && !self.about_open && self.tab == 4 && self.radio_sub == 2 {
             if let Some(r) = rows.get(self.sel[self.st()]) {
-                match r.target {
-                    RowTarget::AuxBind(idx) => {
-                        self.aux_wait = None;
-                        if let Some(b) = bridge {
-                            b.send_host_cmd_args(12, idx as i32, 0, -1, 0, [0.0; 4]);
-                            self.sounds.play(game, UiSound::Step);
-                        }
-                    }
-                    RowTarget::RthBind => {
-                        self.aux_wait = None;
-                        if let Some(b) = bridge {
-                            b.bind_rth(0, -1, 0);
-                            self.sounds.play(game, UiSound::Step);
-                        }
-                    }
-                    _ => {}
-                }
+                self.clear_binding(game, bridge, r.target);
             }
         }
 
         // Real OS cursor hover & click support matching MenuPanel.hx's exact layout in 1920x1080 space.
+        self.list_hovered = false;
+        self.hotkeys_hover = 0;
+        let mut wheel_scrolled = false;
         if let Some(m) = crate::menu_mouse::poll(self.open, bridge) {
             if m.clicked && (1552.0..=1680.0).contains(&m.sx) && (148.0..=192.0).contains(&m.sy) {
                 self.about_open = !self.about_open;
@@ -1737,7 +2442,332 @@ impl Menu {
             let cal_summary = !self.about_open && self.tab == 4 && self.radio_sub == 0 && self.cal.stage == 13;
             let is_rad_idle = !self.about_open && self.tab == 4 && !self.cal.active();
 
-            if cal_card_mode && m.clicked && (292.0..=872.0).contains(&m.sx) {
+            self.spot_hover = 0;
+            self.chev_hover_slot = -1;
+            self.chev_hover_dir = 0;
+            self.about_hover = 0;
+            self.rates_board_hover = 0;
+            if self.rates_apply_until != 0 && now >= self.rates_apply_until {
+                self.rates_apply_until = 0;
+                if let Some(b) = bridge {
+                    let st = b.live_rates().status;
+                    if !st.is_empty() {
+                        let ok = st.to_ascii_lowercase().contains("pasted")
+                            || st.to_ascii_lowercase().contains("applied")
+                            || st.to_ascii_lowercase().contains("ok");
+                        self.rates_feedback = st;
+                        self.rates_feedback_kind = if ok { 1 } else { 2 };
+                    }
+                }
+            }
+            let rates_ui_focused = !self.about_open
+                && self.tab == 4
+                && self.radio_sub == 3
+                && matches!(rows.get(self.sel[4]).map(|r| r.target), Some(RowTarget::PasteRatesFocus));
+            if !rates_ui_focused {
+                self.rates_editing = false;
+            }
+            let ctrl_v_now = rates_ui_focused && poll_vk(VK_CONTROL).0 && poll_vk(VK_V).0;
+            if ctrl_v_now && !self.ctrl_v_was {
+                self.load_rates_from_clipboard();
+                self.sounds.play(game, UiSound::Step);
+            }
+            self.ctrl_v_was = ctrl_v_now;
+            if rates_ui_focused {
+                if (969.0..=1624.0).contains(&m.sx) && (430.0..=682.0).contains(&m.sy) {
+                    self.rates_board_hover = 4;
+                    if m.clicked {
+                        self.input_dev = "kb";
+                        self.rates_editing = true;
+                        self.rates_key_was = [false; 45];
+                        self.sounds.play(game, UiSound::Step);
+                    }
+                } else if m.clicked && !(758.0..=802.0).contains(&m.sy) {
+                    self.rates_editing = false;
+                }
+            }
+            if rates_ui_focused && (758.0..=802.0).contains(&m.sy) {
+                if (969.0..=1195.0).contains(&m.sx) {
+                    self.rates_board_hover = 1;
+                    if m.clicked {
+                        self.input_dev = "kb";
+                        self.load_rates_from_clipboard();
+                        self.sounds.play(game, UiSound::Step);
+                    }
+                } else if (1207.0..=1465.0).contains(&m.sx) {
+                    self.rates_board_hover = 2;
+                    if m.clicked {
+                        self.input_dev = "kb";
+                        self.rates_editing = false;
+                        self.apply_pasted_rates(bridge, now);
+                        self.sounds.play(game, UiSound::Select);
+                    }
+                } else if (1477.0..=1624.0).contains(&m.sx) {
+                    self.rates_board_hover = 3;
+                    if m.clicked {
+                        self.input_dev = "kb";
+                        self.rates_clip.clear();
+                        self.rates_clip_valid = 0;
+                        self.rates_feedback.clear();
+                        self.rates_feedback_kind = 0;
+                        self.rates_apply_until = 0;
+                        self.sounds.play(game, UiSound::Step);
+                    }
+                }
+            }
+            let hotkeys_ui_focused = !self.about_open
+                && self.tab == 4
+                && self.radio_sub == 3
+                && matches!(rows.get(self.sel[4]).map(|r| r.target), Some(RowTarget::OpenHotkeys));
+            if !hotkeys_ui_focused && (self.hotkeys_dirty || self.hotkey_wait.is_some()) {
+                self.discard_hotkeys_draft();
+            }
+            if hotkeys_ui_focused && (969.0..=1624.0).contains(&m.sx) {
+                // Top-right preset pills: F-KEYS (10) / NUMBERS (11) / CUSTOM (indicator) at y = 346..384
+                if (346.0..=384.0).contains(&m.sy) {
+                    if (1326.0..=1416.0).contains(&m.sx) {
+                        self.hotkeys_hover = 10;
+                        if m.clicked {
+                            self.input_dev = "kb";
+                            self.hotkeys_draft = HOTKEYS_FKEYS;
+                            self.hotkeys_dirty = self.hotkeys_draft != self.hotkeys.keys;
+                            self.hotkeys_saved_until = 0;
+                            self.hotkey_wait = None;
+                            self.sounds.play(game, UiSound::Step);
+                        }
+                    } else if (1424.0..=1524.0).contains(&m.sx) {
+                        self.hotkeys_hover = 11;
+                        if m.clicked {
+                            self.input_dev = "kb";
+                            self.hotkeys_draft = HOTKEYS_NUMBERS;
+                            self.hotkeys_dirty = self.hotkeys_draft != self.hotkeys.keys;
+                            self.hotkeys_saved_until = 0;
+                            self.hotkey_wait = None;
+                            self.sounds.play(game, UiSound::Step);
+                        }
+                    }
+                } else if (756.0..=804.0).contains(&m.sy) {
+                    // Bottom SAVE (20) / DEFAULT (21) buttons
+                    if (969.0..=1360.0).contains(&m.sx) {
+                        self.hotkeys_hover = 20;
+                        if m.clicked {
+                            self.input_dev = "kb";
+                            self.commit_hotkeys(self.hotkeys_draft, now);
+                            self.sounds.play(game, UiSound::Select);
+                        }
+                    } else if (1372.0..=1624.0).contains(&m.sx) {
+                        self.hotkeys_hover = 21;
+                        if m.clicked {
+                            self.input_dev = "kb";
+                            self.hotkey_wait = None;
+                            self.hotkeys_draft = HOTKEYS_FKEYS;
+                            self.hotkeys_dirty = self.hotkeys_draft != self.hotkeys.keys;
+                            self.hotkeys_saved_until = 0;
+                            self.sounds.play(game, UiSound::Step);
+                        }
+                    }
+                } else {
+                    for k in 0..5usize {
+                        let cy = 432.0 + (k as f32) * 62.0;
+                        if (cy..=cy + 54.0).contains(&m.sy) {
+                            self.hotkeys_hover = (k + 1) as i32;
+                            if m.clicked {
+                                self.input_dev = "kb";
+                                self.activate(bridge, RowTarget::HotkeyBind(k), now);
+                                self.sounds.play(game, UiSound::Select);
+                            } else if m.rclicked {
+                                self.input_dev = "kb";
+                                self.clear_binding(game, bridge, RowTarget::HotkeyBind(k));
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+            let (top, rh, gap, max_vis) = if cal_summary {
+                (552.0f32, 50.0f32, 8.0f32, 4usize)
+            } else if cal_mode_pick {
+                (378.0f32, 54.0f32, 8.0f32, 6usize)
+            } else if is_rad_idle {
+                (388.0f32, 50.0f32, 6.0f32, 8usize)
+            } else if rows.len() > 7 {
+                (346.0f32, 52.0f32, 6.0f32, 8usize)
+            } else {
+                (346.0f32, 60.0f32, 8.0f32, 7usize)
+            };
+            let vis_cnt = rows.len().min(max_vis);
+            if !self.about_open && !cal_card_mode && !cal_mode_pick && vis_cnt > 0 {
+                let list_bottom = top + (vis_cnt as f32) * (rh + gap) - gap;
+                if (292.0..=886.0).contains(&m.sx) && (top..=list_bottom).contains(&m.sy) {
+                    self.list_hovered = true;
+                }
+            }
+            // Mouse-wheel scrolling on lists (forwarded from ui.c WM_MOUSEWHEEL via bridge)
+            if let Some(b) = bridge {
+                let wseq = b.raw_radio().wheel_seq;
+                let wdelta = wseq.wrapping_sub(self.last_wheel_seq);
+                self.last_wheel_seq = wseq;
+                if wdelta != 0 && !rows.is_empty() && !self.about_open && !cal_card_mode && !cal_mode_pick && !self.rates_editing {
+                    let st = self.st();
+                    let step = if wdelta > 0 { -1isize } else { 1isize };
+                    if rows.len() > max_vis {
+                        let max_top = rows.len() - max_vis;
+                        let next_top = (self.scroll_top as isize + step).clamp(0, max_top as isize) as usize;
+                        if next_top != self.scroll_top {
+                            self.scroll_top = next_top;
+                            wheel_scrolled = true;
+                            self.sounds.play(game, UiSound::Nav);
+                        }
+                        if self.list_hovered {
+                            let rel = (m.sy - top).max(0.0) / (rh + gap);
+                            let slot = (rel as isize).clamp(0, (max_vis - 1) as isize) as usize;
+                            self.sel[st] = (self.scroll_top + slot).min(rows.len() - 1);
+                        } else {
+                            let hi = (self.scroll_top + max_vis - 1).min(rows.len() - 1);
+                            self.sel[st] = self.sel[st].clamp(self.scroll_top, hi);
+                        }
+                    } else {
+                        let next = (self.sel[st] as isize + step).clamp(0, rows.len().saturating_sub(1) as isize) as usize;
+                        if next != self.sel[st] {
+                            self.sel[st] = next;
+                            self.sounds.play(game, UiSound::Nav);
+                        }
+                    }
+                }
+            }
+            if self.about_open {
+                if (1173.0..=1600.0).contains(&m.sx) && (586.0..=622.0).contains(&m.sy) {
+                    self.about_hover = 1;
+                    if m.clicked {
+                        self.input_dev = "kb";
+                        if let Some(b) = bridge {
+                            b.send_host_cmd_args(21, 0, 0, 0, 0, [0.0; 4]);
+                        }
+                        self.sounds.play(game, UiSound::Select);
+                    }
+                } else if (758.0..=816.0).contains(&m.sy) {
+                    for k in 0..5usize {
+                        let tx = 969.0 + (k as f32) * (121.4 + 12.0);
+                        if m.sx >= tx && m.sx <= tx + 121.4 {
+                            self.about_hover = (k + 2) as i32;
+                            if m.clicked {
+                                self.input_dev = "kb";
+                                if let Some(b) = bridge {
+                                    b.send_host_cmd_args(21, (k + 1) as i32, 0, 0, 0, [0.0; 4]);
+                                }
+                                self.sounds.play(game, UiSound::Select);
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+            if !self.about_open && self.tab == 0
+                && matches!(rows.get(self.sel[0]).map(|r| r.target), Some(RowTarget::ToggleSpot))
+            {
+                // Right-pane Saved FPV spots manager (`px = 969.0`, `pw = 655.0`, `top = 346.0`)
+                if (1456.0..=1624.0).contains(&m.sx) && (350.0..=390.0).contains(&m.sy) {
+                    self.spot_hover = 1;
+                    if m.clicked {
+                        self.input_dev = "kb";
+                        self.spot_click_id = 1;
+                        self.spot_click_until = now.saturating_add(180);
+                        self.pending_action = Some(MenuAction::ToggleSpot);
+                        self.sounds.play(game, UiSound::Select);
+                    }
+                } else {
+                    let spot_count = crate::spots::count().min(6);
+                    for i in 0..spot_count {
+                        let sy = 442.0 + (i as f32) * 72.0;
+                        if m.sy >= sy + 8.0 && m.sy <= sy + 54.0 {
+                            if (1480.0..=1518.0).contains(&m.sx) {
+                                let id = 10 + (i as i32) * 3;
+                                self.spot_hover = id;
+                                if m.clicked {
+                                    self.input_dev = "kb";
+                                    self.spot_click_id = id;
+                                    self.spot_click_until = now.saturating_add(180);
+                                    self.pending_action = Some(MenuAction::TeleportSpot(i));
+                                    self.open = false;
+                                    self.close_guard = 4;
+                                    self.sounds.play(game, UiSound::Select);
+                                }
+                                break;
+                            } else if (1526.0..=1564.0).contains(&m.sx) {
+                                let id = 10 + (i as i32) * 3 + 1;
+                                self.spot_hover = id;
+                                if m.clicked {
+                                    self.input_dev = "kb";
+                                    self.spot_click_id = id;
+                                    self.spot_click_until = now.saturating_add(180);
+                                    let cur_name = crate::spots::list(None)
+                                        .get(i)
+                                        .map(|(n, _, _, _)| n.to_uppercase())
+                                        .unwrap_or_else(|| format!("FPV SPOT {}", i + 1));
+                                    self.spot_edit = Some((i, cur_name));
+                                    self.spot_key_was = [false; 42];
+                                    self.sounds.play(game, UiSound::Step);
+                                }
+                                break;
+                            } else if (1572.0..=1610.0).contains(&m.sx) {
+                                let id = 10 + (i as i32) * 3 + 2;
+                                self.spot_hover = id;
+                                if m.clicked {
+                                    self.input_dev = "kb";
+                                    self.spot_click_id = id;
+                                    self.spot_click_until = now.saturating_add(180);
+                                    self.pending_action = Some(MenuAction::RemoveSpot(i));
+                                    self.sounds.play(game, UiSound::Select);
+                                }
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if cal_mode_pick && (292.0..=872.0).contains(&m.sx) {
+                // 2x2 Mode cards inside Stage 11 card (`gx0 = 316`, `gy0 = 478`, `cw = 260`, `ch = 96`, `gap = 12`)
+                for i in 0..4usize {
+                    let col = (i % 2) as f32;
+                    let row = (i / 2) as f32;
+                    let cx = 316.0 + col * 272.0;
+                    let cy = 478.0 + row * 108.0;
+                    if m.sx >= cx && m.sx <= cx + 260.0 && m.sy >= cy && m.sy <= cy + 96.0 {
+                        if (m.moved || m.clicked) && self.sel[4] != i {
+                            self.sel[4] = i;
+                            self.cal.mode_preview = (i + 1) as u8;
+                            self.sounds.play(game, UiSound::Nav);
+                        }
+                        if m.clicked {
+                            self.input_dev = "kb";
+                            self.activate(bridge, RowTarget::CalModePick((i + 1) as u8), now);
+                            self.sounds.play(game, UiSound::Select);
+                        }
+                        break;
+                    }
+                }
+                // Horizontal bottom utility buttons (`<- BACK`, `CANCEL`) at y = 764..808
+                if (764.0..=808.0).contains(&m.sy) {
+                    let btns = [RowTarget::CalBack, RowTarget::CalCancel];
+                    for (k, target) in btns.into_iter().enumerate() {
+                        let row_idx = 4 + k;
+                        let bx = 292.0 + (k as f32) * 124.0;
+                        if m.sx >= bx && m.sx <= bx + 114.0 {
+                            if (m.moved || m.clicked) && self.sel[4] != row_idx {
+                                self.sel[4] = row_idx;
+                                self.sounds.play(game, UiSound::Nav);
+                            }
+                            if m.clicked {
+                                self.input_dev = "kb";
+                                self.activate(bridge, target, now);
+                                self.sounds.play(game, UiSound::Select);
+                            }
+                            break;
+                        }
+                    }
+                }
+            } else if cal_card_mode && m.clicked && (292.0..=872.0).contains(&m.sx) {
                 // Horizontal calibration footer utility buttons at py + 462..506 (764..808)
                 let util_start = if self.cal.stage == 12 && self.cal.center_alert == false { 0usize } else { 0usize };
                 let _ = util_start;
@@ -1762,8 +2792,8 @@ impl Menu {
                             }
                         }
                     }
-                } else if self.cal.stage == 12 && (548.0..=590.0).contains(&m.sy) {
-                    // Stage 12 Dial hardware Scroll/Slider toggle inside the snug card
+                } else if self.cal.stage == 12 && (576.0..=624.0).contains(&m.sy) {
+                    // Stage 12 Dial hardware Scroll/Slider toggle inside the card
                     self.apply_delta(bridge, RowTarget::CalDialToggleMode, 1);
                     self.sounds.play(game, UiSound::Step);
                 } else if matches!(self.cal.stage, 2 | 4 | 6 | 8 | 10) && self.cal.center_alert && (660.0..=702.0).contains(&m.sy) {
@@ -1785,11 +2815,13 @@ impl Menu {
                     (346.0f32, 60.0f32, 8.0f32, 7usize)
                 };
                 let cur_sel = self.sel[self.st()].min(rows.len().saturating_sub(1));
-                if cur_sel < self.scroll_top {
-                    self.scroll_top = cur_sel;
-                }
-                if cur_sel >= self.scroll_top + max_vis {
-                    self.scroll_top = cur_sel - max_vis + 1;
+                if !wheel_scrolled {
+                    if cur_sel < self.scroll_top {
+                        self.scroll_top = cur_sel;
+                    }
+                    if cur_sel >= self.scroll_top + max_vis {
+                        self.scroll_top = cur_sel - max_vis + 1;
+                    }
                 }
                 if rows.len() <= max_vis {
                     self.scroll_top = 0;
@@ -1802,9 +2834,20 @@ impl Menu {
                         let slot = idx - self.scroll_top;
                         let ry = top + (slot as f32) * (rh + gap);
                         if m.sy >= ry && m.sy <= ry + rh {
-                            if (m.moved || m.clicked) && self.sel[self.st()] != idx {
+                            if !wheel_scrolled && (m.moved || m.clicked) && self.sel[self.st()] != idx {
                                 self.sel[self.st()] = idx;
                                 self.sounds.play(game, UiSound::Nav);
+                            }
+                            if matches!(rows[idx].kind, RowKind::Value) {
+                                let left_chev_x = value_left_chev_x(&rows[idx].val);
+                                let right_chev_x = 844.0f32;
+                                if (left_chev_x - 20.0..=left_chev_x + 20.0).contains(&m.sx) {
+                                    self.chev_hover_slot = slot as i32;
+                                    self.chev_hover_dir = -1;
+                                } else if (right_chev_x - 20.0..=right_chev_x + 20.0).contains(&m.sx) {
+                                    self.chev_hover_slot = slot as i32;
+                                    self.chev_hover_dir = 1;
+                                }
                             }
                             if m.clicked {
                                 self.input_dev = "kb";
@@ -1818,16 +2861,50 @@ impl Menu {
                                         }
                                     }
                                     RowKind::Segment => {
-                                        let delta = if m.sx < 720.0 { -1 } else { 1 };
+                                        let mut delta = 1i32;
+                                        if let Some((act_s, opts_s)) = r.val.split_once('|') {
+                                            let active_idx: i32 = act_s.parse().unwrap_or(0);
+                                            let opts: Vec<&str> = opts_s.split(',').collect();
+                                            let mut cx = 850.0f32;
+                                            let cpx: f32 = if opts.len() > 4 { 10.5 } else { 11.2 };
+                                            for (j, o) in opts.iter().enumerate().rev() {
+                                                let cw = ((o.len() as f32) * cpx + 28.0).max(44.0);
+                                                if m.sx >= cx - cw && m.sx <= cx {
+                                                    delta = (j as i32) - active_idx;
+                                                    break;
+                                                }
+                                                cx -= cw + 6.0;
+                                            }
+                                        }
+                                        if delta != 0 {
+                                            self.apply_delta(bridge, r.target, delta);
+                                            self.sounds.play(game, UiSound::Step);
+                                        }
+                                    }
+                                    RowKind::Slider => {
+                                        let delta = if m.sx < 662.0 { -1 } else { 1 };
                                         self.apply_delta(bridge, r.target, delta);
                                         self.sounds.play(game, UiSound::Step);
                                     }
-                                    RowKind::Slider | RowKind::Value => {
-                                        let delta = if m.sx < 690.0 { -1 } else { 1 };
-                                        self.apply_delta(bridge, r.target, delta);
-                                        self.sounds.play(game, UiSound::Step);
+                                    RowKind::Value => {
+                                        let left_chev_x = value_left_chev_x(&r.val);
+                                        let right_chev_x = 844.0f32;
+                                        if matches!(r.target, RowTarget::AuxBind(_)) && m.sx < left_chev_x - 20.0 {
+                                            self.activate(bridge, r.target, now);
+                                            self.sounds.play(game, UiSound::Select);
+                                        } else {
+                                            let mid = 0.5 * (left_chev_x + right_chev_x);
+                                            let delta = if m.sx <= left_chev_x + 20.0 || m.sx < mid { -1 } else { 1 };
+                                            self.apply_delta(bridge, r.target, delta);
+                                            self.sounds.play(game, UiSound::Step);
+                                        }
                                     }
                                 }
+                            } else if m.rclicked && !self.about_open && self.tab == 4 && self.radio_sub == 2 {
+                                self.input_dev = "kb";
+                                self.sel[self.st()] = idx;
+                                let r = &rows[idx];
+                                self.clear_binding(game, bridge, r.target);
                             }
                             break;
                         }
@@ -1841,10 +2918,37 @@ impl Menu {
         if !rows.is_empty() && self.sel[self.st()] >= rows.len() {
             self.sel[self.st()] = rows.len() - 1;
         }
+        let cal_summary_end = !self.about_open && self.tab == 4 && self.radio_sub == 0 && self.cal.stage == 13;
+        let cal_mode_pick_end = !self.about_open && self.tab == 4 && self.radio_sub == 0 && self.cal.stage == 11;
+        let is_rad_idle_end = !self.about_open && self.tab == 4 && !self.cal.active();
+        let max_vis_end = if cal_summary_end {
+            4usize
+        } else if cal_mode_pick_end {
+            6usize
+        } else if is_rad_idle_end || rows.len() > 7 {
+            8usize
+        } else {
+            7usize
+        };
         let cur_sel = if rows.is_empty() {
+            self.scroll_top = 0;
             -1
         } else {
-            self.sel[self.st()].min(rows.len() - 1) as i32
+            let cs = self.sel[self.st()].min(rows.len() - 1);
+            if !wheel_scrolled {
+                if cs < self.scroll_top {
+                    self.scroll_top = cs;
+                }
+                if cs >= self.scroll_top + max_vis_end {
+                    self.scroll_top = cs - max_vis_end + 1;
+                }
+            }
+            if rows.len() <= max_vis_end {
+                self.scroll_top = 0;
+            } else if self.scroll_top + max_vis_end > rows.len() {
+                self.scroll_top = rows.len() - max_vis_end;
+            }
+            cs as i32
         };
         let caption = if cur_sel >= 0 {
             rows[cur_sel as usize].caption
@@ -1877,6 +2981,8 @@ impl Menu {
         self.down.reset();
         self.left.reset();
         self.right.reset();
+        self.edit_back_rep.reset();
+        self.edit_del_rep.reset();
     }
 
     fn val(&self, idx: usize) -> i32 {
@@ -1976,9 +3082,42 @@ impl Menu {
             );
         }
         self.cal.reset();
-        b.send_host_cmd_args(10, 0, 0, 0, 0, [0.0; 4]);
+        // Note: cmd 9 (`send_calibration`) already clears wizard_active inside fpvhost/libfpv.
+        // Do NOT send cmd 10 here or it will overwrite cmd 9 in the single-slot bridge buffer!
         if go_rates {
             self.set_radio_sub(1, Some(b));
+        }
+    }
+
+    fn clear_binding(&mut self, game: &Game<'_>, bridge: Option<&Bridge>, target: RowTarget) {
+        match target {
+            RowTarget::AuxBind(idx) => {
+                self.aux_wait = None;
+                if let Some(b) = bridge {
+                    b.send_host_cmd_args(12, idx as i32, 0, -1, 0, [0.0; 4]);
+                    self.sounds.play(game, UiSound::Step);
+                }
+            }
+            RowTarget::RthBind => {
+                self.aux_wait = None;
+                if let Some(b) = bridge {
+                    b.bind_rth(0, -1, 0);
+                    self.sounds.play(game, UiSound::Step);
+                }
+            }
+            RowTarget::HotkeyBind(slot) if slot < 5 => {
+                self.hotkey_wait = None;
+                let def_vk = HOTKEYS_FKEYS[slot];
+                let old = self.hotkeys_draft[slot];
+                if let Some(other) = (0..5).find(|&i| i != slot && self.hotkeys_draft[i] == def_vk) {
+                    self.hotkeys_draft[other] = old;
+                }
+                self.hotkeys_draft[slot] = def_vk;
+                self.hotkeys_dirty = self.hotkeys_draft != self.hotkeys.keys;
+                self.hotkeys_saved_until = 0;
+                self.sounds.play(game, UiSound::Step);
+            }
+            _ => {}
         }
     }
 
@@ -2020,6 +3159,7 @@ impl Menu {
             RowTarget::TricksCounter => {
                 self.tricks_counter = !self.tricks_counter;
             }
+            RowTarget::ToggleSpot => {}
             RowTarget::StickModeSelect => {
                 let m = ((self.stick_mode as i32 - 1 + delta).rem_euclid(4) + 1) as u8;
                 self.stick_mode = m;
@@ -2027,6 +3167,7 @@ impl Menu {
                     self.cal.mode_preview = m;
                 }
             }
+            RowTarget::OpenHotkeys => {}
             RowTarget::CalDialToggleMode => {
                 self.cal.gimbal_analog = !self.cal.gimbal_analog;
             }
@@ -2112,6 +3253,11 @@ impl Menu {
                 self.apply_delta(bridge, RowTarget::LangStep, 1);
             }
             RowTarget::AboutNoop => {}
+            RowTarget::AboutOpenUrl(idx) => {
+                if let Some(b) = bridge {
+                    b.send_host_cmd_args(21, idx, 0, 0, 0, [0.0; 4]);
+                }
+            }
             RowTarget::AboutBack => {
                 self.about_open = false;
             }
@@ -2133,6 +3279,7 @@ impl Menu {
             RowTarget::TricksCounter => {
                 self.tricks_counter = !self.tricks_counter;
             }
+            RowTarget::ToggleSpot => {}
             RowTarget::StartFlight => {
                 self.open = false;
                 self.close_guard = 4;
@@ -2165,6 +3312,9 @@ impl Menu {
                 if let Some(b) = bridge {
                     b.send_host_cmd(cmd);
                 }
+            }
+            RowTarget::PasteRatesFocus => {
+                self.load_rates_from_clipboard();
             }
             RowTarget::Option(idx) | RowTarget::OptionInv(idx) => {
                 if let Some(b) = bridge {
@@ -2204,13 +3354,20 @@ impl Menu {
                     if !self.cal.active() {
                         b.send_host_cmd_args(10, 0, 0, 0, 0, [0.0; 4]);
                     }
-                    self.sel[4] = 0;
+                    self.sel[4] = if self.cal.stage == 11 {
+                        (self.cal.mode_preview.saturating_sub(1) as usize).min(3)
+                    } else {
+                        0
+                    };
                 }
             }
             RowTarget::CalUseCenter => {
                 if let Some(b) = bridge {
                     let rr = b.raw_radio();
                     self.cal.force_use_center(&rr, now);
+                    if self.cal.stage == 11 {
+                        self.sel[4] = (self.cal.mode_preview.saturating_sub(1) as usize).min(3);
+                    }
                 }
             }
             RowTarget::CalIncDeadzone => {
@@ -2224,6 +3381,9 @@ impl Menu {
                 if let Some(b) = bridge {
                     let rr = b.raw_radio();
                     self.cal.skip_step(&rr, now);
+                    if self.cal.stage == 11 {
+                        self.sel[4] = (self.cal.mode_preview.saturating_sub(1) as usize).min(3);
+                    }
                 }
             }
             RowTarget::CalCancel => {
@@ -2339,6 +3499,22 @@ impl Menu {
                     self.sel[4] = 0;
                 }
             }
+            RowTarget::OpenHotkeys => {
+                if self.hotkeys_dirty {
+                    self.commit_hotkeys(self.hotkeys_draft, now);
+                }
+            }
+            RowTarget::HotkeyBind(slot) if slot < 5 => {
+                self.hotkey_wait = Some(slot);
+                self.hotkey_locked_until = 0;
+                self.hotkey_listen_was = [false; 256];
+                for vk in 0x08..=0xFE {
+                    if is_bindable_vk(vk) || is_locked_nav_vk(vk) {
+                        self.hotkey_listen_was[vk as usize] = vk_edge(vk).0;
+                    }
+                }
+            }
+            RowTarget::HotkeyBind(_) => {}
         }
     }
 
@@ -2348,8 +3524,15 @@ impl Menu {
         let wind_on = bridge.is_some_and(|b| b.wind_enabled());
         let drain_on = bridge.is_some_and(|b| b.battery_drain());
         let flags = bridge.map_or(0, |b| b.flags());
-        let rc_conn = bridge.is_some_and(|b| b.rc_live().0 != 0);
-        let rc_needs_setup = bridge.is_some_and(|b| b.rc_live().1);
+        let rc_conn = bridge.is_some_and(|b| {
+            let (src, _, _, _, _) = b.rc_live();
+            let rr = b.raw_radio();
+            if rr.radio_only {
+                src == 1 || (src == 4 && rr.axis_count > 0)
+            } else {
+                src == 1 || src == 2 || (src == 4 && rr.axis_count > 0)
+            }
+        });
         let (g_ax, g_inv, g_ana, g_step, g_live) = bridge.map_or((-1, false, false, 5.0, 25.0), |b| b.gimbal_info());
 
         if self.about_open {
@@ -2365,7 +3548,7 @@ impl Menu {
                 RowDef {
                     kind: RowKind::Action,
                     label: "Version",
-                    val: "v0.1".into(),
+                    val: "v1.0".into(),
                     caption: "Current LeonidaFPV mod build version for GTA VI on Vodka",
                     target: RowTarget::AboutNoop,
                 },
@@ -2373,22 +3556,15 @@ impl Menu {
                     kind: RowKind::Action,
                     label: "Creator",
                     val: "DeraFPV".into(),
-                    caption: "Created by DeraFPV — physics, Scaleform HUD & RC3 tools",
-                    target: RowTarget::AboutNoop,
+                    caption: "Created by DeraFPV — click any icon on the right to visit @derafpv",
+                    target: RowTarget::AboutOpenUrl(1),
                 },
                 RowDef {
                     kind: RowKind::Action,
                     label: "Support on Ko-fi",
                     val: "ko-fi.com/derafpv".into(),
-                    caption: "Support ongoing mod updates and new airframe models",
-                    target: RowTarget::AboutNoop,
-                },
-                RowDef {
-                    kind: RowKind::Action,
-                    label: "Support on Patreon",
-                    val: "patreon.com/derafpv".into(),
-                    caption: "Back development and early test builds on Patreon",
-                    target: RowTarget::AboutNoop,
+                    caption: "Support ongoing open-source work (LeonidaFPV, DJI Tools & more)",
+                    target: RowTarget::AboutOpenUrl(0),
                 },
                 RowDef {
                     kind: RowKind::Action,
@@ -2467,18 +3643,18 @@ impl Menu {
                         caption: "Drone detonates on high-speed impact, blasting nearby vehicles and peds",
                         target: RowTarget::Option(bridge::OPT_WAR_MODE),
                     },
+                    RowDef {
+                        kind: RowKind::Action,
+                        label: "Saved FPV spots",
+                        val: format!("{} saved", crate::spots::count()),
+                        caption: "Jump to, rename, save, or delete FPV spots on the right (or hold F3 on foot / map)",
+                        target: RowTarget::ToggleSpot,
+                    },
                 ]
             }
             1 => {
                 let active = self.txt(bridge::OPT_PRESET, "Freestyler (5\" 6S)");
-                let mut v = Vec::with_capacity(DRONES.len() + 1);
-                v.push(RowDef {
-                    kind: RowKind::Value,
-                    label: "Cycle preset",
-                    val: active.clone(),
-                    caption: "Press Left or Right to step through every installed airframe preset",
-                    target: RowTarget::PresetStep,
-                });
+                let mut v = Vec::with_capacity(DRONES.len());
                 for (i, d) in DRONES.iter().enumerate() {
                     let on = active == d.name;
                     v.push(RowDef {
@@ -2685,7 +3861,7 @@ impl Menu {
                             RowDef {
                                 kind: RowKind::Action,
                                 label: "Controller status",
-                                val: if !rc_conn { "Disconnected" } else if rc_needs_setup { "Needs calib" } else { "Connected" }.into(),
+                                val: if rc_conn { "Connected" } else { "Disconnected" }.into(),
                                 caption: "Press Enter to start calibration or use [ / ] to switch sections",
                                 target: RowTarget::RadioStatusInfo,
                             },
@@ -2800,13 +3976,12 @@ impl Menu {
                         ]
                     }
                     2 => {
-                        const AUX_ORDER: [(usize, &str, &str); 6] = [
-                            (0, "Arm / Disarm", "Start/stop motors (Left/Right cycles Switch / Toggle / Hold 0.8s)"),
-                            (1, "Angle / Acro mode", "Switch between self-levelling Angle and manual Acro mode"),
-                            (3, "Turtle mode", "Flip an upside-down drone back onto its skids"),
-                            (2, "Beeper", "Sound lost-model motor beeps on demand"),
-                            (5, "Toggle OSD", "Hide or show the goggles OSD during flight"),
-                            (4, "Air mode", "Keep full PID authority at zero throttle"),
+                        const AUX_ORDER: [(usize, &str, &str); 5] = [
+                            (0, "Arm / Disarm", "Start/stop motors (Left/Right: Switch/Toggle/Hold · Del or Right-click to clear)"),
+                            (1, "Angle / Acro mode", "Switch Angle vs Acro mode (Del or Right-click to clear)"),
+                            (3, "Turtle mode", "Flip upside-down drone onto skids (Del or Right-click to clear)"),
+                            (2, "Beeper", "Sound lost-model motor beeps (Del or Right-click to clear)"),
+                            (5, "Toggle OSD", "Hide or show goggles OSD in flight (Del or Right-click to clear)"),
                         ];
                         let mut v = Vec::with_capacity(8);
                         for (i, label, desc) in AUX_ORDER {
@@ -2834,8 +4009,9 @@ impl Menu {
                             } else {
                                 "None".into()
                             };
+                            let is_bound = !waiting && rr.aux_kind[i] != 0 && rr.aux_index[i] >= 0;
                             v.push(RowDef {
-                                kind: RowKind::Action,
+                                kind: if is_bound { RowKind::Value } else { RowKind::Action },
                                 label,
                                 val,
                                 caption: desc,
@@ -2851,13 +4027,13 @@ impl Menu {
                         } else if rth_kind == 1 && rth_idx >= 0 {
                             format!("Axis {}", rth_idx + 1)
                         } else {
-                            "None (Key R)".into()
+                            format!("None (Key {})", vk_name(self.hotkeys.keys[3]))
                         };
                         v.push(RowDef {
                             kind: RowKind::Action,
                             label: "Return to home (RTH)",
                             val: rth_val,
-                            caption: "Auto-return stabilized toward Pilot (or press R; stick move takes over)",
+                            caption: "Auto-return stabilized toward Pilot (key R, stick takes over · Del/Right-click to clear)",
                             target: RowTarget::RthBind,
                         });
                         v.push(RowDef {
@@ -2880,9 +4056,17 @@ impl Menu {
                         RowDef { kind: RowKind::Value, label: "Stick mode", val: format!("Mode {}", self.stick_mode), caption: "Mode 2 (standard), 1, 3 or 4 layout used by Calibrate", target: RowTarget::StickModeSelect },
                         RowDef { kind: RowKind::Value, label: "Stick deadzone", val: format!("{}%", (rr.deadzone * 100.0 + 0.5) as i32), caption: "Deadband applied around center on Roll, Pitch and Yaw (0..15%)", target: RowTarget::DeadzoneStep },
                         RowDef { kind: RowKind::Toggle, label: "Radio-only flying", val: if rr.radio_only { "1" } else { "0" }.into(), caption: "Ignore gamepad in flight whenever your radio is connected", target: RowTarget::HostCmd(14) },
+                        RowDef { kind: RowKind::Toggle, label: "Air mode", val: if rr.airmode { "1" } else { "0" }.into(), caption: "Keep full PID stabilization at zero throttle (Betaflight AIRMODE)", target: RowTarget::HostCmd(22) },
                         RowDef { kind: RowKind::Toggle, label: "Invert gimbal dial", val: if g_inv { "1" } else { "0" }.into(), caption: "Reverse camera tilt up/down direction on the gimbal dial", target: RowTarget::HostCmd(5) },
                         RowDef { kind: RowKind::Value, label: "Gimbal step", val: format!("{} deg", g_step as i32), caption: "Degrees tilted per scroll notch (1 / 2 / 5 / 10 deg)", target: RowTarget::HostCmd(7) },
-                        RowDef { kind: RowKind::Action, label: "Paste BF CLI rates", val: if lr.status.is_empty() { "Clipboard".into() } else { lr.status.clone() }, caption: "Import Betaflight CLI rate lines directly from your clipboard", target: RowTarget::HostCmd(15) },
+                        RowDef { kind: RowKind::Action, label: "Paste BF CLI rates", val: if self.rates_clip_valid > 0 { format!("{} lines", self.rates_clip_valid) } else { "Board".into() }, caption: "Open the pasteable Betaflight CLI rates board (Ctrl+V -> Apply Rates)", target: RowTarget::PasteRatesFocus },
+                        RowDef {
+                            kind: RowKind::Action,
+                            label: "Hotkeys",
+                            val: self.hotkeys.preset_label().into(),
+                            caption: "Configure quick-action hotkeys directly in the right pane, then click Save",
+                            target: RowTarget::OpenHotkeys,
+                        },
                         RowDef { kind: RowKind::Action, label: "Betaflight Configurator", val: if self.txt(bridge::OPT_CONFIGURATOR, "off") == "off" { "Browser".into() } else { self.txt(bridge::OPT_CONFIGURATOR, "Browser") }, caption: "Open full Betaflight Configurator in your browser", target: RowTarget::Option(bridge::OPT_CONFIGURATOR) },
                         RowDef { kind: RowKind::Action, label: "Reset radio mapping", val: "Forget".into(), caption: "Forget saved calibration for the active radio", target: RowTarget::HostCmd(16) },
                         RowDef { kind: RowKind::Action, label: "Legacy PID / CLI UI", val: "Open".into(), caption: "Open the legacy libfpv window for PIDs, full CLI & custom quads", target: RowTarget::OpenF4 },
@@ -2966,16 +4150,21 @@ impl Menu {
             if is_wide { "16:9" } else { "4:3" }
         );
 
-        let (rc_src, _rc_calib, rc_axes, rc_btns, rc_dev) = bridge
+        let (rc_src, rc_needs_setup, rc_axes, rc_btns, rc_dev) = bridge
             .map(|b| b.rc_live())
             .unwrap_or((0, false, [0.0, 0.0, -1.0, 0.0], 0, String::new()));
-        let rc_conn = rc_src != 0;
+        let rr_hdr = bridge.map(|b| b.raw_radio()).unwrap_or_default();
+        let rc_conn = if rr_hdr.radio_only {
+            rc_src == 1 || (rc_src == 4 && rr_hdr.axis_count > 0)
+        } else {
+            rc_src == 1 || rc_src == 2 || (rc_src == 4 && rr_hdr.axis_count > 0)
+        };
         let radio_name = if rc_conn && !rc_dev.is_empty() {
             rc_dev.clone()
         } else if rc_conn {
-            "USB Radio".into()
+            if rc_needs_setup { "USB Radio (Not Calibrated)".into() } else { "USB Radio".into() }
         } else {
-            "No radio".into()
+            "No controller".into()
         };
         let lower_dev = radio_name.to_ascii_lowercase();
         let is_rc3 = lower_dev.contains("dji") || lower_dev.contains("rc3") || lower_dev.contains("fpv");
@@ -3029,9 +4218,25 @@ impl Menu {
         } else {
             String::new()
         };
+        let osd_bg_url = if !self.about_open && self.tab == 2 {
+            crate::hero_tex::url_for_osd_bg(game)
+        } else {
+            String::new()
+        };
+        let osd_ov_url = if !self.about_open && self.tab == 2 {
+            crate::hero_tex::url_for_osd_ov(game, osd_idx)
+        } else {
+            String::new()
+        };
+        let osd_tricks_url = if !self.about_open && self.tab == 2 {
+            crate::hero_tex::url_for_osd_tricks(game)
+        } else {
+            String::new()
+        };
 
+        let menu_key_lbl = clean_field(&vk_name(self.hotkeys.keys[4]));
         let mut out = format!(
-            "HDR\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            "HDR\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
             self.tab,
             self.input_dev,
             active_preset,
@@ -3066,7 +4271,13 @@ impl Menu {
             if self.crosshair { 1 } else { 0 },
             self.radar_mode,
             if self.player_marker { 1 } else { 0 },
-            if self.tricks_counter { 1 } else { 0 }
+            if self.tricks_counter { 1 } else { 0 },
+            osd_bg_url,
+            osd_ov_url,
+            menu_key_lbl,
+            self.scroll_top,
+            if self.list_hovered { 1 } else { 0 },
+            osd_tricks_url
         );
 
         for r in rows {
@@ -3079,6 +4290,46 @@ impl Menu {
                 RowKind::Value => "val",
             };
             out.push_str(&format!("\nROW\t{k}\t{}\t{}", r.label, r.val));
+        }
+        out.push_str(&format!("\nCHEV\t{}\t{}", self.chev_hover_slot, self.chev_hover_dir));
+        if self.about_open {
+            let soc_url = crate::hero_tex::url_for_about_socials(game);
+            out.push_str(&format!("\nABOUT_HOV\t{}\t{}", self.about_hover, soc_url));
+        }
+
+        if !self.about_open && self.tab == 0 {
+            let spots_focused = rows.get(self.sel[0]).is_some_and(|r| matches!(r.target, RowTarget::ToggleSpot));
+            let mut items = String::new();
+            if spots_focused {
+                let ppos = game.player().and_then(|p| p.position()).ok();
+                for (k, (name, dist, sx, sy)) in crate::spots::list(ppos).into_iter().take(6).enumerate() {
+                    if k > 0 {
+                        items.push(';');
+                    }
+                    let clean_name: String = clean_field(&name)
+                        .chars()
+                        .map(|c| match c {
+                            '|' | ';' => ' ',
+                            _ => c,
+                        })
+                        .collect();
+                    items.push_str(&format!("{clean_name}|{dist}|{:.0}|{:.0}", sx, sy));
+                }
+            }
+            let (edit_idx, edit_buf) = match self.spot_edit.as_ref() {
+                Some((idx, buf)) => (*idx as i32, buf.as_str()),
+                None => (-1, ""),
+            };
+            let click_id = if game.now_ms() < self.spot_click_until { self.spot_click_id } else { 0 };
+            out.push_str(&format!(
+                "\nSPOTS\t{}\t{}\t{}\t{}\t{}\t{}",
+                if spots_focused { 1 } else { 0 },
+                items,
+                edit_idx,
+                clean_field(edit_buf),
+                self.spot_hover,
+                click_id
+            ));
         }
 
         if !self.about_open && self.tab == 4 {
@@ -3175,7 +4426,7 @@ impl Menu {
             let shint = clean_field(cal_hint);
             let slive = clean_field(live_status_txt);
             out.push_str(&format!(
-                "\nRAD\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{},{},{}\t{},{},{}\t{},{},{}\t{},{},{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                "\nRAD\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{},{},{}\t{},{},{}\t{},{},{}\t{},{},{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
                 self.radio_sub,
                 self.cal.stage,
                 step_dot,
@@ -3185,7 +4436,7 @@ impl Menu {
                 shint,
                 cal_cam,
                 cal_glow,
-                self.stick_mode,
+                if self.cal.stage >= 11 && !self.cal.gimbal_only { self.cal.mode_preview } else { self.stick_mode },
                 rr.axis_count,
                 raw_csv,
                 min_csv,
@@ -3215,11 +4466,328 @@ impl Menu {
                 uvals_csv,
                 umins_csv,
                 umaxs_csv,
-                uact_idx
+                uact_idx,
+                if rc_needs_setup { 1 } else { 0 }
             ));
+            let rates_ui_focused = self.radio_sub == 3
+                && matches!(rows.get(self.sel[4]).map(|r| r.target), Some(RowTarget::PasteRatesFocus));
+            if rates_ui_focused {
+                let (_, preview_lines) = preview_bf_rates(&self.rates_clip);
+                let joined = preview_lines.join("|");
+                let fb = clean_field(&self.rates_feedback);
+                out.push_str(&format!(
+                    "\nRATES_UI\t{}\t{}\t{}\t{}\t{}\t{}",
+                    if self.rates_editing { 2 } else { 1 },
+                    self.rates_board_hover,
+                    self.rates_clip_valid,
+                    self.rates_feedback_kind,
+                    fb,
+                    joined
+                ));
+            }
+            let hotkeys_ui_focused = self.radio_sub == 3
+                && matches!(rows.get(self.sel[4]).map(|r| r.target), Some(RowTarget::OpenHotkeys));
+            if hotkeys_ui_focused {
+                let wait_idx = self.hotkey_wait.map_or(-1, |i| i as i32);
+                let saved_flash = if self.hotkeys_saved_until != 0 && game.now_ms() < self.hotkeys_saved_until {
+                    1
+                } else {
+                    0
+                };
+                let locked_flash = if self.hotkey_wait.is_some()
+                    && self.hotkey_locked_until != 0
+                    && game.now_ms() < self.hotkey_locked_until
+                {
+                    1
+                } else {
+                    0
+                };
+                out.push_str(&format!(
+                    "\nHOTKEYS\t1\t{}\t{}\t{},{},{},{},{}\t{}\t{}\t{}\t{}",
+                    preset_label_for(&self.hotkeys_draft),
+                    wait_idx,
+                    clean_field(&vk_name(self.hotkeys_draft[0])),
+                    clean_field(&vk_name(self.hotkeys_draft[1])),
+                    clean_field(&vk_name(self.hotkeys_draft[2])),
+                    clean_field(&vk_name(self.hotkeys_draft[3])),
+                    clean_field(&vk_name(self.hotkeys_draft[4])),
+                    if self.hotkeys_dirty { 1 } else { 0 },
+                    self.hotkeys_hover,
+                    saved_flash,
+                    locked_flash
+                ));
+            }
         }
         out
     }
+
+    fn load_rates_from_clipboard(&mut self) {
+        let clip = read_clipboard_utf8();
+        let (valid_cnt, _) = preview_bf_rates(&clip);
+        self.rates_clip = clip;
+        self.rates_clip_valid = valid_cnt;
+        self.rates_apply_until = 0;
+        if self.rates_clip.trim().is_empty() {
+            self.rates_feedback = "Clipboard is empty. Copy Betaflight 'set ...' rate lines first.".into();
+            self.rates_feedback_kind = 2;
+        } else if valid_cnt > 0 {
+            self.rates_feedback = format!(
+                "Found {} Betaflight rate line{} — click Apply Rates to load.",
+                valid_cnt,
+                if valid_cnt == 1 { "" } else { "s" }
+            );
+            self.rates_feedback_kind = 1;
+        } else {
+            self.rates_feedback = "No Betaflight rate lines detected (expected e.g. set roll_rc_rate = 70).".into();
+            self.rates_feedback_kind = 2;
+        }
+    }
+
+    fn apply_pasted_rates(&mut self, bridge: Option<&Bridge>, now: u64) {
+        if self.rates_clip_valid == 0 {
+            self.load_rates_from_clipboard();
+        }
+        if self.rates_clip_valid == 0 {
+            self.rates_feedback = "Nothing valid to apply. Copy Betaflight CLI rates, then Paste (Ctrl+V).".into();
+            self.rates_feedback_kind = 2;
+            return;
+        }
+        write_clipboard_utf8(&self.rates_clip);
+        if let Some(b) = bridge {
+            b.send_host_cmd(15);
+            self.rates_feedback = format!(
+                "Applied {} Betaflight rate line{} to your active quad!",
+                self.rates_clip_valid,
+                if self.rates_clip_valid == 1 { "" } else { "s" }
+            );
+            self.rates_feedback_kind = 1;
+            self.rates_apply_until = now.saturating_add(160);
+        }
+    }
+
+    fn poll_rates_editor(&mut self, game: &Game<'_>, now: u64) -> bool {
+        let esc_down = poll_vk(VK_ESCAPE).0;
+        if esc_down && !self.cancel_was {
+            self.rates_editing = false;
+            self.cancel_was = true;
+            self.sounds.play(game, UiSound::Step);
+            return true;
+        }
+        let shift = poll_vk(VK_SHIFT).0;
+        let ctrl = poll_vk(VK_CONTROL).0;
+        if ctrl {
+            return true;
+        }
+        let keys: [(i32, char, char); 43] = [
+            (0x41, 'a', 'A'), (0x42, 'b', 'B'), (0x43, 'c', 'C'), (0x44, 'd', 'D'),
+            (0x45, 'e', 'E'), (0x46, 'f', 'F'), (0x47, 'g', 'G'), (0x48, 'h', 'H'),
+            (0x49, 'i', 'I'), (0x4A, 'j', 'J'), (0x4B, 'k', 'K'), (0x4C, 'l', 'L'),
+            (0x4D, 'm', 'M'), (0x4E, 'n', 'N'), (0x4F, 'o', 'O'), (0x50, 'p', 'P'),
+            (0x51, 'q', 'Q'), (0x52, 'r', 'R'), (0x53, 's', 'S'), (0x54, 't', 'T'),
+            (0x55, 'u', 'U'), (0x56, 'v', 'V'), (0x57, 'w', 'W'), (0x58, 'x', 'X'),
+            (0x59, 'y', 'Y'), (0x5A, 'z', 'Z'),
+            (0x30, '0', ')'), (0x31, '1', '!'), (0x32, '2', '@'), (0x33, '3', '#'),
+            (0x34, '4', '$'), (0x35, '5', '%'), (0x36, '6', '^'), (0x37, '7', '&'),
+            (0x38, '8', '*'), (0x39, '9', '('),
+            (VK_SPACE, ' ', ' '),
+            (VK_OEM_MINUS, '-', '_'),
+            (0xBB, '=', '+'),
+            (0xBE, '.', '.'),
+            (VK_RETURN, '\n', '\n'),
+            (VK_TAB, ' ', ' '),
+            (0xBC, ',', ','),
+        ];
+        let mut changed = false;
+        for (idx, &(vk, lo, hi)) in keys.iter().enumerate() {
+            let down = poll_vk(vk).0;
+            if down && !self.rates_key_was[idx] && self.rates_clip.len() < 1024 {
+                self.rates_clip.push(if shift { hi } else { lo });
+                changed = true;
+            }
+            self.rates_key_was[idx] = down;
+        }
+        let back_rep = self.edit_back_rep.poll(poll_vk(VK_BACK).0, now);
+        let del_rep = self.edit_del_rep.poll(poll_vk(VK_DELETE).0, now);
+        if (back_rep || del_rep) && self.rates_clip.pop().is_some() {
+            changed = true;
+        }
+        if changed {
+            let (vc, _) = preview_bf_rates(&self.rates_clip);
+            self.rates_clip_valid = vc;
+            if self.rates_clip.trim().is_empty() {
+                self.rates_feedback.clear();
+                self.rates_feedback_kind = 0;
+            } else if vc > 0 {
+                self.rates_feedback = format!(
+                    "Found {} Betaflight rate line{} — click Apply Rates to load.",
+                    vc,
+                    if vc == 1 { "" } else { "s" }
+                );
+                self.rates_feedback_kind = 1;
+            } else {
+                self.rates_feedback = "Keep typing (e.g. set roll_rc_rate = 70) or press Ctrl+V.".into();
+                self.rates_feedback_kind = 0;
+            }
+        }
+        true
+    }
+}
+
+fn write_clipboard_utf8(text: &str) {
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    unsafe {
+        use core::ffi::c_void;
+        use zrox_rt::win32::resolve_proc;
+        const CF_UNICODETEXT: u32 = 13;
+        const GMEM_MOVEABLE: u32 = 0x0002;
+        let Some(p_open) = resolve_proc("user32.dll", "OpenClipboard") else { return };
+        let Some(p_empty) = resolve_proc("user32.dll", "EmptyClipboard") else { return };
+        let Some(p_set) = resolve_proc("user32.dll", "SetClipboardData") else { return };
+        let Some(p_close) = resolve_proc("user32.dll", "CloseClipboard") else { return };
+        let Some(p_alloc) = resolve_proc("kernel32.dll", "GlobalAlloc") else { return };
+        let Some(p_lock) = resolve_proc("kernel32.dll", "GlobalLock") else { return };
+        let Some(p_unlock) = resolve_proc("kernel32.dll", "GlobalUnlock") else { return };
+        let open_cb: unsafe extern "system" fn(*mut c_void) -> i32 = core::mem::transmute(p_open);
+        let empty_cb: unsafe extern "system" fn() -> i32 = core::mem::transmute(p_empty);
+        let set_cb: unsafe extern "system" fn(u32, *mut c_void) -> *mut c_void = core::mem::transmute(p_set);
+        let close_cb: unsafe extern "system" fn() -> i32 = core::mem::transmute(p_close);
+        let galloc: unsafe extern "system" fn(u32, usize) -> *mut c_void = core::mem::transmute(p_alloc);
+        let glock: unsafe extern "system" fn(*mut c_void) -> *mut u16 = core::mem::transmute(p_lock);
+        let gunlock: unsafe extern "system" fn(*mut c_void) -> i32 = core::mem::transmute(p_unlock);
+        let mut wide: Vec<u16> = text.encode_utf16().collect();
+        wide.push(0);
+        if open_cb(core::ptr::null_mut()) == 0 {
+            return;
+        }
+        empty_cb();
+        let h = galloc(GMEM_MOVEABLE, wide.len() * 2);
+        if !h.is_null() {
+            let dst = glock(h);
+            if !dst.is_null() {
+                core::ptr::copy_nonoverlapping(wide.as_ptr(), dst, wide.len());
+                gunlock(h);
+                set_cb(CF_UNICODETEXT, h);
+            }
+        }
+        close_cb();
+    }
+    #[cfg(not(all(target_os = "windows", target_arch = "x86_64")))]
+    {
+        let _ = text;
+    }
+}
+
+fn read_clipboard_utf8() -> String {
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    unsafe {
+        use core::ffi::c_void;
+        use zrox_rt::win32::resolve_proc;
+        const CF_UNICODETEXT: u32 = 13;
+        let Some(p_open) = resolve_proc("user32.dll", "OpenClipboard") else { return String::new() };
+        let Some(p_get) = resolve_proc("user32.dll", "GetClipboardData") else { return String::new() };
+        let Some(p_close) = resolve_proc("user32.dll", "CloseClipboard") else { return String::new() };
+        let Some(p_lock) = resolve_proc("kernel32.dll", "GlobalLock") else { return String::new() };
+        let Some(p_unlock) = resolve_proc("kernel32.dll", "GlobalUnlock") else { return String::new() };
+        let open_cb: unsafe extern "system" fn(*mut c_void) -> i32 = core::mem::transmute(p_open);
+        let get_cb: unsafe extern "system" fn(u32) -> *mut c_void = core::mem::transmute(p_get);
+        let close_cb: unsafe extern "system" fn() -> i32 = core::mem::transmute(p_close);
+        let glock: unsafe extern "system" fn(*mut c_void) -> *const u16 = core::mem::transmute(p_lock);
+        let gunlock: unsafe extern "system" fn(*mut c_void) -> i32 = core::mem::transmute(p_unlock);
+        if open_cb(core::ptr::null_mut()) == 0 {
+            return String::new();
+        }
+        let mut result = String::new();
+        let h = get_cb(CF_UNICODETEXT);
+        if !h.is_null() {
+            let ptr = glock(h);
+            if !ptr.is_null() {
+                let mut len = 0usize;
+                while len < 4096 && *ptr.add(len) != 0 {
+                    len += 1;
+                }
+                let slice = core::slice::from_raw_parts(ptr, len);
+                result = String::from_utf16_lossy(slice);
+                gunlock(h);
+            }
+        }
+        close_cb();
+        result
+    }
+    #[cfg(not(all(target_os = "windows", target_arch = "x86_64")))]
+    {
+        String::new()
+    }
+}
+
+fn is_bf_rate_key(k: &str) -> bool {
+    matches!(
+        k,
+        "rates_type"
+            | "roll_rc_rate"
+            | "pitch_rc_rate"
+            | "yaw_rc_rate"
+            | "roll_srate"
+            | "pitch_srate"
+            | "yaw_srate"
+            | "roll_expo"
+            | "pitch_expo"
+            | "yaw_expo"
+            | "roll_rate_limit"
+            | "pitch_rate_limit"
+            | "yaw_rate_limit"
+            | "thr_mid"
+            | "thr_expo"
+            | "throttle_mid"
+            | "throttle_expo"
+    )
+}
+
+fn preview_bf_rates(raw: &str) -> (usize, Vec<String>) {
+    let mut valid = 0usize;
+    let mut lines = Vec::new();
+    for line in raw.lines() {
+        let t = line.trim();
+        if t.is_empty() {
+            continue;
+        }
+        let lower = t.to_ascii_lowercase();
+        let is_valid = if let Some(rest) = lower.strip_prefix("set ") {
+            if let Some((lhs, rhs)) = rest.split_once('=') {
+                is_bf_rate_key(lhs.trim()) && !rhs.trim().is_empty()
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        if is_valid {
+            valid += 1;
+        }
+        if lines.len() < 11 {
+            let mut clean = String::new();
+            for ch in t.chars().take(54) {
+                clean.push(match ch {
+                    '\t' | '\n' | '\r' | '|' => ' ',
+                    c => c,
+                });
+            }
+            lines.push(clean);
+        }
+    }
+    (valid, lines)
+}
+
+fn value_left_chev_x(val: &str) -> f32 {
+    let mut est_w = 10.0f32;
+    for ch in val.chars().map(|c| c.to_ascii_uppercase()) {
+        est_w += match ch {
+            'I' | '1' | ' ' | '.' | ',' | '%' | ':' | '(' | ')' | '/' | '-' => 8.0,
+            'M' | 'W' | 'O' | 'Q' | 'G' | 'D' => 14.2,
+            _ => 12.2,
+        };
+    }
+    let val_w = est_w.clamp(36.0, 255.0);
+    816.0 - val_w
 }
 
 fn rc_c_fallback(r_idx: i32) -> i32 {

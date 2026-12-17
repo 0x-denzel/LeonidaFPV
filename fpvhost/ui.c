@@ -297,6 +297,7 @@ static LRESULT CALLBACK ui_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_MOUSEWHEEL:
         if (!f12_pass) fpv_overlay_mouse_wheel(0.0f, (float)GET_WHEEL_DELTA_WPARAM(wp) / (float)WHEEL_DELTA);
+        else InterlockedExchangeAdd(&g_menu_wheel_delta, (LONG)GET_WHEEL_DELTA_WPARAM(wp));
         return 0;
     case WM_MOUSEHWHEEL:
         if (!f12_pass) fpv_overlay_mouse_wheel((float)GET_WHEEL_DELTA_WPARAM(wp) / (float)WHEEL_DELTA, 0.0f);
@@ -306,7 +307,10 @@ static LRESULT CALLBACK ui_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         int key = ui_key_from_vk(wp, lp);
         if (f12_pass) {
             if (wp == VK_F4 && (msg == WM_SYSKEYDOWN)) break; /* Alt+F4: WM_CLOSE below */
-            if (key && g_ui_settings_key && key == g_ui_settings_key && !(down && (lp & (1 << 30)))) fpv_input_key(key, down);
+            if (key && g_ui_settings_key && key == g_ui_settings_key && !(down && (lp & (1 << 30)))) {
+                if (down) InterlockedExchange(&g_legacy_allow_open, 1);
+                fpv_input_key(key, down);
+            }
             return 0;
         }
         if (key == FPV_KEY_F2 || key == FPV_KEY_F3) return 0;
@@ -349,7 +353,7 @@ static LRESULT CALLBACK ui_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         fpv_input_key(FPV_KEY_RALT, 0);
         return 0;
     case WM_SETCURSOR:
-        SetCursor(f12_pass ? LoadCursorW(NULL, MAKEINTRESOURCEW(32512)) : NULL); /* F12 menu uses OS arrow; F4 draws ImGui cursor */
+        SetCursor((f12_pass || g_menu_mouse_open != 0) ? LoadCursorW(NULL, MAKEINTRESOURCEW(32512)) : NULL); /* F12 menu uses OS arrow; F4 draws ImGui cursor */
         return TRUE;
     case WM_MOUSEACTIVATE:
         return g_ui_interactive ? MA_ACTIVATE : MA_NOACTIVATE;
@@ -661,6 +665,7 @@ static DWORD WINAPI ui_thread(void *arg) {
             int fk = FPV_KEY_F1 + k;
             int mine = (fk == FPV_KEY_F1 && !f1_settings) || fk == FPV_KEY_F2 || fk == FPV_KEY_F3;
             if (down && !(fkeys_was >> k & 1) && fg == g_game && !mine && !alt) {
+                if (g_ui_settings_key && fk == g_ui_settings_key) InterlockedExchange(&g_legacy_allow_open, 1);
                 fpv_input_key(fk, 1);
                 fpv_input_key(fk, 0);
             }
@@ -670,6 +675,7 @@ static DWORD WINAPI ui_thread(void *arg) {
             int svk = ui_vk_from_key(settings_key);
             int sdown = svk ? GetAsyncKeyState(svk) < 0 : 0;
             if (sdown && !skey_was && fg == g_game && !alt) {
+                InterlockedExchange(&g_legacy_allow_open, 1);
                 fpv_input_key(settings_key, 1);
                 fpv_input_key(settings_key, 0);
             }
@@ -679,6 +685,11 @@ static DWORD WINAPI ui_thread(void *arg) {
         }
 
         int open = fpv_overlay_is_open();
+        if (open && !InterlockedCompareExchange(&g_legacy_allow_open, 0, 0)) {
+            /* Suppress libfpv's automatic popup on uncalibrated radios; F12 handles setup. */
+            fpv_overlay_set_open(0);
+            open = 0;
+        }
         int menu_mouse = (g_menu_mouse_open != 0) && !open;
         int interactive = open || menu_mouse;
         if (open != was_open) {
@@ -687,6 +698,7 @@ static DWORD WINAPI ui_thread(void *arg) {
             if (open) {
                 InterlockedExchange(&g_refresh_actions, 1);
             } else {
+                InterlockedExchange(&g_legacy_allow_open, 0);
                 settings_key = ui_settings_key();
                 g_ui_settings_key = settings_key;
                 f1_settings = settings_key == FPV_KEY_F1;
@@ -710,13 +722,12 @@ static DWORD WINAPI ui_thread(void *arg) {
         float dt = (float)(now.QuadPart - last.QuadPart) / (float)freq.QuadPart;
         last = now;
         const fpv_draw_data *dd = NULL;
-        int in_front = fg == g_game || fg == g_ui;
-        if (w > 0 && h > 0 && !menu_mouse) {
+        if (open && w > 0 && h > 0 && !menu_mouse) {
             float scale = dpi_for ? (float)dpi_for(g_game) / 96.0f : 1.0f;
             fpv_overlay_set_display((float)w, (float)h, scale > 0.0f ? scale : 1.0f);
             dd = fpv_overlay_render(dt);
         }
-        int show = w > 0 && h > 0 && (open || menu_mouse || (in_front && dd && dd->total_vertex_count > 0));
+        int show = w > 0 && h > 0 && (open || menu_mouse);
         if (show && ui_buffer(w, h)) {
             /* F4 dims behind ImGui; F12 uses 1/255 alpha just to own the cursor without dimming twice. */
             uint32_t back = open ? 0x50000000u : (menu_mouse ? 0x01000000u : 0u);

@@ -76,14 +76,16 @@ class MenuPanel extends Sprite {
 		"SUPPORT DEVELOPMENT",
 	];
 	static var LANG_TIP_BODY = [
-		"Tips help fund ongoing flight physics tuning, new airframe models, radio hardware profiles, and testing across game updates.",
-		"Las propinas ayudan a financiar el ajuste físico de vuelo, nuevos modelos de drones, emisoras y pruebas en cada actualización.",
-		"As gorjetas ajudam a financiar o ajuste da física de voo, novos modelos de drones, perfis de rádio e testes entre atualizações.",
-		"Vos contributions soutiennent le réglage physique du vol, les nouveaux châssis, le support des radios et les tests.",
-		"Trinkgelder unterstützen Flugphysik-Feintuning, neue Drohnenmodelle, Funk-Unterstützung und Tests bei Updates.",
-		"Tips help fund ongoing flight physics tuning, new airframe models, radio hardware profiles, and testing across game updates.",
-		"Tips help fund ongoing flight physics tuning, new airframe models, radio hardware profiles, and testing across game updates.",
+		"Enjoying LeonidaFPV, DJI Tools, and my other open-source projects? Donations help cover dev & AI tool costs so I can keep improving and building more.",
+		"Disfrutas de LeonidaFPV, DJI Tools y mis otros proyectos open-source? Tus donaciones ayudan a cubrir costos de desarrollo y herramientas de IA.",
+		"Curtindo o LeonidaFPV, DJI Tools e outros projetos open-source? Doacoes ajudam a cobrir custos de dev e ferramentas de IA para continuar criando.",
+		"Vous aimez LeonidaFPV, DJI Tools et mes projets open-source ? Vos dons couvrent les frais de dev et d'IA pour continuer a les ameliorer.",
+		"Dir gefallen LeonidaFPV, DJI Tools und weitere Open-Source-Projekte? Spenden decken Entwicklungs- und KI-Kosten fur neue Updates.",
+		"Enjoying LeonidaFPV, DJI Tools, and my other open-source projects? Donations help cover dev & AI tool costs so I can keep improving and building more.",
+		"Enjoying LeonidaFPV, DJI Tools, and my other open-source projects? Donations help cover dev & AI tool costs so I can keep improving and building more.",
 	];
+
+	static inline var KOFI_QR_25 = "1111111000010100001111111100000100000011110100000110111010111110111010111011011101010100110001011101101110101101000010101110110000010101110111010000011111111010101010101111111000000001110000010000000010111110011001100011111001001010001110000100100010111001100001001111011101110101001101100100100100011001011101101111001010111110010011000001010010101010000110001111010101110111010010110010000111110001100110110111111011111010000000000110010011000110001111111000001000101010111100000101111001110001101110111010111001111111101001011101010010000011011111101110101100111110000110110000010001010011111110011111111010100110000111111";
 
 	var fHeadMed:String;  // Saira Condensed 500
 	var fHeadSemi:String; // Saira Condensed 600
@@ -130,6 +132,12 @@ class MenuPanel extends Sprite {
 	var tfCalDialSeg:Array<TextField> = [];
 	var tfCalSumLbl:Array<TextField> = [];
 	var tfCalSumVal:Array<TextField> = [];
+	var tfModeTitle:Array<TextField> = [];
+	var tfModeSub:Array<TextField> = [];
+	var tfSpotSaveBtn:TextField;
+	var tfSpotEmpty:TextField;
+	var tfSpotName:Array<TextField> = [];
+	var tfSpotSub:Array<TextField> = [];
 	var tfAboutTitle:TextField;
 	var tfAboutBody:TextField;
 	var tfAboutBtns:Array<TextField> = [];
@@ -157,6 +165,9 @@ class MenuPanel extends Sprite {
 	var tfRadAux:Array<TextField> = [];
 	var tfRadRaw:Array<TextField> = [];
 	var tfRadMeta:Array<TextField> = [];
+	var tfRatesBoard:TextField;
+	var tfRatesStatus:TextField;
+	var tfRatesBtns:Array<TextField> = [];
 
 	// Parsed Tab 5 (RADIO) payload state
 	var radSub:Int = 0;
@@ -199,6 +210,7 @@ class MenuPanel extends Sprite {
 	var radUbarMin:Array<Float> = [-1.0, -1.0, -1.0, -1.0];
 	var radUbarMax:Array<Float> = [1.0, 1.0, 1.0, 1.0];
 	var radUbarActIdx:Int = -1;
+	var radNeedSetup:Bool = false;
 
 	var stageW:Float = 1920;
 	var stageH:Float = 1080;
@@ -238,6 +250,34 @@ class MenuPanel extends Sprite {
 	var isRc3:Bool = false;
 	var heroKind:String = "five";
 	var droneStats:Array<Array<String>> = [];
+	var spotsFocused:Bool = false;
+	var spotItems:Array<Array<String>> = [];
+	var spotEditIdx:Int = -1;
+	var spotEditBuf:String = "";
+	var spotHoverId:Int = 0;
+	var spotClickId:Int = 0;
+	var chevHoverSlot:Int = -1;
+	var chevHoverDir:Int = 0;
+	var aboutHoverId:Int = 0;
+	var aboutSocUrl:String = "";
+	var loadedAboutSocUrl:String = "";
+	var ratesUiFocused:Bool = false;
+	var ratesUiEditing:Bool = false;
+	var ratesUiHover:Int = 0;
+	var ratesUiValid:Int = 0;
+	var ratesUiFbKind:Int = 0;
+	var ratesUiFb:String = "";
+	var ratesUiLines:Array<String> = [];
+	var menuKeyLbl:String = "F12";
+	var hotkeysUiFocused:Bool = false;
+	var hotkeysUiPreset:String = "F-Keys";
+	var hotkeysWaitIdx:Int = -1;
+	var hotkeysKeys:Array<String> = ["F2", "F3", "F1", "R", "F12"];
+	var hotkeysDirty:Bool = false;
+	var hotkeysHover:Int = 0;
+	var hotkeysSaved:Bool = false;
+	var hotkeysLocked:Bool = false;
+	var listHovered:Bool = false;
 
 	var rowData:Array<Array<String>> = [];
 	var selRow:Int = 0;
@@ -269,7 +309,23 @@ class MenuPanel extends Sprite {
 	var heroLoader:Loader;
 	var heroImgUrl:String = "";
 	var loadedHeroUrl:String = "";
+	var heroBaseY:Float = 294;
 	var radioImgUrl:String = "";
+	var osdBgWrap:Sprite;
+	var osdBgMask:Shape;
+	var osdBgLoader:Loader;
+	var osdBgUrl:String = "";
+	var loadedOsdBgUrl:String = "";
+	var osdOvWrap:Sprite;
+	var osdOvMask:Shape;
+	var osdOvLoaders:Array<Loader> = [];
+	var osdOvLoaded:Array<String> = ["", "", "", ""];
+	var osdOvUrl:String = "";
+	var osdTricksLoader:Loader;
+	var osdTricksLoaded:String = "";
+	var osdTricksUrl:String = "";
+	var aboutSocLoader:Loader;
+	var bfont:Array<Int> = [];
 	public var dbgPhase:String = "";
 	public var lastErr:String = "";
 
@@ -311,13 +367,23 @@ class MenuPanel extends Sprite {
 
 	public function tickAnim() {
 		if (!visible) return;
-		if (tabIdx == 1) {
-			heroPhase += 0.13;
+		if (!aboutOpen && tabIdx == 1) {
+			heroPhase += 0.38;
 			if (heroPhase >= 24.0) heroPhase -= 24.0;
+			if (!dirtyAnim && loadedHeroUrl != "") {
+				var idx = Std.int(heroPhase) % 24;
+				heroLoader.x = -(idx % 6) * 200.0;
+				heroLoader.y = -Std.int(idx / 6) * 140.0;
+				heroWrap.y = heroBaseY - 178 + Math.sin(heroPhase * 0.52) * 3.0;
+				return;
+			}
 			dirtyAnim = true;
 		}
 		if (!aboutOpen && tabIdx == 4 && (radSub == 0 || radSub == 2) && ctrlView.visible) {
 			if (ctrlView.stepAnim(false)) dirtyAnim = true;
+		}
+		if (spotEditIdx >= 0 || ratesUiEditing) {
+			dirtyAnim = true;
 		}
 		if (!dirtyAnim) return;
 		try {
@@ -354,8 +420,45 @@ class MenuPanel extends Sprite {
 		stageRoot.addChild(chrome);
 		rowsGfx = new Shape();
 		stageRoot.addChild(rowsGfx);
+
+		osdBgWrap = new Sprite();
+		osdBgLoader = new Loader();
+		osdBgWrap.addChild(osdBgLoader);
+		osdBgMask = new Shape();
+		osdBgWrap.addChild(osdBgMask);
+		osdBgLoader.mask = osdBgMask;
+		osdBgWrap.visible = false;
+		stageRoot.addChild(osdBgWrap);
+
+		osdOvWrap = new Sprite();
+		for (i in 0...4) {
+			var ld = new Loader();
+			ld.visible = false;
+			osdOvWrap.addChild(ld);
+			osdOvLoaders.push(ld);
+		}
+		osdTricksLoader = new Loader();
+		osdTricksLoader.visible = false;
+		osdOvWrap.addChild(osdTricksLoader);
+		osdOvMask = new Shape();
+		osdOvWrap.addChild(osdOvMask);
+		osdOvWrap.mask = osdOvMask;
+		osdOvWrap.visible = false;
+		stageRoot.addChild(osdOvWrap);
+
+		var bfHex = BFontData.HEX;
+		var bi = 0;
+		while (bi + 1 < bfHex.length) {
+			bfont.push(Std.parseInt("0x" + bfHex.substr(bi, 2)));
+			bi += 2;
+		}
+
 		rightGfx = new Shape();
 		stageRoot.addChild(rightGfx);
+
+		aboutSocLoader = new Loader();
+		aboutSocLoader.visible = false;
+		stageRoot.addChild(aboutSocLoader);
 
 		ctrlView = new LiftoffController(fHeadSemi, fHeadMed);
 		stageRoot.addChild(ctrlView);
@@ -375,7 +478,7 @@ class MenuPanel extends Sprite {
 		tfBrand = mkTf(stageRoot, fHeadBold, 74, COL_WHITE, TextFormatAlign.LEFT);
 		tfBrand.text = "LEONIDAFPV";
 		tfBadge = mkTf(stageRoot, fHeadSemi, 20, COL_WHITE, TextFormatAlign.CENTER);
-		tfBadge.text = "DRONE MOD V0.1";
+		tfBadge.text = "DRONE MOD V1.0";
 		tfSubBadge = mkTf(stageRoot, fHeadSemi, 20, COL_WHITE, TextFormatAlign.LEFT, 0.85);
 		tfSubBadge.text = "FPV SETTINGS";
 		tfAboutBtn = mkTf(stageRoot, fHeadSemi, 22, COL_WHITE, TextFormatAlign.CENTER);
@@ -402,7 +505,7 @@ class MenuPanel extends Sprite {
 		tfCaption.multiline = true;
 
 		tfFootLeft = mkTf(stageRoot, fHeadMed, 22, COL_WHITE, TextFormatAlign.LEFT, 0.75);
-		tfFootLeft.text = "LEONIDAFPV // V0.1";
+		tfFootLeft.text = "LEONIDAFPV // V1.0";
 
 		for (i in 0...4) {
 			tfHintGlyphs.push(mkTf(stageRoot, fHeadSemi, 20, COL_WHITE, TextFormatAlign.CENTER));
@@ -432,7 +535,7 @@ class MenuPanel extends Sprite {
 			tfRcBtns.push(mkTf(stageRoot, fHeadSemi, 18, COL_WHITE, TextFormatAlign.CENTER));
 		}
 		var osdShadow:Array<BitmapFilter> = [new GlowFilter(0x000000, 0.90, 2.5, 2.5, 3.0, 1)];
-		for (i in 0...22) {
+		for (i in 0...23) {
 			var ptf = mkTf(stageRoot, fOsd, 22, COL_WHITE, TextFormatAlign.LEFT);
 			ptf.filters = osdShadow;
 			tfPreview.push(ptf);
@@ -445,6 +548,11 @@ class MenuPanel extends Sprite {
 		for (i in 0...6) tfRadAux.push(mkTf(stageRoot, fHeadSemi, 18, COL_WHITE, TextFormatAlign.LEFT));
 		for (i in 0...8) tfRadRaw.push(mkTf(stageRoot, fHeadMed, 18, COL_WHITE, TextFormatAlign.LEFT));
 		for (i in 0...8) tfRadMeta.push(mkTf(stageRoot, fHeadSemi, 20, COL_WHITE, TextFormatAlign.LEFT));
+		tfRatesBoard = mkTf(stageRoot, fMono, 15, COL_WHITE, TextFormatAlign.LEFT, 0.90);
+		tfRatesBoard.multiline = true;
+		tfRatesBoard.wordWrap = true;
+		tfRatesStatus = mkTf(stageRoot, fHeadSemi, 18, COL_WHITE, TextFormatAlign.LEFT, 0.95);
+		for (i in 0...3) tfRatesBtns.push(mkTf(stageRoot, fHeadBold, 19, COL_WHITE, TextFormatAlign.CENTER));
 
 		tfCalBadge = mkTf(stageRoot, fHeadBold, 17, COL_WHITE, TextFormatAlign.CENTER);
 		tfCalStep = mkTf(stageRoot, fHeadSemi, 22, COL_CYAN, TextFormatAlign.RIGHT);
@@ -462,6 +570,22 @@ class MenuPanel extends Sprite {
 		for (i in 0...6) {
 			tfCalSumLbl.push(mkTf(stageRoot, fHeadMed, 16, COL_WHITE, TextFormatAlign.LEFT, 0.62));
 			tfCalSumVal.push(mkTf(stageRoot, fHeadSemi, 22, COL_WHITE, TextFormatAlign.LEFT));
+		}
+		for (i in 0...4) {
+			tfModeTitle.push(mkTf(stageRoot, fHeadBold, 24, COL_WHITE, TextFormatAlign.LEFT));
+			var subTf = mkTf(stageRoot, fBody, 15, COL_WHITE, TextFormatAlign.LEFT, 0.80);
+			subTf.wordWrap = true;
+			subTf.multiline = true;
+			tfModeSub.push(subTf);
+		}
+		tfSpotSaveBtn = mkTf(stageRoot, fHeadBold, 19, COL_WHITE, TextFormatAlign.CENTER);
+		tfSpotSaveBtn.text = "+ SAVE HERE";
+		tfSpotEmpty = mkTf(stageRoot, fHeadMed, 20, COL_WHITE, TextFormatAlign.CENTER, 0.68);
+		tfSpotEmpty.wordWrap = true;
+		tfSpotEmpty.multiline = true;
+		for (i in 0...6) {
+			tfSpotName.push(mkTf(stageRoot, fHeadSemi, 24, COL_WHITE, TextFormatAlign.LEFT));
+			tfSpotSub.push(mkTf(stageRoot, fHeadMed, 16, COL_WHITE, TextFormatAlign.LEFT, 0.58));
 		}
 		tfAboutTitle = mkTf(stageRoot, fHeadBold, 26, COL_WHITE, TextFormatAlign.LEFT);
 		tfAboutBody = mkTf(stageRoot, fBody, 17, COL_WHITE, TextFormatAlign.LEFT, 0.85);
@@ -487,7 +611,9 @@ class MenuPanel extends Sprite {
 	function fmt(tf:TextField, fontName:String, size:Int, col:Int, align:TextFormatAlign, alpha = 1.0) {
 		var keep = tf.text;
 		tf.alpha = alpha;
-		tf.defaultTextFormat = new TextFormat(fontName, size, col, false, null, null, null, null, align);
+		var f = new TextFormat(fontName, size, col, false, null, null, null, null, align);
+		if (tf.multiline) f.leading = -Math.round(size * 0.42);
+		tf.defaultTextFormat = f;
 		tf.text = keep;
 	}
 
@@ -571,12 +697,88 @@ class MenuPanel extends Sprite {
 			if (osdRadarMode < 0 || osdRadarMode > 3) osdRadarMode = 0;
 			osdMarker = h.length <= 34 || h[34] == "1";
 			osdTricks = h.length <= 35 || h[35] == "1";
+			osdBgUrl = h.length > 36 ? safeStr(h[36]) : "";
+			osdOvUrl = h.length > 37 ? safeStr(h[37]) : "";
+			menuKeyLbl = h.length > 38 && h[38] != "" ? safeStr(h[38]) : "F12";
+			var hdrScrollTop = h.length > 39 ? safeInt(h[39], -1) : -1;
+			if (hdrScrollTop >= 0) scrollTop = hdrScrollTop;
+			listHovered = h.length > 40 && h[40] == "1";
+			osdTricksUrl = h.length > 41 ? safeStr(h[41]) : "";
 			ctrlView.setRadioImgUrl(radioImgUrl);
+			spotsFocused = false;
+			spotItems = [];
+			spotEditIdx = -1;
+			spotEditBuf = "";
+			spotHoverId = 0;
+			spotClickId = 0;
+			chevHoverSlot = -1;
+			chevHoverDir = 0;
+			aboutHoverId = 0;
+			aboutSocUrl = "";
+			ratesUiFocused = false;
+			ratesUiEditing = false;
+			ratesUiHover = 0;
+			ratesUiValid = 0;
+			ratesUiFbKind = 0;
+			ratesUiFb = "";
+			ratesUiLines = [];
+			hotkeysUiFocused = false;
+			hotkeysUiPreset = "F-Keys";
+			hotkeysWaitIdx = -1;
+			hotkeysKeys = ["F2", "F3", "F1", "R", "F12"];
+			hotkeysDirty = false;
+			hotkeysHover = 0;
+			hotkeysSaved = false;
+			hotkeysLocked = false;
 			dbgPhase = "parse:rows";
 			for (i in 1...lines.length) {
 				var p = lines[i].split("\t");
 				if (p.length >= 3 && p[0] == "ROW") {
 					rowData.push([safeStr(p[1]), safeStr(p[2]), p.length > 3 ? safeStr(p[3]) : ""]);
+				} else if (p.length >= 2 && p[0] == "SPOTS") {
+					spotsFocused = p[1] == "1";
+					if (p.length > 2 && p[2] != "") {
+						var items = p[2].split(";");
+						for (it in items) {
+							if (it == "") continue;
+							var cols = it.split("|");
+							spotItems.push([
+								cols.length > 0 ? safeStr(cols[0]) : "FPV SPOT",
+								cols.length > 1 ? safeStr(cols[1]) : "-1",
+								cols.length > 2 ? safeStr(cols[2]) : "0",
+								cols.length > 3 ? safeStr(cols[3]) : "0",
+							]);
+						}
+					}
+					spotEditIdx = p.length > 3 ? safeInt(p[3], -1) : -1;
+					spotEditBuf = p.length > 4 ? safeStr(p[4]) : "";
+					spotHoverId = p.length > 5 ? safeInt(p[5], 0) : 0;
+					spotClickId = p.length > 6 ? safeInt(p[6], 0) : 0;
+				} else if (p.length >= 3 && p[0] == "CHEV") {
+					chevHoverSlot = safeInt(p[1], -1);
+					chevHoverDir = safeInt(p[2], 0);
+				} else if (p.length >= 2 && p[0] == "ABOUT_HOV") {
+					aboutHoverId = safeInt(p[1], 0);
+					aboutSocUrl = p.length > 2 ? safeStr(p[2]) : "";
+				} else if (p.length >= 6 && p[0] == "RATES_UI") {
+					ratesUiFocused = p[1] == "1" || p[1] == "2";
+					ratesUiEditing = p[1] == "2";
+					ratesUiHover = safeInt(p[2], 0);
+					ratesUiValid = safeInt(p[3], 0);
+					ratesUiFbKind = safeInt(p[4], 0);
+					ratesUiFb = safeStr(p[5]);
+					var rawLines = p.length > 6 ? safeStr(p[6]) : "";
+					ratesUiLines = rawLines != "" ? rawLines.split("|") : [];
+				} else if (p.length >= 5 && p[0] == "HOTKEYS") {
+					hotkeysUiFocused = p[1] == "1" || p[1] == "2";
+					hotkeysUiPreset = safeStr(p[2]);
+					hotkeysWaitIdx = safeInt(p[3], -1);
+					var ks = safeStr(p[4]).split(",");
+					for (k in 0...5) hotkeysKeys[k] = k < ks.length && ks[k] != "" ? safeStr(ks[k]) : hotkeysKeys[k];
+					hotkeysDirty = p.length > 5 && p[5] == "1";
+					hotkeysHover = p.length > 6 ? safeInt(p[6], 0) : 0;
+					hotkeysSaved = p.length > 7 && p[7] == "1";
+					hotkeysLocked = p.length > 8 && p[8] == "1";
 				} else if (p.length >= 25 && p[0] == "RAD") {
 					radSub = safeInt(p[1], 0);
 					radCalStage = safeInt(p[2], 0);
@@ -621,22 +823,26 @@ class MenuPanel extends Sprite {
 					if (p.length > 38) parseFloatCsv(p[38], radUbarMin, -1.0);
 					if (p.length > 39) parseFloatCsv(p[39], radUbarMax, 1.0);
 					radUbarActIdx = p.length > 40 ? safeInt(p[40], -1) : -1;
+					radNeedSetup = p.length > 41 && p[41] == "1";
 				}
 			}
 		} else {
 			tabIdx = 0;
 			aboutOpen = false;
+			listHovered = false;
+			osdTricksUrl = "";
 			for (line in lines) {
 				if (line == "") continue;
 				var p = line.split("\t");
 				rowData.push(["val", safeStr(p[0]), p.length > 1 ? safeStr(p[1]) : ""]);
 			}
 		}
-		if (selRow < scrollTop) scrollTop = selRow;
 		var isRadIdle = !aboutOpen && tabIdx == 4 && radCalStage == 0;
 		var calSummary = !aboutOpen && tabIdx == 4 && radSub == 0 && radCalStage == 13;
-		var maxVis = calSummary ? 4 : (isRadIdle || rowData.length > 7 ? 8 : 7);
-		if (selRow >= scrollTop + maxVis) scrollTop = selRow - maxVis + 1;
+		var calModePick = !aboutOpen && tabIdx == 4 && radSub == 0 && radCalStage == 11;
+		var maxVis = calSummary ? 4 : (calModePick ? 6 : ((isRadIdle || rowData.length > 7) ? 8 : 7));
+		if (rowData.length <= maxVis) scrollTop = 0;
+		else if (scrollTop + maxVis > rowData.length) scrollTop = rowData.length - maxVis;
 		if (scrollTop < 0) scrollTop = 0;
 		if (prevTabIdx != tabIdx) {
 			animFocusY = -1;
@@ -681,21 +887,30 @@ class MenuPanel extends Sprite {
 		for (i in 0...6) tfRadAux[i].visible = false;
 		for (i in 0...8) tfRadRaw[i].visible = false;
 		for (i in 0...8) tfRadMeta[i].visible = false;
+		tfRatesBoard.visible = false;
+		tfRatesStatus.visible = false;
+		for (i in 0...3) tfRatesBtns[i].visible = false;
 		tfCamAngle.visible = false;
 		tfCamFov.visible = false;
 		tfCurveMax.visible = false;
 		heroWrap.visible = false;
+		osdBgWrap.visible = false;
+		osdOvWrap.visible = false;
+		aboutSocLoader.visible = false;
 		tfAboutTitle.visible = false;
 		tfAboutBody.visible = false;
 		for (i in 0...2) tfAboutBtns[i].visible = false;
 		for (i in 0...3) { tfAboutMetaLbl[i].visible = false; tfAboutMetaVal[i].visible = false; }
+		tfSpotSaveBtn.visible = false;
+		tfSpotEmpty.visible = false;
+		for (i in 0...6) { tfSpotName[i].visible = false; tfSpotSub[i].visible = false; }
 	}
 
 	function drawChevron(g:Graphics, cx:Float, cy:Float, dir:Int, col:Int, a:Float) {
-		g.lineStyle(2.2, col, a);
-		g.moveTo(cx - dir * 3.5, cy - 5.5);
-		g.lineTo(cx + dir * 3.5, cy);
-		g.lineTo(cx - dir * 3.5, cy + 5.5);
+		g.lineStyle(2.4, col, a);
+		g.moveTo(cx - dir * 4.0, cy - 6.0);
+		g.lineTo(cx + dir * 4.0, cy);
+		g.lineTo(cx - dir * 4.0, cy + 6.0);
 		g.lineStyle();
 	}
 
@@ -936,6 +1151,7 @@ class MenuPanel extends Sprite {
 		tfCalDialLbl.visible = false;
 		for (i in 0...2) tfCalDialSeg[i].visible = false;
 		for (i in 0...6) { tfCalSumLbl[i].visible = false; tfCalSumVal[i].visible = false; }
+		for (i in 0...4) { tfModeTitle[i].visible = false; tfModeSub[i].visible = false; }
 
 		if (isRad && radCalStage == 0) {
 			var sy = py + 34.0;
@@ -993,7 +1209,7 @@ class MenuPanel extends Sprite {
 
 		if (calCardMode) {
 			var cardY = py + 62.0;
-			var cardH = radCalStage == 12 ? 248.0 : (radCalAlert ? 364.0 : 292.0);
+			var cardH = radCalStage == 12 ? 276.0 : (radCalAlert ? 364.0 : 292.0);
 			rg.beginFill(0x0C0910, 0.72);
 			rg.lineStyle(1, COL_WHITE, 0.15);
 			rg.drawRoundRect(lx, cardY, lw, cardH, 12, 12);
@@ -1008,13 +1224,13 @@ class MenuPanel extends Sprite {
 
 			tfCalSub.visible = true;
 			tfCalSub.text = radCalHint;
-			fmt(tfCalSub, fBody, 18, COL_WHITE, TextFormatAlign.LEFT, 0.82);
-			tfCalSub.x = lx + 24; tfCalSub.y = cardY + 58; tfCalSub.width = lw - 48;
+			fmt(tfCalSub, fBody, 17, COL_WHITE, TextFormatAlign.LEFT, 0.82);
+			tfCalSub.x = lx + 24; tfCalSub.y = cardY + 56; tfCalSub.width = lw - 48;
 			tfCalSub.height = tfCalSub.textHeight + 6;
 
 			// .cal-mbar (12px) + borderless .cal-cd (28px bold cyan/teal digit)
-			var mY = cardY + 94.0;
-			var cdW = 38.0;
+			var mY = radCalStage == 12 ? (cardY + 104.0) : (cardY + 94.0);
+			var cdW = 42.0;
 			var barW = lw - 48 - cdW - 10;
 			rg.beginFill(COL_WHITE, 0.12);
 			rg.drawRoundRect(lx + 24, mY + 8, barW, 12, 6, 6);
@@ -1030,7 +1246,7 @@ class MenuPanel extends Sprite {
 			tfCalCd.text = Std.string(radCalSecs);
 			fmt(tfCalCd, fHeadBold, 28, radCalDone ? COL_TEAL : COL_CYAN, TextFormatAlign.RIGHT);
 			tfCalCd.x = lx + lw - 24 - cdW; tfCalCd.width = cdW;
-			centerTf(tfCalCd, mY - 2, 30);
+			centerTf(tfCalCd, mY, 28);
 
 			tfCalStatL.visible = true;
 			tfCalStatL.text = up(radCalLiveStatus);
@@ -1040,7 +1256,7 @@ class MenuPanel extends Sprite {
 
 			tfCalStatR.visible = true;
 			tfCalStatR.text = radCalStage == 12
-				? (radCalDone ? "SAVING..." : "LISTENING")
+				? (radCalDone ? (radCalPct + "%") : "LISTENING")
 				: (radCalPct > 0 ? (radCalPct + "%") : "LISTENING");
 			fmt(tfCalStatR, fHeadSemi, 17, radCalDone ? COL_TEAL : COL_CYAN, TextFormatAlign.RIGHT);
 			tfCalStatR.x = lx + lw - 124; tfCalStatR.y = mY + 34; tfCalStatR.width = 100;
@@ -1055,7 +1271,17 @@ class MenuPanel extends Sprite {
 				tfUbarLbl[0].x = lx + 24; tfUbarLbl[0].width = 166;
 				centerTf(tfUbarLbl[0], uY, 22);
 
-				var dax = (radGimbalInfo[0] >= 0 && radGimbalInfo[0] < 8) ? radGimbalInfo[0] : 4;
+				var dax = (radGimbalInfo[0] >= 0 && radGimbalInfo[0] < 8) ? radGimbalInfo[0] : -1;
+				if (dax < 0) {
+					var lim = Std.int(Math.min(8, Math.max(4, radRawCnt)));
+					var bestD = 0.05;
+					dax = 4;
+					for (k in 0...lim) {
+						if (k == radStickAxes[0] || k == radStickAxes[1] || k == radStickAxes[2] || k == radStickAxes[3]) continue;
+						var diff = Math.abs(radRawAxes[k] - radCenterAxes[k]);
+						if (diff > bestD) { bestD = diff; dax = k; }
+					}
+				}
 				var dVal = radRawAxes[dax];
 				var dPct = Math.max(0.0, Math.min(1.0, (dVal + 1.0) * 0.5));
 				var tbX = lx + 196; var tbW = lw - 220;
@@ -1077,10 +1303,10 @@ class MenuPanel extends Sprite {
 				rg.drawRoundRect(tbX + tbW * dPct - 2, uY + 2, 4, 18, 2, 2);
 				rg.endFill();
 
-				// Dial hardware row cleanly anchored at py + 248..286 (screen y = 550..588)
-				var dRowY = cardY + 186.0;
-				rg.beginFill(COL_WHITE, 0.10);
-				rg.drawRect(lx + 24, dRowY - 8, lw - 48, 1);
+				// Dial hardware row cleanly separated below the bar (screen y = 580..618)
+				var dRowY = cardY + 216.0;
+				rg.beginFill(COL_WHITE, 0.12);
+				rg.drawRect(lx + 24, dRowY - 12, lw - 48, 1);
 				rg.endFill();
 				tfCalDialLbl.visible = true;
 				fmt(tfCalDialLbl, fHeadSemi, 19, COL_WHITE, TextFormatAlign.LEFT, 0.62);
@@ -1211,7 +1437,111 @@ class MenuPanel extends Sprite {
 				}
 			}
 
-			dbgPhase = "rows:caption";
+		dbgPhase = "rows:caption";
+			tfCaption.x = lx; tfCaption.y = py + 532; tfCaption.width = lw;
+			tfCaption.text = up(captionText);
+			fmt(tfCaption, fHeadMed, 21, COL_WHITE, TextFormatAlign.LEFT, 0.62);
+			tfCaption.height = Math.max(48.0, tfCaption.textHeight + 14);
+			return animating;
+		}
+
+		// Stage 11 Mode Selection: 2x2 grid matching design/menu-prototype/index.html
+		if (calModePick) {
+			var cardY = py + 62.0;
+			var cardH = 344.0;
+			rg.beginFill(0x0C0910, 0.72);
+			rg.lineStyle(1, COL_WHITE, 0.15);
+			rg.drawRoundRect(lx, cardY, lw, cardH, 12, 12);
+			rg.endFill();
+			rg.lineStyle();
+
+			tfCalTitle.visible = true;
+			tfCalTitle.text = "CHOOSE STICK MODE";
+			fmt(tfCalTitle, fHeadBold, 34, COL_WHITE, TextFormatAlign.LEFT);
+			tfCalTitle.x = lx + 24; tfCalTitle.y = cardY + 18; tfCalTitle.width = lw - 48;
+			tfCalTitle.height = tfCalTitle.textHeight + 8;
+
+			tfCalSub.visible = true;
+			tfCalSub.text = "Pick the stick layout that matches your radio (move sticks to preview on the right).";
+			fmt(tfCalSub, fBody, 17, COL_WHITE, TextFormatAlign.LEFT, 0.82);
+			tfCalSub.x = lx + 24; tfCalSub.y = cardY + 58; tfCalSub.width = lw - 48;
+			tfCalSub.height = tfCalSub.textHeight + 8;
+
+			var modes = [
+				["MODE 1", "L: PITCH / YAW · R: THR / ROLL"],
+				["MODE 2", "L: THR / YAW · R: PITCH / ROLL"],
+				["MODE 3", "L: THR / ROLL · R: PITCH / YAW"],
+				["MODE 4", "L: PITCH / ROLL · R: THR / YAW"],
+			];
+			var gx0 = lx + 24.0;
+			var gy0 = cardY + 114.0;
+			var cw = (lw - 48.0 - 12.0) * 0.5;
+			var ch = 96.0;
+			for (i in 0...4) {
+				var col = i % 2;
+				var row = Std.int(i / 2);
+				var cx = gx0 + col * (cw + 12.0);
+				var cy = gy0 + row * (ch + 12.0);
+				var isFocus = selRow == i;
+				var isSel = radStickMode == (i + 1);
+				if (isFocus) {
+					gradFill(rg, COL_PINK, COL_ORANGE, 0.92, 0.92, cx, cy, cw, ch);
+					rg.lineStyle(1.5, COL_PINK, 0.95);
+				} else if (isSel) {
+					rg.beginFill(0x0E1B24, 0.82);
+					rg.lineStyle(1.5, COL_CYAN, 0.85);
+				} else {
+					rg.beginFill(COL_ROW, 0.78);
+					rg.lineStyle(1, COL_WHITE, 0.16);
+				}
+				rg.drawRoundRect(cx, cy, cw, ch, 9, 9);
+				rg.endFill();
+				rg.lineStyle();
+
+				tfModeTitle[i].visible = true;
+				tfModeTitle[i].text = modes[i][0];
+				fmt(tfModeTitle[i], fHeadBold, 24, COL_WHITE, TextFormatAlign.LEFT);
+				tfModeTitle[i].x = cx + 16; tfModeTitle[i].y = cy + 16; tfModeTitle[i].width = cw - 32;
+				tfModeTitle[i].height = tfModeTitle[i].textHeight + 6;
+
+				tfModeSub[i].visible = true;
+				tfModeSub[i].text = modes[i][1];
+				fmt(tfModeSub[i], fBody, 15, COL_WHITE, TextFormatAlign.LEFT, isFocus ? 0.94 : 0.76);
+				tfModeSub[i].x = cx + 16; tfModeSub[i].y = cy + 48; tfModeSub[i].width = cw - 32;
+				tfModeSub[i].height = tfModeSub[i].textHeight + 6;
+			}
+
+			var mBtns = ["<- BACK", "CANCEL"];
+			var bw = 114.0;
+			var bGap = 10.0;
+			var by = py + 462.0;
+			var bh = 42.0;
+			for (k in 0...2) {
+				var bx = lx + k * (bw + bGap);
+				var isCancel = k == 1;
+				var isFocus = selRow == (4 + k);
+				if (isFocus && (inputDev != "kb" || !isCancel)) {
+					rg.beginFill(COL_ROW, 0.90);
+					rg.lineStyle(1.5, COL_PINK, 0.92);
+				} else if (isCancel) {
+					rg.beginFill(COL_ROW, 0.15);
+					rg.lineStyle(1, COL_WHITE, isFocus ? 0.55 : 0.16);
+				} else {
+					rg.beginFill(COL_ROW, 0.72);
+					rg.lineStyle(1, COL_WHITE, 0.16);
+				}
+				rg.drawRoundRect(bx, by, bw, bh, 8, 8);
+				rg.endFill();
+				rg.lineStyle();
+				var bt = tfCalBtns[k];
+				bt.visible = true;
+				bt.text = mBtns[k];
+				fitText(bt, fHeadSemi, 20, 14, COL_WHITE, TextFormatAlign.CENTER, isCancel && !isFocus ? 0.62 : 0.92);
+				bt.x = bx; bt.width = bw;
+				centerTf(bt, by, bh);
+			}
+
+		dbgPhase = "rows:caption";
 			tfCaption.x = lx; tfCaption.y = py + 532; tfCaption.width = lw;
 			tfCaption.text = up(captionText);
 			fmt(tfCaption, fHeadMed, 21, COL_WHITE, TextFormatAlign.LEFT, 0.62);
@@ -1268,6 +1598,8 @@ class MenuPanel extends Sprite {
 		var rh:Float = calSummary ? 50.0 : (calModePick ? 54.0 : (isRad ? 50.0 : (compact ? 52.0 : 60.0)));
 		var gap:Float = calSummary || calModePick ? 8.0 : (isRad || compact ? 6.0 : 8.0);
 		var maxVis = calSummary ? 4 : (calModePick ? 6 : (compact ? 8 : 7));
+		if (rowData.length <= maxVis) scrollTop = 0;
+		else if (scrollTop + maxVis > rowData.length) scrollTop = rowData.length - maxVis;
 
 		dbgPhase = "rows:cards";
 		var end = Std.int(Math.min(rowData.length, scrollTop + maxVis));
@@ -1419,27 +1751,57 @@ class MenuPanel extends Sprite {
 			} else {
 				// action / val with crisp vector chevrons (no missing font arrow glyph)
 				var isAct = kind == "act";
-				var showArrows = kind == "val" && focused;
-				var rightPad = (isAct || showArrows) ? 18.0 : 0.0;
+				var showArrows = kind == "val";
+				var showActChev = isAct && !(tabIdx == 4 && radSub == 2);
+				var rightPad = showArrows ? 22.0 : (showActChev ? 12.0 : 0.0);
 				vtf.visible = true;
 				vtf.text = up(val);
 				vtf.width = lw * 0.44;
 				fitText(vtf, fHeadSemi, 26, 18, COL_WHITE, TextFormatAlign.RIGHT, focused ? 1.0 : 0.62);
 				var valW = Math.min(lw * 0.44, vtf.textWidth + 10.0);
-				ltf.width = Math.max(180.0, lw - valW - rightPad - (showArrows ? 24.0 : 0.0) - 54.0);
+				ltf.width = Math.max(180.0, lw - valW - rightPad - (showArrows ? 26.0 : 0.0) - 54.0);
 				fitText(ltf, fHeadSemi, maxLabelSize, 20, COL_WHITE, TextFormatAlign.LEFT);
 				centerTf(ltf, ry, rh);
 				vtf.x = lx + lw - 22 - rightPad - valW; vtf.width = valW;
 				centerTf(vtf, ry, rh);
 				var colChev = COL_WHITE;
-				var alChev = focused ? 0.92 : 0.48;
-				if (isAct || showArrows) {
-					drawChevron(rg, lx + lw - 28, ry + rh * 0.5, 1, colChev, alChev);
+				var alChev = focused ? 1.0 : 0.62;
+				var cyChev = ry + rh * 0.5;
+				if (showActChev || showArrows) {
+					var rcx = lx + lw - 28.0;
+					var rHov = showArrows && chevHoverSlot == slot && chevHoverDir == 1;
+					if (rHov) {
+						rg.beginFill(COL_WHITE, focused ? 0.22 : 0.14);
+						rg.drawRoundRect(rcx - 14.0, cyChev - 15.0, 28.0, 30.0, 6.0, 6.0);
+						rg.endFill();
+					}
+					drawChevron(rg, rcx, cyChev, 1, colChev, rHov ? 1.0 : alChev);
 				}
 				if (showArrows) {
-					drawChevron(rg, vtf.x - 10, ry + rh * 0.5, -1, colChev, alChev);
+					var lcx = vtf.x - 12.0;
+					var lHov = chevHoverSlot == slot && chevHoverDir == -1;
+					if (lHov) {
+						rg.beginFill(COL_WHITE, focused ? 0.22 : 0.14);
+						rg.drawRoundRect(lcx - 14.0, cyChev - 15.0, 28.0, 30.0, 6.0, 6.0);
+						rg.endFill();
+					}
+					drawChevron(rg, lcx, cyChev, -1, colChev, lHov ? 1.0 : alChev);
 				}
 			}
+		}
+
+		if (rowData.length > maxVis && listHovered) {
+			var listH = maxVis * (rh + gap) - gap;
+			var sbx = lx + lw + 10.0;
+			rg.beginFill(COL_WHITE, 0.10);
+			rg.drawRoundRect(sbx, top, 4.0, listH, 2.0, 2.0);
+			rg.endFill();
+			var thumbH = Math.max(36.0, listH * (maxVis / rowData.length));
+			var maxTop = Math.max(1, rowData.length - maxVis);
+			var thumbY = top + (listH - thumbH) * (scrollTop / maxTop);
+			gradFill(rg, COL_PINK, COL_ORANGE, 0.90, 0.90, sbx, thumbY, 4.0, thumbH, Math.PI * 0.5);
+			rg.drawRoundRect(sbx, thumbY, 4.0, thumbH, 2.0, 2.0);
+			rg.endFill();
 		}
 
 		dbgPhase = "rows:caption";
@@ -1468,7 +1830,7 @@ class MenuPanel extends Sprite {
 			tfRightTitle.x = px; tfRightTitle.y = top; tfRightTitle.width = pw - 190; tfRightTitle.height = tfRightTitle.textHeight + 10;
 
 			fmt(tfRadMeta[0], fHeadSemi, 20, COL_CYAN, TextFormatAlign.RIGHT);
-			tfRadMeta[0].visible = true; tfRadMeta[0].text = "V0.1 · DERAFPV";
+			tfRadMeta[0].visible = true; tfRadMeta[0].text = "V1.0 · DERAFPV";
 			tfRadMeta[0].x = px + pw - 190; tfRadMeta[0].y = top + 12; tfRadMeta[0].width = 190; tfRadMeta[0].height = tfRadMeta[0].textHeight + 8;
 
 			fmt(tfRightSub, fHeadMed, 22, COL_WHITE, TextFormatAlign.LEFT, 0.65);
@@ -1476,55 +1838,32 @@ class MenuPanel extends Sprite {
 			tfRightSub.x = px; tfRightSub.y = top + 50; tfRightSub.width = pw; tfRightSub.height = tfRightSub.textHeight + 10;
 
 			var cy = top + 96.0;
-			var ch = 250.0;
+			var ch = 212.0;
 			g.beginFill(0x0B0910, 0.45);
 			g.lineStyle(1, COL_WHITE, 0.14);
 			g.drawRoundRect(px, cy, pw, ch, 14, 14);
 			g.endFill();
 			g.lineStyle();
 
-			// White rounded QR code box (156x156) drawn cleanly in pure vector modules
-			var qBox = 156.0;
+			// Real scannable 25x25 Ko-fi QR code (https://ko-fi.com/derafpv) in 152x152 white box
+			var qBox = 152.0;
 			var qx = px + 24.0;
 			var qy = cy + (ch - qBox) * 0.5;
 			g.beginFill(0xFFFFFF, 1.0);
 			g.drawRoundRect(qx, qy, qBox, qBox, 10, 10);
 			g.endFill();
-			var cell = 6.0;
-			var qox = qx + 15.0;
-			var qoy = qy + 15.0;
-			var drawFinder = function(fx0:Int, fy0:Int) {
-				for (yy in 0...7) for (xx in 0...7) {
-					if (xx == 0 || xx == 6 || yy == 0 || yy == 6 || (xx >= 2 && xx <= 4 && yy >= 2 && yy <= 4)) {
-						g.beginFill(0x14111A, 1.0);
-						g.drawRect(qox + (fx0 + xx) * cell, qoy + (fy0 + yy) * cell, cell, cell);
-						g.endFill();
-					}
-				}
-			};
-			drawFinder(0, 0); drawFinder(14, 0); drawFinder(0, 14);
-			for (t in 0...3) {
-				var p = 8 + t * 2;
-				g.beginFill(0x14111A, 1.0);
-				g.drawRect(qox + p * cell, qoy + 6 * cell, cell, cell);
-				g.drawRect(qox + 6 * cell, qoy + p * cell, cell, cell);
-				g.endFill();
-			}
-			var qBits = "1011001110101101010011010110110010101101011001101011010110101011";
-			var qk = 0;
-			for (yy in 8...20) {
-				for (xx in 8...20) {
-					var bit = qBits.charAt(qk % qBits.length) == "1";
-					qk++;
-					if ((xx == 14 && yy == 14) || bit) {
-						if (!((xx > 13 && yy > 13 && xx < 17 && yy < 17) && ((xx + yy) % 2 == 1))) {
-							g.beginFill(0x14111A, 1.0);
-							g.drawRect(qox + xx * cell, qoy + yy * cell, cell, cell);
-							g.endFill();
-						}
+			var cell = 5.04;
+			var qox = qx + 13.0;
+			var qoy = qy + 13.0;
+			g.beginFill(0x14111A, 1.0);
+			for (yy in 0...25) {
+				for (xx in 0...25) {
+					if (KOFI_QR_25.charAt(yy * 25 + xx) == "1") {
+						g.drawRect(qox + xx * cell, qoy + yy * cell, cell, cell);
 					}
 				}
 			}
+			g.endFill();
 
 			var bx = qx + qBox + 24.0;
 			var bw = px + pw - 24.0 - bx;
@@ -1535,38 +1874,37 @@ class MenuPanel extends Sprite {
 
 			tfAboutBody.visible = true;
 			tfAboutBody.text = LANG_TIP_BODY[langIdx];
-			fmt(tfAboutBody, fBody, 16, COL_WHITE, TextFormatAlign.LEFT, 0.85);
-			tfAboutBody.x = bx; tfAboutBody.y = cy + 60; tfAboutBody.width = bw; tfAboutBody.height = 114;
+			fmt(tfAboutBody, fBody, 15, COL_WHITE, TextFormatAlign.LEFT, 0.85);
+			tfAboutBody.x = bx; tfAboutBody.y = cy + 58; tfAboutBody.width = bw; tfAboutBody.height = 80;
 
-			var aBtns = ["KO-FI.COM/DERAFPV", "PATREON.COM/DERAFPV"];
-			var abw = (bw - 12.0) * 0.5;
-			for (i in 0...2) {
-				var ax = bx + i * (abw + 12.0);
-				var ay = cy + ch - 52.0;
-				if (i == 0) gradFill(g, COL_PINK, COL_ORANGE, 1.0, 1.0, ax, ay, abw, 36);
-				else {
-					g.beginFill(COL_WHITE, 0.08);
-					g.lineStyle(1, COL_WHITE, 0.22);
-				}
-				g.drawRoundRect(ax, ay, abw, 36, 8, 8);
+			var kHov = aboutHoverId == 1 || selRow == 3;
+			var ax = bx;
+			var ay = cy + 144.0 - (kHov ? 1.5 : 0.0);
+			if (kHov) {
+				g.beginFill(COL_PINK, 0.24);
+				g.drawRoundRect(ax - 3, ay - 3, bw + 6, 42, 11, 11);
 				g.endFill();
-				g.lineStyle();
-				tfAboutBtns[i].visible = true;
-				tfAboutBtns[i].text = aBtns[i];
-				fitText(tfAboutBtns[i], fHeadSemi, 18, 13, COL_WHITE, TextFormatAlign.CENTER);
-				tfAboutBtns[i].x = ax; tfAboutBtns[i].width = abw;
-				centerTf(tfAboutBtns[i], ay, 36);
 			}
+			gradFill(g, COL_PINK, COL_ORANGE, 1.0, 1.0, ax, ay, bw, 36);
+			g.lineStyle(kHov ? 1.5 : 0, COL_WHITE, kHov ? 0.80 : 0.0);
+			g.drawRoundRect(ax, ay, bw, 36, 8, 8);
+			g.endFill();
+			g.lineStyle();
+			tfAboutBtns[0].visible = true;
+			tfAboutBtns[0].text = "KO-FI.COM/DERAFPV";
+			fitText(tfAboutBtns[0], fHeadSemi, 19, 14, COL_WHITE, TextFormatAlign.CENTER);
+			tfAboutBtns[0].x = ax; tfAboutBtns[0].width = bw;
+			centerTf(tfAboutBtns[0], ay, 36);
 
-			// 3 Metadata columns below Support card with single shared top divider (.about-meta)
-			var my = cy + ch + 22.0;
+			// 3 Metadata columns below Support card with single shared top divider
+			var my = cy + ch + 20.0;
 			var mw = (pw - 24.0) / 3.0;
 			g.beginFill(COL_WHITE, 0.14);
 			g.drawRect(px, my, pw, 1);
 			g.endFill();
 			var mPairs = [
 				["CREATOR", "DERAFPV"],
-				["VERSION", "V0.1 (PROTO)"],
+				["VERSION", "V1.0"],
 				["LANGUAGE", up(LANG_NAMES[langIdx])],
 			];
 			for (i in 0...3) {
@@ -1574,18 +1912,207 @@ class MenuPanel extends Sprite {
 				tfAboutMetaLbl[i].visible = true;
 				tfAboutMetaLbl[i].text = mPairs[i][0];
 				fmt(tfAboutMetaLbl[i], fHeadMed, 16, COL_WHITE, TextFormatAlign.LEFT, 0.62);
-				tfAboutMetaLbl[i].x = mx; tfAboutMetaLbl[i].y = my + 16; tfAboutMetaLbl[i].width = mw; tfAboutMetaLbl[i].height = 20;
+				tfAboutMetaLbl[i].x = mx; tfAboutMetaLbl[i].y = my + 12; tfAboutMetaLbl[i].width = mw; tfAboutMetaLbl[i].height = Math.max(26.0, tfAboutMetaLbl[i].textHeight + 10);
 
 				tfAboutMetaVal[i].visible = true;
 				tfAboutMetaVal[i].text = mPairs[i][1];
 				fitText(tfAboutMetaVal[i], fHeadSemi, 22, 16, COL_WHITE, TextFormatAlign.LEFT);
-				tfAboutMetaVal[i].x = mx; tfAboutMetaVal[i].y = my + 40; tfAboutMetaVal[i].width = mw; tfAboutMetaVal[i].height = 28;
+				tfAboutMetaVal[i].x = mx; tfAboutMetaVal[i].y = my + 36; tfAboutMetaVal[i].width = mw; tfAboutMetaVal[i].height = Math.max(30.0, tfAboutMetaVal[i].textHeight + 10);
 			}
 
-			fmt(tfRightNote, fHeadMed, 16, COL_WHITE, TextFormatAlign.LEFT, 0.54);
-			tfRightNote.visible = true;
-			tfRightNote.text = "PLACEHOLDER LINKS · SWAP BEFORE PUBLIC RELEASE";
-			tfRightNote.x = px; tfRightNote.y = my + 86; tfRightNote.width = pw; tfRightNote.height = 24;
+			// 5 Big clickable website & social icons (@derafpv: baked from DeraFPV site SVGs)
+			var iw = (pw - 48.0) / 5.0;
+			var ih = 58.0;
+			var iy = my + 84.0;
+			var creatorFocus = selRow == 2;
+			for (k in 0...5) {
+				var sHov = aboutHoverId == (2 + k);
+				var ix = px + k * (iw + 12.0);
+				var sy = iy - (sHov ? 2.0 : 0.0);
+				if (sHov) {
+					g.beginFill(COL_PINK, 0.22);
+					g.drawRoundRect(ix - 2, sy - 2, iw + 4, ih + 4, 12, 12);
+					g.endFill();
+				}
+				g.beginFill(0x0B0910, sHov ? 0.78 : 0.56);
+				g.lineStyle(sHov ? 1.8 : 1.0, sHov ? COL_PINK : (creatorFocus ? COL_ORANGE : COL_WHITE), sHov ? 0.95 : (creatorFocus ? 0.45 : 0.16));
+				g.drawRoundRect(ix, sy, iw, ih, 10, 10);
+				g.endFill();
+				g.lineStyle();
+			}
+			if (aboutSocUrl != "") {
+				aboutSocLoader.visible = true;
+				aboutSocLoader.x = px;
+				aboutSocLoader.y = iy;
+				if (loadedAboutSocUrl != aboutSocUrl) {
+					loadedAboutSocUrl = aboutSocUrl;
+					try { aboutSocLoader.load(new URLRequest(aboutSocUrl)); } catch (_:Dynamic) {}
+				}
+			}
+		} else if (tabIdx == 0 && spotsFocused) {
+			// SAVED FPV SPOTS MANAGER
+			fmt(tfRightTitle, fHeadBold, 42, COL_WHITE, TextFormatAlign.LEFT);
+			tfRightTitle.visible = true; tfRightTitle.text = "SAVED FPV SPOTS";
+			tfRightTitle.x = px; tfRightTitle.y = top; tfRightTitle.width = pw - 180;
+			tfRightTitle.height = tfRightTitle.textHeight + 10;
+
+			fmt(tfRightSub, fHeadMed, 20, COL_WHITE, TextFormatAlign.LEFT, 0.62);
+			tfRightSub.visible = true;
+			tfRightSub.text = spotItems.length + " SAVED · HOLD F3 ON FOOT OR MAP";
+			tfRightSub.x = px; tfRightSub.y = top + 48; tfRightSub.width = pw;
+			tfRightSub.height = tfRightSub.textHeight + 8;
+
+			// Top-right + SAVE HERE button
+			var sbW = 168.0; var sbH = 38.0;
+			var sbHover = spotHoverId == 1;
+			var sbClick = spotClickId == 1;
+			var sbX = px + pw - sbW;
+			var sbY = top + 4.0 + (sbClick ? 1.5 : (sbHover ? -1.5 : 0.0));
+			if (sbHover || sbClick) {
+				g.beginFill(COL_PINK, sbClick ? 0.35 : 0.22);
+				g.drawRoundRect(sbX - 3, sbY - 3, sbW + 6, sbH + 6, 11, 11);
+				g.endFill();
+			}
+			gradFill(g, sbClick ? 0xFF66A8 : COL_PINK, sbClick ? 0xFF9F5A : COL_ORANGE, 1.0, 1.0, sbX, sbY, sbW, sbH);
+			g.lineStyle(sbHover ? 1.5 : 0, COL_WHITE, sbHover ? 0.65 : 0.0);
+			g.drawRoundRect(sbX, sbY, sbW, sbH, 8, 8);
+			g.endFill();
+			g.lineStyle();
+			tfSpotSaveBtn.visible = true;
+			tfSpotSaveBtn.text = "+ SAVE HERE";
+			fmt(tfSpotSaveBtn, fHeadBold, 19, COL_WHITE, TextFormatAlign.CENTER);
+			tfSpotSaveBtn.x = sbX; tfSpotSaveBtn.width = sbW;
+			centerTf(tfSpotSaveBtn, sbY, sbH);
+
+			var sy = top + 96.0;
+			if (spotItems.length == 0) {
+				g.beginFill(0x0B0910, 0.52);
+				g.lineStyle(1, COL_WHITE, 0.14);
+				g.drawRoundRect(px, sy, pw, 124, 12, 12);
+				g.endFill();
+				g.lineStyle();
+				tfSpotEmpty.visible = true;
+				tfSpotEmpty.text = "NO FPV SPOTS SAVED YET\nCLICK + SAVE HERE OR HOLD F3 ON FOOT / MAP";
+				fmt(tfSpotEmpty, fHeadMed, 20, COL_WHITE, TextFormatAlign.CENTER, 0.68);
+				tfSpotEmpty.x = px + 24; tfSpotEmpty.y = sy + 36; tfSpotEmpty.width = pw - 48;
+				tfSpotEmpty.height = tfSpotEmpty.textHeight + 10;
+			} else {
+				var maxSpots = Std.int(Math.min(6, spotItems.length));
+				for (i in 0...maxSpots) {
+					var it = spotItems[i];
+					var cy = sy + i * 72.0;
+					var ch = 62.0;
+					var isEditing = (spotEditIdx == i);
+					var rowHov = spotHoverId >= 10 + i * 3 && spotHoverId <= 10 + i * 3 + 2;
+					g.beginFill(0x0B0910, isEditing ? 0.78 : (rowHov ? 0.68 : 0.56));
+					g.lineStyle(1, COL_WHITE, isEditing ? 0.24 : (rowHov ? 0.28 : 0.14));
+					g.drawRoundRect(px, cy, pw, ch, 10, 10);
+					g.endFill();
+					g.lineStyle();
+
+					if (isEditing) {
+						var inpX = px + 14.0;
+						var inpY = cy + 12.0;
+						var inpW = pw - 178.0;
+						var inpH = 38.0;
+						g.beginFill(0x000000, 0.36);
+						g.lineStyle(1.4, COL_PINK, 0.65);
+						g.drawRoundRect(inpX, inpY, inpW, inpH, 6, 6);
+						g.endFill();
+						g.lineStyle();
+						tfSpotName[i].visible = true;
+						var blinkCaret = (Std.int(flash.Lib.getTimer() / 500) % 2 == 0) ? "|" : "";
+						tfSpotName[i].text = up(spotEditBuf) + blinkCaret;
+						tfSpotName[i].x = inpX + 10; tfSpotName[i].width = inpW - 20;
+						fitText(tfSpotName[i], fHeadSemi, 22, 16, COL_WHITE, TextFormatAlign.LEFT);
+						centerTf(tfSpotName[i], inpY, inpH);
+						tfSpotSub[i].visible = false;
+					} else {
+						tfSpotName[i].visible = true;
+						tfSpotName[i].text = up(it[0]);
+						tfSpotName[i].x = px + 18; tfSpotName[i].width = pw - 176;
+						fitText(tfSpotName[i], fHeadSemi, 24, 18, COL_WHITE, TextFormatAlign.LEFT);
+						tfSpotName[i].height = tfSpotName[i].textHeight + 4;
+
+						var distVal = safeInt(it[1], -1);
+						var distTxt = distVal >= 0 ? (distVal + " M AWAY · ") : "";
+						tfSpotSub[i].visible = true;
+						tfSpotSub[i].text = distTxt + "X " + it[2] + ", Y " + it[3];
+						fmt(tfSpotSub[i], fHeadMed, 16, COL_WHITE, TextFormatAlign.LEFT, 0.58);
+						tfSpotSub[i].x = px + 18; tfSpotSub[i].width = pw - 176;
+						tfSpotSub[i].height = tfSpotSub[i].textHeight + 4;
+
+						var lineGap = -7.0;
+						var blockH = tfSpotName[i].textHeight + lineGap + tfSpotSub[i].textHeight;
+						var startY = cy + (ch - blockH) * 0.5 - 2.5;
+						tfSpotName[i].y = startY;
+						tfSpotSub[i].y = startY + tfSpotName[i].textHeight + lineGap;
+					}
+
+					var baseBtnY = cy + 12.0;
+					var btnW = 38.0; var btnH = 38.0;
+					var delX = px + pw - 14.0 - btnW;
+					var renX = delX - 8.0 - btnW;
+					var jmpX = renX - 8.0 - btnW;
+
+					var jmpId = 10 + i * 3;
+					var renId = jmpId + 1;
+					var delId = jmpId + 2;
+
+					// Jump / Teleport (location pin / warp arrow) button
+					var jH = spotHoverId == jmpId;
+					var jC = spotClickId == jmpId;
+					var jY = baseBtnY + (jC ? 1.5 : (jH ? -1.5 : 0.0));
+					g.beginFill(COL_CYAN, jC ? 0.45 : (jH ? 0.30 : 0.15));
+					g.lineStyle(jH || jC ? 1.5 : 1, COL_CYAN, jH || jC ? 1.0 : 0.48);
+					g.drawRoundRect(jmpX, jY, btnW, btnH, 7, 7);
+					g.endFill();
+					var jcx = jmpX + btnW * 0.5; var jcy = jY + btnH * 0.5;
+					g.lineStyle(2.0, jH || jC ? COL_WHITE : COL_CYAN, 0.98);
+					g.drawCircle(jcx, jcy - 3.5, 5.2);
+					g.moveTo(jcx - 4.6, jcy - 0.5); g.lineTo(jcx, jcy + 7.5); g.lineTo(jcx + 4.6, jcy - 0.5);
+					g.lineStyle();
+					g.beginFill(jH || jC ? COL_WHITE : COL_CYAN, 0.98);
+					g.drawCircle(jcx, jcy - 3.5, 1.8);
+					g.endFill();
+
+					// Rename (pencil / check when editing) button
+					var rH = spotHoverId == renId;
+					var rC = spotClickId == renId;
+					var rY = baseBtnY + (rC ? 1.5 : (rH ? -1.5 : 0.0));
+					g.beginFill(isEditing ? COL_PINK : COL_WHITE, isEditing ? 0.28 : (rC ? 0.32 : (rH ? 0.20 : 0.08)));
+					g.lineStyle(rH || rC || isEditing ? 1.5 : 1, isEditing ? COL_PINK : COL_WHITE, isEditing ? 0.85 : (rH || rC ? 0.65 : 0.20));
+					g.drawRoundRect(renX, rY, btnW, btnH, 7, 7);
+					g.endFill();
+					var pcx = renX + btnW * 0.5; var pcy = rY + btnH * 0.5;
+					g.lineStyle(2.0, COL_WHITE, 0.95);
+					if (isEditing) {
+						g.moveTo(pcx - 6.0, pcy + 0.5); g.lineTo(pcx - 1.5, pcy + 5.0); g.lineTo(pcx + 6.5, pcy - 5.0);
+					} else {
+						g.moveTo(pcx - 5.5, pcy + 5.5); g.lineTo(pcx - 4.5, pcy + 1.5);
+						g.lineTo(pcx + 3.0, pcy - 6.0); g.lineTo(pcx + 6.0, pcy - 3.0);
+						g.lineTo(pcx - 1.5, pcy + 4.5); g.lineTo(pcx - 5.5, pcy + 5.5);
+					}
+					g.lineStyle();
+
+					// Delete (trash) button
+					var dH = spotHoverId == delId;
+					var dC = spotClickId == delId;
+					var dY = baseBtnY + (dC ? 1.5 : (dH ? -1.5 : 0.0));
+					g.beginFill(COL_RED, dC ? 0.45 : (dH ? 0.32 : 0.16));
+					g.lineStyle(dH || dC ? 1.5 : 1, COL_RED, dH || dC ? 1.0 : 0.48);
+					g.drawRoundRect(delX, dY, btnW, btnH, 7, 7);
+					g.endFill();
+					var tcx = delX + btnW * 0.5; var tcy = dY + btnH * 0.5;
+					g.lineStyle(2.0, dH || dC ? COL_WHITE : COL_RED, 0.96);
+					g.moveTo(tcx - 6.5, tcy - 4.5); g.lineTo(tcx + 6.5, tcy - 4.5);
+					g.moveTo(tcx - 2.8, tcy - 4.5); g.lineTo(tcx - 1.8, tcy - 7.5); g.lineTo(tcx + 1.8, tcy - 7.5); g.lineTo(tcx + 2.8, tcy - 4.5);
+					g.drawRect(tcx - 4.5, tcy - 4.5, 9.0, 11.5);
+					g.moveTo(tcx - 1.5, tcy - 1.5); g.lineTo(tcx - 1.5, tcy + 4.2);
+					g.moveTo(tcx + 1.5, tcy - 1.5); g.lineTo(tcx + 1.5, tcy + 4.2);
+					g.lineStyle();
+				}
+			}
 		} else if (tabIdx == 0) {
 			// FLY SUMMARY
 			fmt(tfRightTitle, fHeadBold, 44, COL_WHITE, TextFormatAlign.LEFT);
@@ -1614,8 +2141,9 @@ class MenuPanel extends Sprite {
 				tfSumRight[i].x = px + 200; tfSumRight[i].y = sy - 3; tfSumRight[i].width = pw - 200; tfSumRight[i].height = tfSumRight[i].textHeight + 8;
 
 				if (i == 4) {
-					g.beginFill(radioConn ? COL_GREEN : COL_RED, 1.0);
-					g.drawCircle(px + pw - tfSumRight[i].textWidth - 18, sy + 14, 6);
+					var dotY = tfSumRight[i].y + 2.0 + tfSumRight[i].textHeight * 0.52;
+					g.beginFill(radioConn ? (radNeedSetup ? COL_AMBER : COL_GREEN) : COL_RED, 1.0);
+					g.drawCircle(px + pw - tfSumRight[i].textWidth - 18, dotY, 6);
 					g.endFill();
 				}
 				g.beginFill(COL_WHITE, 0.14);
@@ -1651,7 +2179,7 @@ class MenuPanel extends Sprite {
 				tfStatBig[i].height = tfStatBig[i].textHeight + 10;
 			}
 		} else if (tabIdx == 2) {
-			// OSD LIVE PREVIEW
+			// OSD LIVE PREVIEW (1:1 HUD OVER SHARED BG-4.PNG BACKDROP)
 			fmt(tfRightTitle, fHeadBold, 44, COL_WHITE, TextFormatAlign.LEFT);
 			tfRightTitle.visible = true; tfRightTitle.text = up(osdLabel);
 			tfRightTitle.x = px; tfRightTitle.y = top; tfRightTitle.width = pw; tfRightTitle.height = tfRightTitle.textHeight + 10;
@@ -1661,162 +2189,125 @@ class MenuPanel extends Sprite {
 			tfRightSub.x = px; tfRightSub.y = top + 50; tfRightSub.width = pw; tfRightSub.height = tfRightSub.textHeight + 10;
 
 			var frameX = px; var oy = top + 106; var frameW = pw; var oh = pw * 9.0 / 16.0;
+			var isDigital = safeStr(videoSummary).toLowerCase().indexOf("digital") >= 0;
+			var isAnalog = safeStr(videoSummary).toLowerCase().indexOf("analog") >= 0;
 			var ow = isWide ? frameW : (oh * 4.0 / 3.0);
 			var ox = isWide ? frameX : (frameX + (frameW - ow) * 0.5);
-			if (!isWide) {
-				g.beginFill(0x07060A, 0.92);
-				g.drawRoundRect(frameX, oy, frameW, oh, 12, 12);
+
+			// Solid dark base + pillarbox frame on chrome (behind osdBgWrap) so the backdrop stays bright
+			var cg = chrome.graphics;
+			cg.beginFill(0x07060A, 0.96);
+			cg.drawRoundRect(frameX, oy, frameW, oh, 12, 12);
+			cg.endFill();
+
+			if (osdBgUrl != "") {
+				osdBgWrap.visible = true;
+				osdBgWrap.x = frameX;
+				osdBgWrap.y = oy;
+				osdBgLoader.scaleX = frameW / 640.0;
+				osdBgLoader.scaleY = oh / 360.0;
+				var mg = osdBgMask.graphics;
+				mg.clear();
+				mg.beginFill(0xFFFFFF, 1.0);
+				if (isWide) mg.drawRoundRect(0, 0, frameW, oh, 12, 12);
+				else mg.drawRect(ox - frameX, 0, ow, oh);
+				mg.endFill();
+				if (loadedOsdBgUrl != osdBgUrl) {
+					loadedOsdBgUrl = osdBgUrl;
+					try { osdBgLoader.load(new URLRequest(osdBgUrl)); } catch (_:Dynamic) {}
+				}
+			} else {
+				gradFill(g, 0x2A1A36, 0x160E1E, 1.0, 1.0, ox, oy, ow, oh, Math.PI * 0.5);
+				roundRectComplex(g, ox, oy, ow, oh, isWide ? 12 : 0, isWide ? 12 : 0, isWide ? 12 : 0, isWide ? 12 : 0);
 				g.endFill();
 			}
-			gradFill(g, 0x8FC3E8, 0xF2C6A8, 1.0, 1.0, ox, oy, ow, oh * 0.49, Math.PI * 0.5);
-			roundRectComplex(g, ox, oy, ow, oh * 0.49, isWide ? 12 : 0, isWide ? 12 : 0, 0, 0);
-			g.endFill();
-			gradFill(g, 0x6B6F7A, 0x3D3F46, 1.0, 1.0, ox, oy + oh * 0.49, ow, oh * 0.51, Math.PI * 0.5);
-			roundRectComplex(g, ox, oy + oh * 0.49, ow, oh * 0.51, 0, 0, isWide ? 12 : 0, isWide ? 12 : 0);
-			g.endFill();
-			// Subtle analog scanlines if Analog
-			if (safeStr(videoSummary).toLowerCase().indexOf("analog") >= 0) {
-				var scanY = oy + 6.0;
-				while (scanY < oy + oh - 4.0) {
-					g.beginFill(0x000000, 0.12);
-					g.drawRect(ox, scanY, ow, 2);
+
+			// Analog video look: radial corner vignette + field scanlines (Osd.hx drawLines)
+			if (isAnalog) {
+				var mVign = new Matrix();
+				mVign.createGradientBox(ow * 1.25, oh * 1.35, 0, ox - ow * 0.125, oy - oh * 0.175);
+				g.beginGradientFill(GradientType.RADIAL, [0x000000, 0x000000, 0x000000], [0.0, 0.08, 0.42], [0, 170, 255], mVign);
+				g.drawRect(ox, oy, ow, oh);
+				g.endFill();
+				g.beginFill(0x252D38, 0.08);
+				g.drawRect(ox, oy, ow, oh);
+				g.endFill();
+				var scanY = oy + 4.0;
+				while (scanY < oy + oh - 3.0) {
+					g.beginFill(0x100C18, 0.14);
+					g.drawRect(ox, scanY, ow, 2.0);
 					g.endFill();
-					scanY += 6.0;
+					scanY += 5.0;
 				}
 			}
-			g.lineStyle(1, COL_WHITE, 0.14);
+			g.lineStyle(1, COL_WHITE, 0.16);
 			g.drawRoundRect(frameX, oy, frameW, oh, 12, 12);
 			g.lineStyle();
 
 			if (osdMode != 4) {
-				var setPrev = function(i:Int, txt:String, x:Float, y:Float, w:Float, sz:Int, align:TextFormatAlign, col:Int = 0xFFFFFF) {
+				var showOv = (osdOvUrl != "" && osdMode >= 0 && osdMode < 4) || (osdTricks && osdTricksUrl != "");
+				if (showOv) {
+					osdOvWrap.visible = true;
+					osdOvWrap.x = ox;
+					osdOvWrap.y = oy;
+					var om = osdOvMask.graphics;
+					om.clear();
+					om.beginFill(0xFFFFFF, 1.0);
+					if (isWide) om.drawRoundRect(0, 0, ow, oh, 12, 12);
+					else om.drawRect(0, 0, ow, oh);
+					om.endFill();
+					for (i in 0...4) {
+						var ld = osdOvLoaders[i];
+						ld.visible = (i == osdMode && osdOvUrl != "");
+						if (ld.visible) {
+							ld.scaleX = ow / 640.0;
+							ld.scaleY = oh / 360.0;
+							if (osdOvLoaded[i] != osdOvUrl) {
+								osdOvLoaded[i] = osdOvUrl;
+								try { ld.load(new URLRequest(osdOvUrl)); } catch (_:Dynamic) {}
+							}
+						}
+					}
+					osdTricksLoader.visible = osdTricks && osdTricksUrl != "";
+					if (osdTricksLoader.visible) {
+						osdTricksLoader.scaleX = ow / 640.0;
+						osdTricksLoader.scaleY = oh / 360.0;
+						if (osdTricksLoaded != osdTricksUrl) {
+							osdTricksLoaded = osdTricksUrl;
+							try { osdTricksLoader.load(new URLRequest(osdTricksUrl)); } catch (_:Dynamic) {}
+						}
+					}
+				}
+				var setPrev = function(i:Int, txt:String, x:Float, y:Float, w:Float, sz:Int, align:TextFormatAlign, col:Int = 0xFFFFFF, useMono:Bool = false) {
 					if (i >= tfPreview.length) return;
 					var tf = tfPreview[i];
 					tf.visible = true;
 					tf.text = txt;
-					fmt(tf, fOsd, sz, col, align);
+					fmt(tf, useMono ? fMono : fOsd, sz, col, align);
 					tf.x = x; tf.y = y; tf.width = w; tf.height = tf.textHeight + 8;
 				};
-				if (osdMode == 0 || osdMode == 1) {
-					// 1:1 DJI Avata 2 / O4 Goggles vector HUD scaled from 1920/1440 x 1080 space via DjiIcons
-					var isO4 = osdMode == 1;
-					var sc = oh / 1080.0;
-					var refW = isWide ? 1920.0 : 1440.0;
-					var hudOx = ox + (ow - refW * sc) * 0.5;
-					var fs = function(s:Float):Int return Math.round(Math.max(8.0, s * sc));
 
-					// #3 53-tick fine DJI gimbal pitch ladder (right-edge rail)
-					if (osdLadder) {
-						var sLeft = refW - 106.0; var sTop = 228.0; var sH = 610.0; var lcx = sLeft + 13.0;
-						for (t in 0...53) {
-							var ty = oy + (sTop + (t / 52.0) * sH) * sc;
-							var tw = ((t % 10 == 2) ? 24.0 : (t % 5 == 2 ? 17.0 : 10.0)) * sc;
-							var th = ((t % 10 == 2) ? 2.4 : 1.8) * sc;
-							var alp = (t % 10 == 2) ? 1.0 : 0.82;
-							g.beginFill(COL_WHITE, alp);
-							g.drawRect(hudOx + lcx * sc - tw * 0.5, ty - th * 0.5, tw, th);
-							g.endFill();
-						}
-						var pct = Math.max(0.04, Math.min(0.96, (75.0 - uptilt) / 160.0));
-						var my = oy + (sTop + pct * sH) * sc;
-						var dotCx = hudOx + (sLeft + 13.0) * sc;
-						g.beginFill(COL_WHITE, 1.0);
-						g.drawCircle(dotCx, my, Math.max(2.5, 9.0 * sc));
-						g.endFill();
-						setPrev(12, Math.round(uptilt) + "°", dotCx - 66, my - 10, 56, fs(29), TextFormatAlign.RIGHT);
-					}
-
-					// Home point + Top-right Storage & REC
-					if (!isO4) {
-						DjiIcons.draw(g, DjiIcons.HOME_ARROW, hudOx + 64 * sc, oy + 532 * sc, sc, COL_WHITE, 1.0, true);
-						setPrev(0, "H", hudOx + 84 * sc, oy + 528 * sc, 40 * sc, fs(31), TextFormatAlign.LEFT);
-
-						setPrev(1, "15min", hudOx + (refW - 248) * sc, oy + 54 * sc, 110 * sc, fs(27), TextFormatAlign.RIGHT);
-						DjiIcons.draw(g, DjiIcons.SA_CAM, hudOx + (refW - 128) * sc, oy + 56 * sc, 0.09638 * sc, COL_WHITE, 1.0, true);
-						DjiIcons.draw(g, DjiIcons.SA_TRI, hudOx + (refW - 128) * sc, oy + 56 * sc, 0.09638 * sc, COL_WHITE, 1.0, false);
-
-						setPrev(2, "10min", hudOx + (refW - 248) * sc, oy + 90 * sc, 110 * sc, fs(27), TextFormatAlign.RIGHT);
-						DjiIcons.draw(g, DjiIcons.SG_CAM, hudOx + (refW - 128) * sc, oy + 92 * sc, 0.09615 * sc, COL_WHITE, 1.0, true);
-						DjiIcons.draw(g, DjiIcons.SG_GOG, hudOx + (refW - 128) * sc, oy + 92 * sc, 0.09615 * sc, COL_WHITE, 1.0, false);
-					}
-					g.beginFill(0xF31628, 1.0);
-					g.drawCircle(hudOx + (refW - 184) * sc, oy + 150 * sc, Math.max(2.2, 7.0 * sc));
-					g.endFill();
-					setPrev(3, isO4 ? "02:13" : "00:22", hudOx + (refW - 176) * sc, oy + 134 * sc, 110 * sc, fs(27), TextFormatAlign.RIGHT);
-
-					// Bottom-left Mode badge + telemetry
-					if (!isO4) {
-						var isAng = safeStr(modeLabel).toLowerCase().indexOf("angle") >= 0;
-						DjiIcons.draw(g, isAng ? DjiIcons.MODE_N : DjiIcons.MODE_M, hudOx + 88 * sc, oy + 966 * sc, 1.21875 * sc, COL_WHITE, 0.92, true);
-						setPrev(4, "4.3m/s", hudOx + 188 * sc, oy + 954 * sc, 120 * sc, fs(27), TextFormatAlign.RIGHT);
-						setPrev(5, "H  75m", hudOx + 188 * sc, oy + 992 * sc, 126 * sc, fs(38), TextFormatAlign.RIGHT);
-						setPrev(6, "19m/s", hudOx + 324 * sc, oy + 954 * sc, 130 * sc, fs(27), TextFormatAlign.RIGHT);
-						setPrev(7, "D  29m", hudOx + 324 * sc, oy + 992 * sc, 132 * sc, fs(38), TextFormatAlign.RIGHT);
-						DjiIcons.draw(g, DjiIcons.GROUND_ARROW, hudOx + 486 * sc, oy + 996 * sc, sc, COL_WHITE, 1.0, true);
-						setPrev(8, "3.0m", hudOx + 514 * sc, oy + 992 * sc, 110 * sc, fs(38), TextFormatAlign.LEFT);
-					} else {
-						setPrev(4, "68 KM/H", hudOx + 88 * sc, oy + 954 * sc, 150 * sc, fs(27), TextFormatAlign.LEFT);
-						setPrev(5, up(modeLabel), hudOx + 88 * sc, oy + 992 * sc, 160 * sc, fs(38), TextFormatAlign.LEFT);
-						setPrev(6, "H 75m", hudOx + 245 * sc, oy + 992 * sc, 140 * sc, fs(38), TextFormatAlign.LEFT);
-					}
-
-					// Bottom-right cluster (Goggles, Bitrate, RC/HD signal bars, Battery, Vision, GNSS)
-					var gogX = refW - 246.0;
-					var bitX = isO4 ? gogX - 78.0 : gogX - 202.0;
-					var sigX = bitX - 96.0;
-					var mbps = safeStr(videoSummary).toLowerCase().indexOf("digital") >= 0 ? "50" : "24";
-
-					DjiIcons.draw(g, DjiIcons.GOGGLES, hudOx + gogX * sc, oy + 990 * sc, 0.3118 * sc, COL_WHITE, 1.0, true);
-					setPrev(9, "100%", hudOx + (refW - 188) * sc, oy + 986 * sc, 108 * sc, fs(34), TextFormatAlign.RIGHT);
-					setPrev(10, mbps, hudOx + (bitX - 22) * sc, oy + 976 * sc, 64 * sc, fs(27), TextFormatAlign.CENTER);
-					setPrev(11, "Mbps", hudOx + (bitX - 22) * sc, oy + 1002 * sc, 64 * sc, fs(16), TextFormatAlign.CENTER);
-
-					setPrev(13, "RC", hudOx + (sigX - 6) * sc, oy + 976 * sc, 44 * sc, fs(18), TextFormatAlign.LEFT);
-					setPrev(14, "HD", hudOx + (sigX - 6) * sc, oy + 1001 * sc, 44 * sc, fs(18), TextFormatAlign.LEFT);
-					for (sb in DjiIcons.SIG_BARS) {
-						DjiIcons.draw(g, sb, hudOx + (sigX + 30) * sc, oy + 983 * sc, sc, COL_WHITE, 1.0, true);
-						DjiIcons.draw(g, sb, hudOx + (sigX + 30) * sc, oy + 1008 * sc, sc, COL_WHITE, 1.0, true);
-					}
-
-					if (isO4) {
-						DjiIcons.draw(g, DjiIcons.O4_CRAFT, hudOx + (sigX - 152) * sc, oy + 992 * sc, sc, COL_WHITE, 1.0, true);
-						setPrev(15, "24.7V", hudOx + (sigX - 132) * sc, oy + 986 * sc, 114 * sc, fs(36), TextFormatAlign.RIGHT);
-					} else {
-						DjiIcons.draw(g, DjiIcons.ANT_DISH, hudOx + (gogX - 84) * sc, oy + 986 * sc, 0.488 * sc, COL_WHITE, 1.0, true);
-						DjiIcons.draw(g, DjiIcons.ANT_ARCS, hudOx + (gogX - 84) * sc, oy + 986 * sc, 0.488 * sc, COL_WHITE, 1.0, true);
-						DjiIcons.draw(g, DjiIcons.VISION, hudOx + (gogX - 160) * sc, oy + 986 * sc, 1.173 * sc, COL_WHITE, 1.0, true);
-						setPrev(15, "15'20\"", hudOx + (sigX - 154) * sc, oy + 986 * sc, 132 * sc, fs(37), TextFormatAlign.RIGHT);
-						DjiIcons.draw(g, DjiIcons.BAT_INNER, hudOx + (sigX - 244) * sc, oy + 984 * sc, 0.828 * sc, 0xA1A1A1, 0.88, false);
-						DjiIcons.draw(g, DjiIcons.BAT_FRAME, hudOx + (sigX - 244) * sc, oy + 984 * sc, 0.828 * sc, COL_WHITE, 1.0, true);
-						setPrev(16, "96", hudOx + (sigX - 242) * sc, oy + 989 * sc, 72 * sc, fs(24), TextFormatAlign.CENTER);
-					}
-				} else {
-					setPrev(2, osdMode == 2 ? "-+-" : "", ox + ow * 0.5 - 60, oy + oh * 0.47, 120, 24, TextFormatAlign.CENTER);
-					setPrev(3, osdMode == 2 ? "68 KM/H" : "68 km/h", ox + 22, oy + oh * 0.44, 150, 21, TextFormatAlign.LEFT);
-					setPrev(4, osdMode == 2 ? "12 M" : "12 m", ox + ow - 172, oy + oh * 0.44, 150, 21, TextFormatAlign.RIGHT);
-					setPrev(5, "4.12V", ox + 22, oy + oh - 44, 140, 22, TextFormatAlign.LEFT);
-					setPrev(6, osdMode == 2 ? "ACRO" : "", ox + ow * 0.5 - 60, oy + oh - 44, 120, 21, TextFormatAlign.CENTER);
-					setPrev(7, osdMode == 2 ? "01:42" : "", ox + ow - 140, oy + oh - 44, 120, 22, TextFormatAlign.RIGHT);
-				}
-
+				var scO = Math.min(oh / 1080.0, ow / 1920.0);
 				if (stickOverlay) {
-					var sb = 46.0;
-					var gapS = 14.0;
-					var sy = oy + oh - sb - 14.0;
+					// 1:1 Top-center Vice sticks matching Osd.hx::drawSticks()
+					var sb = Math.max(24.0, 88.0 * scO);
+					var gapS = Math.max(6.0, 24.0 * scO);
+					var sy = oy + ((osdMode == 2 || osdRadarMode == 0 || osdRadarMode == 2) ? 42.0 : 12.0);
 					var sxL = ox + ow * 0.5 - sb - gapS * 0.5;
 					var sxR = ox + ow * 0.5 + gapS * 0.5;
 					for (k in 0...2) {
 						var bx = k == 0 ? sxL : sxR;
-						g.beginFill(0x16121C, 0.72);
-						g.lineStyle(1.4, k == 0 ? COL_PINK : COL_ORANGE, 0.85);
+						var col = k == 0 ? COL_PINK : COL_ORANGE;
+						g.beginFill(0x18101C, 0.68);
+						g.lineStyle(1.4, col, 0.85);
 						g.drawRoundRect(bx, sy, sb, sb, 6, 6);
 						g.endFill();
-						g.lineStyle(1, COL_WHITE, 0.16);
+						g.lineStyle(1, COL_WHITE, 0.20);
 						g.moveTo(bx + sb * 0.5, sy + 4); g.lineTo(bx + sb * 0.5, sy + sb - 4);
 						g.moveTo(bx + 4, sy + sb * 0.5); g.lineTo(bx + sb - 4, sy + sb * 0.5);
 						g.lineStyle();
 						g.beginFill(COL_WHITE, 1.0);
-						g.drawCircle(bx + sb * 0.5, sy + sb * (k == 0 ? 0.62 : 0.5), 4.5);
+						g.drawCircle(bx + sb * 0.5, sy + sb * (k == 0 ? 0.62 : 0.5), Math.max(2.2, 3.6 * scO));
 						g.endFill();
 					}
 				}
@@ -1844,33 +2335,35 @@ class MenuPanel extends Sprite {
 					g.endFill();
 				}
 				if (osdRadarMode == 0 || osdRadarMode == 2) {
-					var rw = Math.min(ow * 0.56, 220.0);
+					var rw = Math.min(ow * 0.52, 220.0);
 					var rx = ox + (ow - rw) * 0.5;
-					var ry = oy + 10.0;
-					g.beginFill(0x120E18, 0.72);
+					var ry = oy + 8.0;
+					g.beginFill(0x120E18, 0.74);
 					g.lineStyle(1, COL_WHITE, 0.20);
-					g.drawRoundRect(rx, ry, rw, 18.0, 5, 5);
+					g.drawRoundRect(rx, ry, rw, 16.0, 5, 5);
 					g.endFill();
 					g.lineStyle();
-					g.beginFill(COL_CYAN, 1.0);
-					g.moveTo(rx + rw * 0.62, ry + 12.0);
-					g.lineTo(rx + rw * 0.62 - 4.0, ry + 18.0);
-					g.lineTo(rx + rw * 0.62 + 4.0, ry + 18.0);
+					g.beginFill(COL_WHITE, 0.90);
+					g.moveTo(ox + ow * 0.5 - 3, ry); g.lineTo(ox + ow * 0.5 + 3, ry); g.lineTo(ox + ow * 0.5, ry + 4);
 					g.endFill();
-					setPrev(17, "N", ox + ow * 0.5 - 24, ry + 1.0, 48, 12, TextFormatAlign.CENTER, COL_CYAN);
-					setPrev(18, "H 75m", rx + rw * 0.62 - 36, ry + 19.0, 72, 11, TextFormatAlign.CENTER, COL_CYAN);
+					g.beginFill(COL_CYAN, 1.0);
+					g.moveTo(rx + rw * 0.64, ry + 10.0);
+					g.lineTo(rx + rw * 0.64 - 4.0, ry + 16.0);
+					g.lineTo(rx + rw * 0.64 + 4.0, ry + 16.0);
+					g.endFill();
+					setPrev(17, "NW       N       NE", rx + 6, ry + 1.0, rw - 12, 10, TextFormatAlign.CENTER, COL_WHITE);
+					setPrev(18, "H 75m", rx + rw * 0.64 - 36, ry + 16.5, 72, 10, TextFormatAlign.CENTER, COL_CYAN);
 				}
 				if (osdRadarMode == 1 || osdRadarMode == 2) {
-					var mmW = 72.0;
-					var mmH = 42.0;
+					var mmW = 70.0;
+					var mmH = 40.0;
 					var mmX = ox + 14.0;
-					var mmY = oy + oh - mmH - 36.0;
+					var mmY = oy + oh - mmH - 38.0;
 					g.beginFill(0x10131C, 0.84);
 					g.lineStyle(1.2, 0x38D9F5, 0.55);
 					g.drawRoundRect(mmX, mmY, mmW, mmH, 4, 4);
 					g.endFill();
-					// GPS gradient route preview inside native GTA minimap box
-					g.lineStyle(2.0, 0x38D9F5, 0.90);
+					g.lineStyle(2.0, 0xFF3D8B, 0.90);
 					g.moveTo(mmX + 12.0, mmY + mmH - 8.0);
 					g.curveTo(mmX + mmW * 0.55, mmY + mmH * 0.62, mmX + mmW - 14.0, mmY + 10.0);
 					g.lineStyle();
@@ -1888,16 +2381,6 @@ class MenuPanel extends Sprite {
 					g.drawCircle(pxM, pyM, 1.8);
 					g.endFill();
 					setPrev(19, "PILOT 42m", pxM - 48, pyM - 22, 96, 11, TextFormatAlign.CENTER, COL_CYAN);
-				}
-				if (osdTricks) {
-					var tbX = ox + 14.0;
-					var tbY = oy + 10.0;
-					g.beginFill(0x18101C, 0.74);
-					g.lineStyle(1, COL_PINK, 0.80);
-					g.drawRoundRect(tbX, tbY, 108.0, 20.0, 5, 5);
-					g.endFill();
-					g.lineStyle();
-					setPrev(20, "SPLIT-S · 3×", tbX, tbY + 2.0, 108.0, 11, TextFormatAlign.CENTER, COL_WHITE);
 				}
 			}
 		} else if (tabIdx == 3) {
@@ -1960,18 +2443,105 @@ class MenuPanel extends Sprite {
 			g.lineTo(cx + Math.cos(-t) * drawLen, cy + Math.sin(-t) * drawLen);
 			g.lineStyle();
 
-			// Side profile quad
-			g.beginFill(0x1D1D24, 1.0);
-			g.lineStyle(2.5, COL_TEAL, 1.0);
-			g.drawRoundRect(cx - 64, cy - 10, 128, 20, 8, 8);
+			// Detailed 5" FPV freestyle quad side profile (pivoted lens tracks animTilt live)
+			var qx = cx - 24.0; var qy = cy + 6.0;
+
+			// Rear SMA + lollipop VTX antenna
+			g.lineStyle(2.4, 0x9CA3AF, 0.92);
+			g.moveTo(qx - 46, qy - 6);
+			g.lineTo(qx - 66, qy - 28);
+			g.lineStyle();
+			g.beginFill(0x1E1E28, 1.0);
+			g.lineStyle(1.6, COL_PINK, 0.95);
+			g.drawCircle(qx - 69, qy - 31, 6.0);
 			g.endFill();
 			g.lineStyle();
-			g.beginFill(COL_TEAL, 0.50);
-			g.drawEllipse(cx - 88, cy - 22, 66, 10);
-			g.drawEllipse(cx + 22, cy - 22, 66, 10);
+
+			// Carbon fiber arms & bottom plate
+			g.beginFill(0x171821, 1.0);
+			g.lineStyle(1.5, 0x64748B, 0.85);
+			g.drawRoundRect(qx - 64, qy + 2, 128, 8, 4, 4);
 			g.endFill();
+			g.lineStyle();
+
+			// Central FC/ESC stack + standoffs
+			g.beginFill(0x232635, 1.0);
+			g.drawRoundRect(qx - 26, qy - 9, 44, 11, 2, 2);
+			g.endFill();
+			g.beginFill(COL_CYAN, 0.92);
+			g.drawRoundRect(qx - 18, qy - 5, 14, 2.5, 1, 1);
+			g.endFill();
+			g.beginFill(0x94A3B8, 0.88);
+			g.drawRect(qx - 40, qy - 11, 3.5, 13);
+			g.drawRect(qx + 18, qy - 11, 3.5, 13);
+			g.endFill();
+
+			// Top carbon plate
+			g.beginFill(0x1D1F2A, 1.0);
+			g.lineStyle(1.2, 0x94A3B8, 0.75);
+			g.drawRoundRect(qx - 46, qy - 13, 82, 4.5, 2, 2);
+			g.endFill();
+			g.lineStyle();
+
+			// Top-mounted 6S LiPo battery pack + strap
+			g.beginFill(0x12131B, 1.0);
+			g.lineStyle(1.4, 0x475569, 0.85);
+			g.drawRoundRect(qx - 38, qy - 29, 50, 16, 4, 4);
+			g.endFill();
+			g.lineStyle();
+			gradFill(g, COL_PINK, COL_ORANGE, 0.95, 0.95, qx - 18, qy - 30, 9, 18);
+			g.drawRoundRect(qx - 18, qy - 30, 9, 18, 2, 2);
+			g.endFill();
+
+			// Front & rear brushless motor bells + hubs
+			for (mx in [qx - 54.0, qx + 54.0]) {
+				g.beginFill(0x272A38, 1.0);
+				g.lineStyle(1.4, COL_TEAL, 0.90);
+				g.drawRoundRect(mx - 8, qy - 10, 16, 12, 3, 3);
+				g.endFill();
+				g.lineStyle();
+				g.beginFill(0xE2E8F0, 0.95);
+				g.drawRoundRect(mx - 2.5, qy - 15, 5, 5, 1.5, 1.5);
+				g.endFill();
+				// Spinning propeller disc + tip highlights
+				g.beginFill(COL_TEAL, 0.24);
+				g.drawEllipse(mx - 34, qy - 19, 68, 6.5);
+				g.endFill();
+				g.lineStyle(1.6, COL_CYAN, 0.65);
+				g.moveTo(mx - 32, qy - 15.8); g.lineTo(mx + 32, qy - 15.8);
+				g.lineStyle();
+			}
+
+			// Articulated FPV camera housing + lens barrel rotated live by animTilt (-t)
+			var ct = Math.cos(-t); var st = Math.sin(-t);
+			var rotX = function(lx:Float, ly:Float):Float return cx + lx * ct - ly * st;
+			var rotY = function(lx:Float, ly:Float):Float return cy + lx * st + ly * ct;
+			// Camera side cage
+			g.beginFill(0x1E202C, 1.0);
+			g.lineStyle(1.6, COL_WHITE, 0.85);
+			g.moveTo(rotX(-11, -9), rotY(-11, -9));
+			g.lineTo(rotX(5, -9), rotY(5, -9));
+			g.lineTo(rotX(5, 9), rotY(5, 9));
+			g.lineTo(rotX(-11, 9), rotY(-11, 9));
+			g.lineTo(rotX(-11, -9), rotY(-11, -9));
+			g.endFill();
+			// Lens barrel
+			g.beginFill(0x0E1017, 1.0);
+			g.lineStyle(1.6, COL_PINK, 0.95);
+			g.moveTo(rotX(5, -6), rotY(5, -6));
+			g.lineTo(rotX(13, -7), rotY(13, -7));
+			g.lineTo(rotX(13, 7), rotY(13, 7));
+			g.lineTo(rotX(5, 6), rotY(5, 6));
+			g.lineTo(rotX(5, -6), rotY(5, -6));
+			g.endFill();
+			// Coated lens glass highlight
+			g.lineStyle(2.2, COL_CYAN, 0.95);
+			g.moveTo(rotX(13, -5.5), rotY(13, -5.5));
+			g.lineTo(rotX(13, 5.5), rotY(13, 5.5));
+			g.lineStyle();
+			// Pivot pin
 			g.beginFill(COL_PINK, 1.0);
-			g.drawCircle(cx, cy, 7);
+			g.drawCircle(cx - 2, cy, 2.8);
 			g.endFill();
 
 			fmt(tfCamAngle, fHeadSemi, 38, COL_WHITE, TextFormatAlign.RIGHT);
@@ -1992,12 +2562,13 @@ class MenuPanel extends Sprite {
 			// SUBMENU 0: LIFTOFF GUIDED CALIBRATION + BORDERLESS FULL-BLEED 2.5D CONTROLLER
 			fmt(tfRightTitle, fHeadBold, 42, COL_WHITE, TextFormatAlign.LEFT);
 			tfRightTitle.visible = true;
-			tfRightTitle.text = up(radioConn ? "   " + radioName : "   NO CONTROLLER DETECTED");
+			tfRightTitle.text = up(!radioConn ? "   NO CONTROLLER DETECTED" : (radNeedSetup ? "   CONTROLLER NOT CALIBRATED" : "   " + radioName));
 			tfRightTitle.x = px; tfRightTitle.y = top; tfRightTitle.width = pw - 190;
 			fitText(tfRightTitle, fHeadBold, 42, 24, COL_WHITE, TextFormatAlign.LEFT);
 			tfRightTitle.height = tfRightTitle.textHeight + 10;
-			g.beginFill(radioConn ? COL_GREEN : COL_RED, 1.0);
-			g.drawCircle(px + 9, top + 24, 6);
+			var dotY0 = tfRightTitle.y + 4.0 + tfRightTitle.textHeight * 0.52;
+			g.beginFill(!radioConn ? COL_RED : (radNeedSetup ? COL_AMBER : COL_GREEN), 1.0);
+			g.drawCircle(px + 9, dotY0, 6);
 			g.endFill();
 
 			fmt(tfRadMeta[0], fHeadSemi, 20, COL_CYAN, TextFormatAlign.RIGHT, 0.95);
@@ -2007,12 +2578,14 @@ class MenuPanel extends Sprite {
 
 			fmt(tfRightSub, fHeadMed, 21, COL_WHITE, TextFormatAlign.LEFT, 0.68);
 			tfRightSub.visible = true;
-			tfRightSub.text = up(radioConn ? radCalHint : "PLUG IN A DJI RC3 OR USB CONTROLLER TO BEGIN CALIBRATION");
+			tfRightSub.text = up(!radioConn
+				? "PLUG IN A DJI RC3 OR USB CONTROLLER TO BEGIN CALIBRATION"
+				: (radNeedSetup && radCalStage == 0 ? "PRESS START CALIBRATION TO SET UP YOUR RADIO" : radCalHint));
 			tfRightSub.x = px; tfRightSub.y = top + 48; tfRightSub.width = pw; tfRightSub.height = tfRightSub.textHeight + 8;
 
 			// Borderless full-bleed controller viewport below header (strictly clipped above center_alert)
 			var vx = px - 14; var vy = top + 88; var vw = pw + 28; var vh = radCalAlert ? 394.0 : 454.0;
-			var useRawSticks = (radCalStage >= 1 && radCalStage <= 10) && radRawCnt >= 4;
+			var useRawSticks = (radCalStage >= 1 && radCalStage <= 11) && radRawCnt >= 4;
 			var cLX = useRawSticks ? radUbarVal[0] : (radStickMode <= 2 ? animYaw : animRoll);
 			var cLY = useRawSticks ? radUbarVal[1] : ((radStickMode == 2 || radStickMode == 3) ? animThr : animPitch);
 			var cRX = useRawSticks ? radUbarVal[2] : (radStickMode <= 2 ? animRoll : animYaw);
@@ -2136,81 +2709,93 @@ class MenuPanel extends Sprite {
 				tfRadRaw[i].x = kx + 12; tfRadRaw[i].y = cardY + 38; tfRadRaw[i].width = cardW - 24; tfRadRaw[i].height = 46;
 			}
 		} else if (radSub == 2) {
-			// SUBMENU 2: CONTROL (CONTROLLER BINDINGS + COMPACT 3D BOXER)
+			// SUBMENU 2: CONTROL (SIDE-BY-SIDE 3D CONTROLLER + CHANNEL BARS, BUTTONS & ROLE CARDS)
 			fmt(tfRightTitle, fHeadBold, 40, COL_WHITE, TextFormatAlign.LEFT);
 			tfRightTitle.visible = true;
 			tfRightTitle.text = up(radioConn ? "   CONTROLLER BINDINGS" : "   NO CONTROLLER DETECTED");
 			tfRightTitle.x = px; tfRightTitle.y = top; tfRightTitle.width = pw;
 			tfRightTitle.height = tfRightTitle.textHeight + 10;
-			g.beginFill(radioConn ? COL_GREEN : COL_RED, 1.0);
-			g.drawCircle(px + 9, top + 24, 6);
+			var dotY2 = tfRightTitle.y + 4.0 + tfRightTitle.textHeight * 0.52;
+			g.beginFill(!radioConn ? COL_RED : (radNeedSetup ? COL_AMBER : COL_GREEN), 1.0);
+			g.drawCircle(px + 9, dotY2, 6);
 			g.endFill();
 
 			fmt(tfRightSub, fHeadMed, 20, COL_WHITE, TextFormatAlign.LEFT, 0.62);
 			tfRightSub.visible = true;
-			tfRightSub.text = radioConn ? (up(radioName) + " LIVE") : "NO CONTROLLER DETECTED · CLICK ANY CONTROL ON LEFT";
+			tfRightSub.text = radioConn
+				? (up(radioName) + (radNeedSetup ? " · NOT CALIBRATED" : " LIVE"))
+				: "NO CONTROLLER DETECTED · CLICK ANY CONTROL ON LEFT";
 			tfRightSub.x = px; tfRightSub.y = top + 48; tfRightSub.width = pw; tfRightSub.height = tfRightSub.textHeight + 8;
 
-			var vx = px; var vy = top + 76; var vw = pw; var vh = 196.0;
+			var ctrlW = 244.0;
+			var vx = px; var vy = top + 82.0; var vh = 212.0;
+			var mCtrl = new Matrix();
+			mCtrl.createGradientBox(ctrlW - 16, 64, 0, vx + 8, vy + vh - 48);
+			g.beginGradientFill(GradientType.RADIAL, [COL_PINK, COL_GLASS], [0.32, 0.0], [0, 255], mCtrl);
+			g.drawEllipse(vx + 8, vy + vh - 48, ctrlW - 16, 64);
+			g.endFill();
+
 			ctrlView.visible = true;
-			ctrlView.setViewport(vx, vy, vw, vh);
+			ctrlView.setViewport(vx, vy, ctrlW, vh);
 			ctrlView.updateState(6, 0, 0, 0, animYaw, animThr, animRoll, animPitch, rcBtns, radGimbalInfo[4], radioConn, "CONTROL", "CHANNELS LIVE", true);
 
+			var chX = px + ctrlW + 20.0;
+			var chW = pw - ctrlW - 20.0;
 			var chNames = ["THROTTLE", "YAW", "PITCH", "ROLL"];
 			var chVals = [animThr, animYaw, animPitch, animRoll];
-			var by = vy + vh + 12.0;
+			var by = top + 84.0;
 			for (i in 0...4) {
 				var frac = Math.max(0.0, Math.min(1.0, (chVals[i] + 1.0) * 0.5));
-				fmt(tfRadioBarsLbl[i], fHeadMed, 19, COL_WHITE, TextFormatAlign.LEFT, 0.72);
+				fmt(tfRadioBarsLbl[i], fHeadMed, 18, COL_WHITE, TextFormatAlign.LEFT, 0.72);
 				tfRadioBarsLbl[i].visible = true; tfRadioBarsLbl[i].text = chNames[i];
-				tfRadioBarsLbl[i].x = px; tfRadioBarsLbl[i].y = by; tfRadioBarsLbl[i].width = 148; tfRadioBarsLbl[i].height = tfRadioBarsLbl[i].textHeight + 6;
+				tfRadioBarsLbl[i].x = chX; tfRadioBarsLbl[i].y = by; tfRadioBarsLbl[i].width = 140; tfRadioBarsLbl[i].height = tfRadioBarsLbl[i].textHeight + 6;
 
-				var bx = px + 156; var bw = pw - 156 - 76;
+				fmt(tfRadioBarsVal[i], fHeadSemi, 19, COL_WHITE, TextFormatAlign.RIGHT);
+				tfRadioBarsVal[i].visible = true; tfRadioBarsVal[i].text = Std.string(Math.round(1000 + frac * 1000));
+				tfRadioBarsVal[i].x = chX + chW - 72; tfRadioBarsVal[i].y = by; tfRadioBarsVal[i].width = 72; tfRadioBarsVal[i].height = tfRadioBarsVal[i].textHeight + 6;
+
+				var barY = by + 29.0;
 				g.beginFill(COL_WHITE, 0.14);
-				g.drawRoundRect(bx, by + 8, bw, 10, 5, 5);
+				g.drawRoundRect(chX, barY, chW, 10, 5, 5);
 				g.endFill();
 				if (frac > 0.01) {
-					gradFill(g, COL_CYAN, COL_PINK, 1.0, 1.0, bx, by + 8, bw * frac, 10);
-					g.drawRoundRect(bx, by + 8, bw * frac, 10, 5, 5);
+					gradFill(g, COL_CYAN, COL_PINK, 1.0, 1.0, chX, barY, chW * frac, 10);
+					g.drawRoundRect(chX, barY, chW * frac, 10, 5, 5);
 					g.endFill();
 				}
 				g.beginFill(COL_WHITE, 1.0);
-				g.drawCircle(bx + bw * frac, by + 13, 5.5);
+				g.drawCircle(chX + chW * frac, barY + 5, 5.5);
 				g.endFill();
-
-				fmt(tfRadioBarsVal[i], fHeadSemi, 20, COL_WHITE, TextFormatAlign.RIGHT);
-				tfRadioBarsVal[i].visible = true; tfRadioBarsVal[i].text = Std.string(Math.round(1000 + frac * 1000));
-				tfRadioBarsVal[i].x = px + pw - 68; tfRadioBarsVal[i].y = by; tfRadioBarsVal[i].width = 68; tfRadioBarsVal[i].height = tfRadioBarsVal[i].textHeight + 6;
-				by += 27;
+				by += 54.0;
 			}
 
 			var bnames = ["B1", "B2", "B3", "B4", "B5", "B6", "B7", "B8"];
-			var bpx = px;
-			var bpy = by + 6.0;
-			var bh = 30.0;
+			var bGap = 8.0;
+			var bw = (pw - 7.0 * bGap) / 8.0;
+			var bpy = top + 314.0;
+			var bh = 34.0;
 			for (i in 0...8) {
+				var bpx = px + i * (bw + bGap);
 				var pressed = (rcBtns & (1 << i)) != 0;
 				tfRcBtns[i].visible = true; tfRcBtns[i].text = bnames[i];
-				fmt(tfRcBtns[i], fHeadSemi, 17, pressed ? 0x10201E : COL_WHITE, TextFormatAlign.CENTER, pressed ? 1.0 : 0.65);
-				var bw = Math.max(46.0, tfRcBtns[i].textWidth + 24.0);
+				fmt(tfRcBtns[i], fHeadSemi, 17, pressed ? 0x10201E : COL_WHITE, TextFormatAlign.CENTER, pressed ? 1.0 : 0.72);
 				g.beginFill(pressed ? COL_TEAL : COL_WHITE, pressed ? 1.0 : 0.10);
-				g.drawRoundRect(bpx, bpy, bw, bh, 5, 5);
+				g.drawRoundRect(bpx, bpy, bw, bh, 6, 6);
 				g.endFill();
 				tfRcBtns[i].x = bpx; tfRcBtns[i].width = bw;
 				centerTf(tfRcBtns[i], bpy, bh);
-				bpx += bw + 7;
 			}
 
 			// 6 role cards (plain-English labels, no AUX1..6 prefix)
 			var auxRole = ["ARM", "MODE", "BEEP", "TURTLE", "AIR", "OSD"];
-			var ay0 = bpy + bh + 12.0;
-			var aw = (pw - 16.0) / 3.0;
-			var ah = 40.0;
+			var ay0 = top + 362.0;
+			var aw = (pw - 20.0) / 3.0;
+			var ah = 42.0;
 			for (i in 0...6) {
 				var colIdx = i % 3;
 				var rowIdx = Std.int(i / 3);
-				var ax = px + colIdx * (aw + 8.0);
-				var ay = ay0 + rowIdx * (ah + 8.0);
+				var ax = px + colIdx * (aw + 10.0);
+				var ay = ay0 + rowIdx * (ah + 10.0);
 				var bTag = safeStr(radAuxBind[i]);
 				var waiting = bTag == "WAIT";
 				var active = radAuxLive[i] > 0.25;
@@ -2227,6 +2812,245 @@ class MenuPanel extends Sprite {
 				tfRadAux[i].x = ax + 10; tfRadAux[i].width = aw - 20;
 				centerTf(tfRadAux[i], ay, ah);
 			}
+		} else if (ratesUiFocused) {
+			// SUBMENU 3 (FOCUSED ON PASTE BF CLI RATES): INTERACTIVE CLIPBOARD RATES BOARD
+			fmt(tfRightTitle, fHeadBold, 40, COL_WHITE, TextFormatAlign.LEFT);
+			tfRightTitle.visible = true;
+			tfRightTitle.text = "PASTE BETAFLIGHT CLI RATES";
+			tfRightTitle.x = px; tfRightTitle.y = top; tfRightTitle.width = pw;
+			tfRightTitle.height = tfRightTitle.textHeight + 10;
+
+			fmt(tfRightSub, fHeadMed, 19, COL_WHITE, TextFormatAlign.LEFT, 0.68);
+			tfRightSub.visible = true;
+			tfRightSub.text = "COPY BETAFLIGHT 'SET ...' RATE LINES · PRESS CTRL+V OR PASTE · CLICK APPLY";
+			tfRightSub.x = px; tfRightSub.y = top + 46; tfRightSub.width = pw; tfRightSub.height = tfRightSub.textHeight + 8;
+
+			// Dark monospace editable pasteboard box
+			var bx = px; var by = top + 84.0; var bw = pw; var bh = 252.0;
+			var hasLines = ratesUiLines.length > 0;
+			var boxHov = ratesUiHover == 4;
+			var bCol = ratesUiEditing ? COL_PINK : (ratesUiFbKind == 1 ? COL_GREEN : (ratesUiFbKind == 2 ? COL_RED : (boxHov ? COL_CYAN : COL_WHITE)));
+			g.beginFill(0x09070F, ratesUiEditing ? 0.94 : 0.88);
+			g.lineStyle(ratesUiEditing ? 2.0 : 1.5, bCol, (ratesUiEditing || hasLines || boxHov) ? 0.78 : 0.22);
+			g.drawRoundRect(bx, by, bw, bh, 10, 10);
+			g.endFill();
+			g.lineStyle();
+
+			tfRatesBoard.visible = true;
+			tfRatesBoard.x = bx + 18; tfRatesBoard.y = by + 14;
+			tfRatesBoard.width = bw - 36; tfRatesBoard.height = bh - 28;
+			var rfmt = new TextFormat(fBody, 16, hasLines ? 0xEEF6FF : COL_WHITE);
+			rfmt.leading = 6;
+			var ratesCaret = (ratesUiEditing && (Std.int(flash.Lib.getTimer() / 500) % 2 == 0)) ? "|" : "";
+			if (hasLines) {
+				tfRatesBoard.text = ratesUiLines.join("\n") + ratesCaret;
+				tfRatesBoard.defaultTextFormat = rfmt;
+				tfRatesBoard.setTextFormat(rfmt);
+				tfRatesBoard.alpha = 0.94;
+			} else if (ratesUiEditing) {
+				tfRatesBoard.text = ratesCaret != "" ? ratesCaret : " ";
+				tfRatesBoard.defaultTextFormat = rfmt;
+				tfRatesBoard.setTextFormat(rfmt);
+				tfRatesBoard.alpha = 0.95;
+			} else {
+				tfRatesBoard.text = "Click here to type or press Ctrl+V to paste Betaflight CLI rates:\n\nset rates_type = ACTUAL\nset roll_rc_rate = 70\nset pitch_rc_rate = 70\nset yaw_rc_rate = 70\nset roll_srate = 670\nset pitch_srate = 670\nset yaw_srate = 670";
+				tfRatesBoard.defaultTextFormat = rfmt;
+				tfRatesBoard.setTextFormat(rfmt);
+				tfRatesBoard.alpha = 0.42;
+			}
+
+			// Status / validation prompt banner
+			var sy = top + 348.0; var sh = 48.0;
+			var sBg = ratesUiFbKind == 1 ? 0x103324 : (ratesUiFbKind == 2 ? 0x3A1219 : 0x14111E);
+			var sBorder = ratesUiFbKind == 1 ? COL_GREEN : (ratesUiFbKind == 2 ? COL_RED : COL_WHITE);
+			var sTextCol = ratesUiFbKind == 1 ? COL_GREEN : (ratesUiFbKind == 2 ? 0xFF8A9A : COL_WHITE);
+			g.beginFill(sBg, 0.88);
+			g.lineStyle(1.2, sBorder, ratesUiFbKind == 0 ? 0.16 : 0.72);
+			g.drawRoundRect(bx, sy, bw, sh, 8, 8);
+			g.endFill();
+			g.lineStyle();
+
+			tfRatesStatus.visible = true;
+			var statusMsg = ratesUiFb != ""
+				? ((ratesUiFbKind == 1 ? "OK  ·  " : (ratesUiFbKind == 2 ? "!  ·  " : "")) + up(ratesUiFb))
+				: "READY  ·  PRESS CTRL+V OR CLICK PASTE TO LOAD FROM CLIPBOARD";
+			tfRatesStatus.text = statusMsg;
+			tfRatesStatus.x = bx + 16; tfRatesStatus.width = bw - 32;
+			fitText(tfRatesStatus, fHeadSemi, 18, 13, sTextCol, TextFormatAlign.LEFT, ratesUiFbKind == 0 ? 0.72 : 1.0);
+			centerTf(tfRatesStatus, sy, sh);
+
+			// 3 action buttons: PASTE (CTRL+V) | APPLY RATES | CLEAR
+			var btnY = top + 412.0; var btnH = 44.0;
+			var btnX = [px, px + 238.0, px + 508.0];
+			var btnW = [226.0, 258.0, 147.0];
+			var btnLbl = ["PASTE (CTRL+V)", "APPLY RATES", "CLEAR"];
+			for (k in 0...3) {
+				var hov = ratesUiHover == (k + 1);
+				var isApply = k == 1;
+				var applyReady = isApply && ratesUiValid > 0;
+				if (applyReady || (isApply && hov)) {
+					gradFill(g, COL_PINK, COL_ORANGE, hov ? 1.0 : 0.90, hov ? 1.0 : 0.90, btnX[k], btnY, btnW[k], btnH);
+					g.lineStyle(1.5, COL_WHITE, hov ? 0.85 : 0.35);
+				} else {
+					g.beginFill(COL_WHITE, hov ? 0.22 : 0.10);
+					g.lineStyle(1.2, COL_WHITE, hov ? 0.75 : 0.22);
+				}
+				g.drawRoundRect(btnX[k], btnY, btnW[k], btnH, 8, 8);
+				g.endFill();
+				g.lineStyle();
+
+				tfRatesBtns[k].visible = true;
+				tfRatesBtns[k].text = btnLbl[k];
+				tfRatesBtns[k].x = btnX[k] + 8; tfRatesBtns[k].width = btnW[k] - 16;
+				fitText(tfRatesBtns[k], fHeadBold, 19, 14, COL_WHITE, TextFormatAlign.CENTER, (isApply && !applyReady && !hov) ? 0.52 : 1.0);
+				centerTf(tfRatesBtns[k], btnY, btnH);
+			}
+		} else if (hotkeysUiFocused) {
+			// SUBMENU 3 (HOTKEYS): DIRECT RIGHT-PANE QUICK-ACTION HOTKEYS EDITOR
+			tfRightTitle.visible = true;
+			tfRightTitle.text = "QUICK-ACTION HOTKEYS";
+			tfRightTitle.x = px; tfRightTitle.y = top; tfRightTitle.width = pw - 310.0;
+			fitText(tfRightTitle, fHeadBold, 38, 28, COL_WHITE, TextFormatAlign.LEFT);
+			tfRightTitle.height = tfRightTitle.textHeight + 10;
+
+			// Top-right quick preset chips: F-KEYS (hover 10) / NUMBERS (hover 11) / CUSTOM (indicator)
+			var fkActive = hotkeysUiPreset == "F-Keys";
+			var numActive = hotkeysUiPreset == "Numbers";
+			var cusActive = hotkeysUiPreset == "Custom";
+			var chipDefs = [
+				{ x: px + pw - 298.0, w: 90.0, lbl: "F-KEYS", act: fkActive, hov: hotkeysHover == 10, tf: tfRadMeta[5] },
+				{ x: px + pw - 200.0, w: 100.0, lbl: "NUMBERS", act: numActive, hov: hotkeysHover == 11, tf: tfRadMeta[6] },
+				{ x: px + pw - 92.0, w: 92.0, lbl: "CUSTOM", act: cusActive, hov: false, tf: tfRadMeta[7] },
+			];
+			for (cd in chipDefs) {
+				if (cd.act) {
+					gradFill(g, COL_PINK, COL_ORANGE, 1.0, 1.0, cd.x, top, cd.w, 38.0);
+					g.lineStyle(1.2, COL_WHITE, cd.hov ? 0.85 : 0.35);
+				} else {
+					g.beginFill(COL_WHITE, cd.hov ? 0.22 : 0.10);
+					g.lineStyle(1.0, COL_WHITE, cd.hov ? 0.65 : 0.22);
+				}
+				g.drawRoundRect(cd.x, top, cd.w, 38.0, 7, 7);
+				g.endFill();
+				g.lineStyle();
+				cd.tf.visible = true;
+				cd.tf.text = cd.lbl;
+				fmt(cd.tf, fHeadBold, 16, COL_WHITE, TextFormatAlign.CENTER, cd.act || cd.hov ? 1.0 : 0.72);
+				cd.tf.x = cd.x; cd.tf.width = cd.w;
+				centerTf(cd.tf, top, 38.0);
+			}
+
+			fmt(tfRightSub, fHeadMed, 19, hotkeysWaitIdx >= 0 ? COL_AMBER : (hotkeysSaved ? COL_TEAL : COL_WHITE), TextFormatAlign.LEFT, hotkeysWaitIdx >= 0 || hotkeysSaved ? 0.96 : 0.68);
+			tfRightSub.visible = true;
+			tfRightSub.text = hotkeysWaitIdx >= 0
+				? "PRESS ANY KEY TO BIND SELECTED ACTION  ·  ESC OR CLICK TO CANCEL"
+				: (hotkeysSaved
+					? "HOTKEYS SAVED TO HOTKEYS.TXT"
+					: (hotkeysDirty
+						? "UNSAVED CHANGES  ·  CLICK SAVE BELOW TO APPLY"
+						: "CLICK ANY ROW TO REBIND  ·  RIGHT-CLICK SLOT FOR F-KEY DEFAULT"));
+			tfRightSub.x = px; tfRightSub.y = top + 46; tfRightSub.width = pw; tfRightSub.height = tfRightSub.textHeight + 8;
+
+			var hkNames = [
+				"FLY / PARK DRONE",
+				"FLIP / SAVE SPOT",
+				"OUTSIDE / LOS VIEW",
+				"RETURN TO HOME (RTH)",
+				"MOD MENU"
+			];
+			var hkDescs = [
+				"TAP TO FLY OR PARK  ·  HOLD 0.6S FOR FRESH DRONE",
+				"IN FLIGHT: FLIP UPRIGHT  ·  ON FOOT / MAP (HOLD): SAVE SPOT",
+				"TAP FOR OUTSIDE VIEW  ·  HOLD FOR TRACKING LOS",
+				"IN FLIGHT: ENGAGE AUTO-RETURN TO PILOT",
+				"OPEN OR CLOSE THIS IN-GAME SETTINGS OVERLAY"
+			];
+			var cy = top + 86.0;
+			var ch = 54.0;
+			var cgap = 8.0;
+			for (k in 0...5) {
+				var waiting = hotkeysWaitIdx == k;
+				var waitLocked = waiting && hotkeysLocked;
+				var hovCard = hotkeysHover == (k + 1);
+				g.beginFill(waitLocked ? 0x3A1018 : (waiting ? 0x3B2308 : (hovCard ? 0x281422 : 0x0B0910)), waiting ? 0.92 : (hovCard ? 0.88 : 0.66));
+				g.lineStyle(waiting || hovCard ? 1.5 : 1.0, waitLocked ? COL_RED : (waiting ? COL_AMBER : (hovCard ? COL_PINK : COL_WHITE)), waiting || hovCard ? 0.90 : 0.14);
+				g.drawRoundRect(px, cy, pw, ch, 9, 9);
+				g.endFill();
+				g.lineStyle();
+
+				tfRadRaw[k].visible = true;
+				tfRadRaw[k].text = hkNames[k];
+				fmt(tfRadRaw[k], fHeadSemi, 21, waitLocked ? 0xFF7B85 : (waiting ? COL_AMBER : COL_WHITE), TextFormatAlign.LEFT, 0.96);
+				tfRadRaw[k].x = px + 18; tfRadRaw[k].y = cy + 5; tfRadRaw[k].width = pw - 180; tfRadRaw[k].height = tfRadRaw[k].textHeight + 6;
+
+				tfSumLeft[k].visible = true;
+				tfSumLeft[k].text = waitLocked ? "CANNOT BIND MENU / DIRECTIONAL KEYS (WASD, ARROWS, Q/E, TAB)" : hkDescs[k];
+				fmt(tfSumLeft[k], fHeadMed, 14, waitLocked ? 0xFF9EA6 : COL_WHITE, TextFormatAlign.LEFT, waitLocked ? 0.95 : 0.58);
+				tfSumLeft[k].x = px + 18; tfSumLeft[k].y = cy + 30; tfSumLeft[k].width = pw - 180; tfSumLeft[k].height = tfSumLeft[k].textHeight + 4;
+
+				var keyTxt = waitLocked ? "KEY RESERVED" : (waiting ? "PRESS KEY..." : up(k < hotkeysKeys.length ? hotkeysKeys[k] : "?"));
+				tfRadMeta[k].visible = true;
+				tfRadMeta[k].text = keyTxt;
+				fmt(tfRadMeta[k], fHeadBold, 18, waitLocked ? COL_WHITE : (waiting ? 0x1A1204 : 0x14171F), TextFormatAlign.CENTER, 1.0);
+				var kw = Math.max(66.0, tfRadMeta[k].textWidth + 24.0);
+				var kh = 32.0;
+				var kx = px + pw - kw - 14.0;
+				var ky = cy + (ch - kh) * 0.5;
+				if (waitLocked) {
+					g.beginFill(COL_RED, 1.0);
+				} else if (waiting) {
+					g.beginFill(COL_AMBER, 1.0);
+				} else if (hovCard) {
+					gradFill(g, COL_PINK, COL_ORANGE, 1.0, 1.0, kx, ky, kw, kh);
+					fmt(tfRadMeta[k], fHeadBold, 18, COL_WHITE, TextFormatAlign.CENTER, 1.0);
+				} else {
+					g.beginFill(0xF2F4F8, 0.94);
+				}
+				g.drawRoundRect(kx, ky, kw, kh, 6, 6);
+				g.endFill();
+				tfRadMeta[k].x = kx; tfRadMeta[k].width = kw;
+				centerTf(tfRadMeta[k], ky, kh);
+
+				cy += ch + cgap;
+			}
+
+			// Bottom action bar: SAVE HOTKEYS / RESET F-KEYS
+			var btnY = top + 410.0;
+			var btnH = 48.0;
+			var saveW = 391.0;
+			var rstX = px + 403.0;
+			var rstW = pw - 403.0;
+			var hovSave = hotkeysHover == 20;
+			var hovRst = hotkeysHover == 21;
+			if (hotkeysSaved) {
+				g.beginFill(COL_GREEN, hovSave ? 0.95 : 0.85);
+				g.lineStyle(1.4, COL_WHITE, 0.65);
+			} else if (hotkeysDirty) {
+				gradFill(g, COL_PINK, COL_ORANGE, hovSave ? 1.0 : 0.92, hovSave ? 1.0 : 0.92, px, btnY, saveW, btnH);
+				g.lineStyle(1.5, COL_WHITE, hovSave ? 0.85 : 0.35);
+			} else {
+				g.beginFill(COL_WHITE, hovSave ? 0.18 : 0.08);
+				g.lineStyle(1.2, COL_WHITE, hovSave ? 0.55 : 0.18);
+			}
+			g.drawRoundRect(px, btnY, saveW, btnH, 8, 8);
+			g.endFill();
+			g.lineStyle();
+			tfRatesBtns[0].visible = true;
+			tfRatesBtns[0].text = hotkeysSaved ? "SAVED!" : "SAVE";
+			tfRatesBtns[0].x = px + 10; tfRatesBtns[0].width = saveW - 20;
+			fitText(tfRatesBtns[0], fHeadBold, 20, 15, hotkeysSaved ? 0x0B1510 : COL_WHITE, TextFormatAlign.CENTER, (hotkeysDirty || hotkeysSaved || hovSave) ? 1.0 : 0.58);
+			centerTf(tfRatesBtns[0], btnY, btnH);
+
+			g.beginFill(COL_WHITE, hovRst ? 0.22 : 0.10);
+			g.lineStyle(1.2, COL_WHITE, hovRst ? 0.75 : 0.22);
+			g.drawRoundRect(rstX, btnY, rstW, btnH, 8, 8);
+			g.endFill();
+			g.lineStyle();
+			tfRatesBtns[1].visible = true;
+			tfRatesBtns[1].text = "DEFAULT";
+			tfRatesBtns[1].x = rstX + 10; tfRatesBtns[1].width = rstW - 20;
+			fitText(tfRatesBtns[1], fHeadBold, 20, 15, COL_WHITE, TextFormatAlign.CENTER, hovRst ? 0.96 : 0.80);
+			centerTf(tfRatesBtns[1], btnY, btnH);
 		} else {
 			// SUBMENU 3: ADVANCED RAW HID & DIAGNOSTICS
 			fmt(tfRightTitle, fHeadBold, 42, COL_WHITE, TextFormatAlign.LEFT);
@@ -2234,8 +3058,9 @@ class MenuPanel extends Sprite {
 			tfRightTitle.text = up(radioConn ? "   RAW HID DIAGNOSTICS" : "   NO RADIO");
 			tfRightTitle.x = px; tfRightTitle.y = top; tfRightTitle.width = pw;
 			tfRightTitle.height = tfRightTitle.textHeight + 10;
+			var dotY3 = tfRightTitle.y + 4.0 + tfRightTitle.textHeight * 0.52;
 			g.beginFill(radioConn ? COL_GREEN : COL_RED, 1.0);
-			g.drawCircle(px + 9, top + 26, 6);
+			g.drawCircle(px + 9, dotY3, 6);
 			g.endFill();
 
 			fmt(tfRightSub, fHeadMed, 21, COL_WHITE, TextFormatAlign.LEFT, 0.65);
@@ -2270,7 +3095,7 @@ class MenuPanel extends Sprite {
 					var norm = Math.max(-1.0, Math.min(1.0, v));
 					var px0 = bx + bw * 0.5;
 					var px1 = px0 + norm * (bw * 0.5);
-					g.beginFill(driftWarn ? COL_AMBER : (role != "RAW" ? COL_CYAN : COL_PINK), 0.90);
+					g.beginFill(driftWarn ? COL_AMBER : COL_CYAN, 0.92);
 					g.drawRoundRect(Math.min(px0, px1), ay + 10, Math.max(3.0, Math.abs(px1 - px0)), 10, 4, 4);
 					g.endFill();
 				}
@@ -2348,7 +3173,14 @@ class MenuPanel extends Sprite {
 		g.drawEllipse(cx - 230, baseCy + 56, 460, 120);
 		g.endFill();
 
+		heroBaseY = baseCy;
 		if (heroImgUrl != "" && heroImgUrl != loadedHeroUrl) {
+			heroLoader.mask = null;
+			if (heroLoader.parent == heroWrap) heroWrap.removeChild(heroLoader);
+			try { heroLoader.unload(); } catch (_:Dynamic) {}
+			heroLoader = new Loader();
+			heroWrap.addChildAt(heroLoader, 0);
+			heroLoader.mask = heroMask;
 			loadedHeroUrl = heroImgUrl;
 			try {
 				heroLoader.load(new URLRequest(heroImgUrl));
@@ -2393,12 +3225,12 @@ class MenuPanel extends Sprite {
 			lblTxts = ["SELECT", "CHANGE", "TABS", closeLbl];
 		} else if (!aboutOpen && tabIdx == 4) {
 			kinds = ["kb", "kb_pair", "kb_pair", "kb"];
-			keyTxts = ["ENTER", radCalStage > 0 ? "L" : "[", "Q", "F12"];
+			keyTxts = ["ENTER", radCalStage > 0 ? "L" : "[", "Q", up(menuKeyLbl)];
 			keyTxts2 = ["", radCalStage > 0 ? "R" : "]", "E", ""];
 			lblTxts = ["SELECT", radCalStage > 0 ? "STEP" : "SUBMENU", "TABS", closeLbl];
 		} else {
 			kinds = ["kb", "kb_lr", "kb_pair", "kb"];
-			keyTxts = ["ENTER", "", "Q", "F12"];
+			keyTxts = ["ENTER", "", "Q", up(menuKeyLbl)];
 			keyTxts2 = ["", "", "E", ""];
 			lblTxts = ["SELECT", "CHANGE", "TABS", closeLbl];
 		}

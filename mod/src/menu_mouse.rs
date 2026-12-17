@@ -11,6 +11,7 @@ pub struct MouseSample {
     pub sy: f32,
     pub moved: bool,
     pub clicked: bool,
+    pub rclicked: bool,
 }
 
 #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
@@ -21,6 +22,7 @@ mod imp {
     use zrox_rt::win32::{focused_window, resolve_proc, Hwnd};
 
     const VK_LBUTTON: i32 = 0x01;
+    const VK_RBUTTON: i32 = 0x02;
 
     #[repr(C)]
     #[derive(Clone, Copy, Default)]
@@ -51,6 +53,7 @@ mod imp {
         last_sx: f32,
         last_sy: f32,
         btn_was: bool,
+        rbtn_was: bool,
     }
 
     struct Slot(UnsafeCell<State>);
@@ -63,6 +66,7 @@ mod imp {
         last_sx: -1.0,
         last_sy: -1.0,
         btn_was: false,
+        rbtn_was: false,
     }));
 
     fn state() -> &'static mut State {
@@ -96,8 +100,10 @@ mod imp {
             s.last_sx = -1.0;
             s.last_sy = -1.0;
             s.btn_was = crate::poll_vk(VK_LBUTTON).0;
+            s.rbtn_was = crate::poll_vk(VK_RBUTTON).0;
         } else {
             s.btn_was = false;
+            s.rbtn_was = false;
         }
         if let Some(b) = bridge {
             b.send_host_cmd_args(18, if open { 1 } else { 0 }, 0, 0, 0, [0.0; 4]);
@@ -119,6 +125,7 @@ mod imp {
         let last_sx = s.last_sx;
         let last_sy = s.last_sy;
         let btn_was = s.btn_was;
+        let rbtn_was = s.rbtn_was;
 
         let (cw, ch, cur) = {
             let api = get_api(s)?;
@@ -160,11 +167,16 @@ mod imp {
         let clicked = (l_held && !btn_was) || (!l_held && !btn_was && l_tap);
         s.btn_was = l_held;
 
+        let (r_held, r_tap) = crate::poll_vk(VK_RBUTTON);
+        let rclicked = (r_held && !rbtn_was) || (!r_held && !rbtn_was && r_tap);
+        s.rbtn_was = r_held;
+
         Some(MouseSample {
             sx,
             sy,
             moved,
             clicked,
+            rclicked,
         })
     }
 

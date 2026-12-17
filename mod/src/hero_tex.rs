@@ -18,8 +18,15 @@ static RADIO_BOXER_RLE: &[u8] = include_bytes!("hero_assets/radio_boxer.rle");
 /// The combo HUD art (tools/bake_combo_sheet.py), shown by Osd.hx.
 static COMBO_SHEET_RLE: &[u8] = include_bytes!("hero_assets/combo_sheet.rle");
 static PHONE_ICON_RLE: &[u8] = include_bytes!("hero_assets/phone_icon.rle");
+static OSD_BG_RLE: &[u8] = include_bytes!("hero_assets/osd_preview_bg.rle");
+static OSD_OV_AVATA2_RLE: &[u8] = include_bytes!("hero_assets/osd_ov_avata2.rle");
+static OSD_OV_O4_RLE: &[u8] = include_bytes!("hero_assets/osd_ov_o4.rle");
+static OSD_OV_BF_RLE: &[u8] = include_bytes!("hero_assets/osd_ov_betaflight.rle");
+static OSD_OV_SIMPLE_RLE: &[u8] = include_bytes!("hero_assets/osd_ov_simple.rle");
+static OSD_OV_TRICKS_RLE: &[u8] = include_bytes!("hero_assets/osd_ov_tricks.rle");
+static ABOUT_SOCIALS_RLE: &[u8] = include_bytes!("hero_assets/about_socials.rle");
 
-const NAMES: [&str; 7] = [
+const NAMES: [&str; 14] = [
     "lfpv_hero_avata2",
     "lfpv_hero_five",
     "lfpv_hero_whoop75",
@@ -27,6 +34,13 @@ const NAMES: [&str; 7] = [
     "lfpv_radio_boxer",
     "lfpv_combo_sheet",
     "lfpv_phone_icon",
+    "lfpv_osd_bg",
+    "lfpv_osd_avata2",
+    "lfpv_osd_o4",
+    "lfpv_osd_bf",
+    "lfpv_osd_simple",
+    "lfpv_about_socials",
+    "lfpv_osd_ov_tricks",
 ];
 
 enum Entry {
@@ -37,14 +51,19 @@ enum Entry {
 }
 
 struct Bank {
-    entries: [Entry; 7],
+    entries: [Entry; 14],
 }
 
 struct Slot(UnsafeCell<Bank>);
 unsafe impl Sync for Slot {}
 
 static BANK: Slot = Slot(UnsafeCell::new(Bank {
-    entries: [Entry::Idle, Entry::Idle, Entry::Idle, Entry::Idle, Entry::Idle, Entry::Idle, Entry::Idle],
+    entries: [
+        Entry::Idle, Entry::Idle, Entry::Idle, Entry::Idle,
+        Entry::Idle, Entry::Idle, Entry::Idle, Entry::Idle,
+        Entry::Idle, Entry::Idle, Entry::Idle, Entry::Idle,
+        Entry::Idle, Entry::Idle,
+    ],
 }));
 
 fn bank() -> &'static mut Bank {
@@ -110,6 +129,32 @@ pub fn url_for_combo(game: &Game<'_>) -> String {
     url_for_idx(game, 5)
 }
 
+/// Returns the img://<dict_key>/<tex_hash> URL for the 640x360 OSD preview backdrop.
+pub fn url_for_osd_bg(game: &Game<'_>) -> String {
+    url_for_idx(game, 7)
+}
+
+/// Returns the img://<dict_key>/<tex_hash> URL for the 640x360 baked OSD preview overlay.
+pub fn url_for_osd_ov(game: &Game<'_>, osd_mode: i32) -> String {
+    match osd_mode {
+        0 => url_for_idx(game, 8),
+        1 => url_for_idx(game, 9),
+        2 => url_for_idx(game, 10),
+        3 => url_for_idx(game, 11),
+        _ => String::new(),
+    }
+}
+
+/// Returns the img://<dict_key>/<tex_hash> URL for the 655x58 About social icons strip.
+pub fn url_for_about_socials(game: &Game<'_>) -> String {
+    url_for_idx(game, 12)
+}
+
+/// Returns the img://<dict_key>/<tex_hash> URL for the 640x360 baked tricks combo preview overlay.
+pub fn url_for_osd_tricks(game: &Game<'_>) -> String {
+    url_for_idx(game, 13)
+}
+
 /// Uploads the 128x128 phone app icon once and returns `(dict_key, tex_hash)` when ready.
 pub fn phone_icon_ready(game: &Game<'_>) -> Option<(u64, u32)> {
     let url = url_for_idx(game, 6);
@@ -152,6 +197,13 @@ fn url_for_idx(game: &Game<'_>, idx: usize) -> String {
         4 => RADIO_BOXER_RLE,
         5 => COMBO_SHEET_RLE,
         6 => PHONE_ICON_RLE,
+        7 => OSD_BG_RLE,
+        8 => OSD_OV_AVATA2_RLE,
+        9 => OSD_OV_O4_RLE,
+        10 => OSD_OV_BF_RLE,
+        11 => OSD_OV_SIMPLE_RLE,
+        12 => ABOUT_SOCIALS_RLE,
+        13 => OSD_OV_TRICKS_RLE,
         _ => FIVE_RLE,
     };
     let Some((w, h, rgba)) = decode_rle(raw) else {

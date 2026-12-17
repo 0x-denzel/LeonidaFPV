@@ -17,6 +17,7 @@ mod bridge {
         pub cam_forward: [f32; 3], pub cam_right: [f32; 3], pub armed_seconds: f32,
         pub rc_quality: i32, pub arming_disable: String, pub signal_strength: f32,
         pub video_noise: f32, pub speed_kmh: f32, pub position: [f32; 3], pub velocity: [f32; 3],
+        pub rotation: [f32; 4],
     }
     pub const FLAG_ARMED: u32 = 1 << 0;
     pub const FLAG_FAILSAFE: u32 = 1 << 1;
@@ -53,6 +54,7 @@ fn base_telem() -> DjiTelemetry {
         speed_kmh: 54.0,
         position: [100.0, 50.0, 55.0],
         velocity: [3.0, 4.0, 2.0],
+        rotation: [0.0, 0.0, 0.0, 1.0],
     }
 }
 
@@ -70,6 +72,14 @@ fn avata2_fields_home_and_ground_distance() {
         digital: true,
         session_secs: 180,
         gimbal_ladder: true,
+        player_marker: false,
+        pilot_pos: None,
+        rc_connected: true,
+        rc_needs_setup: false,
+        radio_only: false,
+        arm_bound: true,
+        arm_toast: None,
+        gimbal_toast: None,
     });
     assert_eq!(tag, "dji");
     assert_eq!(alerts, "");
@@ -111,9 +121,17 @@ fn home_ahead_and_right_clamping() {
         digital: true,
         session_secs: 0,
         gimbal_ladder: true,
+        player_marker: false,
+        pilot_pos: None,
+        rc_connected: true,
+        rc_needs_setup: false,
+        radio_only: false,
+        arm_bound: true,
+        arm_toast: None,
+        gimbal_toast: None,
     });
     let fc: Vec<&str> = p_center.split('\t').collect();
-    assert_eq!(fc[21], "0.500");
+    assert_eq!(fc[21], "0.500,0.500");
 
     let (_, p_right, _) = dji_text(DjiOsdInput {
         variant: DjiVariant::Avata2,
@@ -126,6 +144,14 @@ fn home_ahead_and_right_clamping() {
         digital: true,
         session_secs: 0,
         gimbal_ladder: true,
+        player_marker: false,
+        pilot_pos: None,
+        rc_connected: true,
+        rc_needs_setup: false,
+        radio_only: false,
+        arm_bound: true,
+        arm_toast: None,
+        gimbal_toast: None,
     });
     let fr: Vec<&str> = p_right.split('\t').collect();
     assert_eq!(fr[21], "R");
@@ -145,6 +171,14 @@ fn gnss_loss_hides_distance_and_home_point() {
         digital: true,
         session_secs: 0,
         gimbal_ladder: true,
+        player_marker: false,
+        pilot_pos: None,
+        rc_connected: true,
+        rc_needs_setup: false,
+        radio_only: false,
+        arm_bound: true,
+        arm_toast: None,
+        gimbal_toast: None,
     });
     let f: Vec<&str> = payload.split('\t').collect();
     assert_eq!(f[4], "- - m");
@@ -168,6 +202,14 @@ fn o4_mode_and_critical_prompts() {
         digital: true,
         session_secs: 0,
         gimbal_ladder: true,
+        player_marker: false,
+        pilot_pos: None,
+        rc_connected: true,
+        rc_needs_setup: false,
+        radio_only: false,
+        arm_bound: true,
+        arm_toast: None,
+        gimbal_toast: None,
     });
     let f: Vec<&str> = payload.split('\t').collect();
     assert_eq!(f[0], "o4");
@@ -195,8 +237,16 @@ fn disarmed_shows_arming_disable_reason() {
         digital: true,
         session_secs: 0,
         gimbal_ladder: true,
+        player_marker: false,
+        pilot_pos: None,
+        rc_connected: true,
+        rc_needs_setup: false,
+        radio_only: false,
+        arm_bound: true,
+        arm_toast: None,
+        gimbal_toast: None,
     });
-    assert_eq!(alerts, "\twarn\tLower throttle stick to zero to arm");
+    assert_eq!(alerts, "\twarn\tLower throttle & press Arm to take off\n(F12 > RADIO > CONTROL)");
 
     t.arming_disable = String::from("CMS");
     let (_, _, cms_only) = dji_text(DjiOsdInput {
@@ -210,6 +260,67 @@ fn disarmed_shows_arming_disable_reason() {
         digital: true,
         session_secs: 0,
         gimbal_ladder: true,
+        player_marker: false,
+        pilot_pos: None,
+        rc_connected: true,
+        rc_needs_setup: false,
+        radio_only: false,
+        arm_bound: true,
+        arm_toast: None,
+        gimbal_toast: None,
     });
-    assert_eq!(cms_only, "");
+    assert_eq!(cms_only, "Ready: Press Arm button to take off (F12 > RADIO > CONTROL)\t\t");
+}
+
+#[test]
+fn upside_down_and_arm_toast_prompts() {
+    let mut t = base_telem();
+    t.flags = FLAG_ON_GROUND;
+    t.speed_kmh = 0.0;
+    t.velocity = [0.0, 0.0, 0.0];
+    t.rotation = [1.0, 0.0, 0.0, 0.0]; // upside down
+    let (_, _, inv_alerts) = dji_text(DjiOsdInput {
+        variant: DjiVariant::Avata2,
+        telemetry: &t,
+        altitude: 0.0,
+        ground_clearance: Some(0.04),
+        gnss_sats: 20,
+        home: None,
+        wide: true,
+        digital: true,
+        session_secs: 0,
+        gimbal_ladder: true,
+        player_marker: false,
+        pilot_pos: None,
+        rc_connected: true,
+        rc_needs_setup: false,
+        radio_only: false,
+        arm_bound: true,
+        arm_toast: None,
+        gimbal_toast: None,
+    });
+    assert_eq!(inv_alerts, "\tcrit\tUpside down - Press F3 to flip upright (or use Turtle mode)");
+
+    t.rotation = [0.0, 0.0, 0.0, 1.0];
+    let (_, _, disarmed_alerts) = dji_text(DjiOsdInput {
+        variant: DjiVariant::Avata2,
+        telemetry: &t,
+        altitude: 0.0,
+        ground_clearance: Some(0.04),
+        gnss_sats: 20,
+        home: None,
+        wide: true,
+        digital: true,
+        session_secs: 0,
+        gimbal_ladder: true,
+        player_marker: false,
+        pilot_pos: None,
+        rc_connected: true,
+        rc_needs_setup: false,
+        radio_only: false,
+        arm_bound: true,
+        arm_toast: Some(false),
+        gimbal_toast: None,
+    });
+    assert_eq!(disarmed_alerts, "Ready: Press Arm button to take off (F12 > RADIO > CONTROL)\tdisarmed\tDISARMED");
 }

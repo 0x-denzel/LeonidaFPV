@@ -34,6 +34,7 @@ pub struct Frame<'a> {
     pub crosshair: bool,
     pub nav: Option<String>,
     pub trick: Option<String>,
+    pub osd_warn: Option<String>,
     pub menu: Option<View>,
 }
 
@@ -64,7 +65,7 @@ struct State {
     signal: i32,
     menu: Option<(String, i32, String)>,
     notice_until: u64,
-    notice: Option<bool>,
+    notice: Option<(bool, String)>,
     logged: bool,
     grid_logs: u32,
     rpm_logs: u32,
@@ -140,10 +141,15 @@ pub fn update(game: &Game<'_>, f: Frame<'_>) {
     let s = state();
     let Some(movie) = s.movie.as_mut() else { return };
     let now = game.now_ms();
-    let notice = now < s.notice_until;
-    let visible = notice || f.simple.is_some() || f.grid.is_some() || f.props.is_some() || f.video.is_some() || f.sticks.is_some() || f.crosshair || f.nav.is_some() || f.trick.is_some() || f.menu.is_some();
+    let los_notice = now < s.notice_until;
+    let warn_txt = f.osd_warn.clone().unwrap_or_default();
+    let notice_on = los_notice || !warn_txt.is_empty();
+    let notice_msg = if !warn_txt.is_empty() { warn_txt } else { String::new() };
+    let notice_key = (notice_on, notice_msg);
+    let visible = notice_on || f.simple.is_some() || f.grid.is_some() || f.props.is_some() || f.video.is_some() || f.sticks.is_some() || f.crosshair || f.nav.is_some() || f.trick.is_some() || f.menu.is_some();
     if !visible {
         if s.shown {
+            let _ = movie.call(game, "root.fpv_notice", &[MovieArg::Bool(false), MovieArg::Str("")]);
             let _ = movie.call(game, "root.fpv_osd", &[MovieArg::Bool(false), MovieArg::Str(""), MovieArg::Str(""), MovieArg::Str("")]);
             let _ = movie.call(game, "root.fpv_grid", &[MovieArg::Bool(false), MovieArg::Int(16), MovieArg::Str("")]);
             let _ = movie.call(game, "root.fpv_props", &[MovieArg::Bool(false), MovieArg::Str("")]);
@@ -174,8 +180,10 @@ pub fn update(game: &Game<'_>, f: Frame<'_>) {
     }
     let Some(movie) = s.movie.as_mut() else { return };
 
-    if s.notice!=Some(notice) && movie.call(game, "root.fpv_notice", &[MovieArg::Bool(notice)]).is_ok(){
-        s.notice=Some(notice);
+    if s.notice.as_ref() != Some(&notice_key)
+        && movie.call(game, "root.fpv_notice", &[MovieArg::Bool(notice_key.0), MovieArg::Str(&notice_key.1)]).is_ok()
+    {
+        s.notice = Some(notice_key);
     }
     if s.digital != Some((f.digital, f.wide)) {
         let r = movie.call(game, "root.fpv_style", &[MovieArg::Bool(f.digital), MovieArg::Bool(f.wide)]);

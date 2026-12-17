@@ -177,6 +177,8 @@ class Overlay extends Sprite {
 	var menuSel = -1;
 	var menuFooter = "";
 	var notice:TextField;
+	var noticePill:Shape;
+	var noticeCustom = false;
 
 	public function new() {
 		super();
@@ -236,10 +238,10 @@ class Overlay extends Sprite {
 		// Art pieces above the fallback shapes, text above the art, the strike line on top.
 		pBannerDim = piece();
 		pBanner = piece();
+		pBadge = piece();
 		pCombo = piece();
 		pMult = piece();
 		pTag = piece();
-		pBadge = piece();
 		pBrush = piece();
 		pCracked = piece();
 		pBailed = piece();
@@ -253,11 +255,13 @@ class Overlay extends Sprite {
 		for (_ in 0...4) trickListTf.push(field(trickSprite));
 		trickTop = new Shape();
 		trickSprite.addChild(trickTop);
-		menuPanel = new MenuPanel(fns[0], fns[1], font);
-		addChild(menuPanel);
+		noticePill = new Shape();
+		addChild(noticePill);
 		notice = field(this);
 		notice.text = 'Please switch to a 5" and the Air65 or Meteor75 for tracked LOS';
 		notice.visible = false;
+		menuPanel = new MenuPanel(fns[0], fns[1], font);
+		addChild(menuPanel);
 		apply();
 	}
 
@@ -308,15 +312,44 @@ class Overlay extends Sprite {
 		return {x: box.x + (box.w - gw) / 2, y: box.y, w: gw, h: box.h};
 	}
 
-	public function fpv_notice(on:Bool):String {
+	public function fpv_notice(on:Bool, ?msg:String):String {
+		noticeCustom = (msg != null && msg != "");
+		notice.text = noticeCustom ? msg : 'Please switch to a 5" and the Air65 or Meteor75 for tracked LOS';
 		notice.visible = on;
+		noticePill.visible = on && noticeCustom;
 		measure();
 		layout();
 		return "ok";
 	}
 
 	function layout() {
-		place(notice, TextFormatAlign.CENTER, w*0.05, h*0.26, w*0.9, Math.round(Math.min(h*0.031,w*0.023)), true);
+		noticePill.graphics.clear();
+		if (noticeCustom && notice.visible && w > 0) {
+			var fsz = Std.int(Math.max(15, Math.round(Math.min(h * 0.024, w * 0.017))));
+			var ny = sticksOn ? (h * 0.215) : (h * 0.145);
+			place(notice, TextFormatAlign.CENTER, w * 0.1, ny, w * 0.8, fsz, true);
+			var pillBg = 0xC81E24;
+			if (notice.text == "ARMED") {
+				pillBg = 0x104E2C;
+			} else if (notice.text == "DISARMED") {
+				pillBg = 0xA16207;
+			} else if (notice.text.indexOf("Ready") == 0 || notice.text.indexOf("Bind Arm") == 0) {
+				pillBg = 0x17242C;
+			} else if (notice.text.indexOf("Lower throttle") == 0 || notice.text.indexOf("Toggle arm") == 0) {
+				pillBg = 0xB45309;
+			}
+			var pw = Math.min(w * 0.88, Math.max(120, notice.textWidth + 36));
+			var ph = notice.textHeight + 14;
+			var px = (w - pw) * 0.5;
+			var py = ny - 5;
+			noticePill.graphics.beginFill(pillBg, 0.92);
+			noticePill.graphics.drawRoundRect(px, py, pw, ph, 8, 8);
+			noticePill.graphics.endFill();
+			noticePill.visible = true;
+		} else {
+			noticePill.visible = false;
+			place(notice, TextFormatAlign.CENTER, w*0.05, h*0.26, w*0.9, Math.round(Math.min(h*0.031,w*0.023)), true);
+		}
 		var box = osdBox();
 		var size = Math.round(h * 0.042);
 		var left = box.x + box.w * 0.05;
@@ -406,6 +439,7 @@ class Overlay extends Sprite {
 	}
 
 	function grid_(on:Bool, n:Int, hex:String) {
+		var prevGrid = gridOn;
 		gridOn = on;
 		if (on) {
 			var relayout = n != rows && n >= 1 && n <= 16;
@@ -418,6 +452,10 @@ class Overlay extends Sprite {
 				}
 			}
 			if (relayout) layoutGrid();
+		}
+		if (gridOn != prevGrid) {
+			drawSticks();
+			drawNav();
 		}
 		apply();
 	}
@@ -1056,12 +1094,12 @@ class Overlay extends Sprite {
 		g.clear();
 		if (!sticksOn || w <= 10 || h <= 10) return;
 		var box = osdBox();
-		var sc = Math.min(box.h / 1080.0, box.w / 1920.0);
+		var sc = Math.min(h / 1080.0, w / 1920.0);
 		var sz = 88.0 * sc;
 		var gap = 24.0 * sc;
 		var pad = 9.0 * sc;
 		var cx = box.x + box.w * 0.5;
-		var y0 = box.y + ((navOn && navTopBar) ? 108.0 : 34.0) * sc;
+		var y0 = box.y + ((gridOn || (navOn && navRadarOn)) ? 108.0 : 34.0) * sc;
 		var xs = [cx - gap * 0.5 - sz, cx + gap * 0.5];
 		var cols = [0xFF3D8B, 0xFF8A3D]; // Left: Vice Pink, Right: Sunset Orange
 		var ax = [stAx[3], stAx[0]];
@@ -1120,7 +1158,7 @@ class Overlay extends Sprite {
 		g.clear();
 		if (!crosshairOn || w <= 10 || h <= 10) return;
 		var box = osdBox();
-		var sc = Math.min(box.h / 1080.0, box.w / 1920.0);
+		var sc = Math.min(h / 1080.0, w / 1920.0);
 		var cx = box.x + box.w * 0.5;
 		var cy = box.y + box.h * 0.5;
 		var gap = 5.5 * sc;
@@ -1178,7 +1216,7 @@ class Overlay extends Sprite {
 		if (!navOn || w <= 10 || h <= 10) return;
 
 		var box = osdBox();
-		var sc = Math.min(box.h / 1080.0, box.w / 1920.0);
+		var sc = Math.min(h / 1080.0, w / 1920.0);
 		var cx = box.x + box.w * 0.5;
 
 		// 1. GTA Waypoint-Style Direction Radar Ribbon
@@ -1257,7 +1295,7 @@ class Overlay extends Sprite {
 
 		// 2. RTH Autonomous Flight Status Pill
 		if (navRth > 0) {
-			var rthY = sticksOn ? (box.y + 208.0 * sc) : (navTopBar ? box.y + 102.0 * sc : box.y + 30.0 * sc);
+			var rthY = sticksOn ? (box.y + 208.0 * sc) : ((gridOn || (navOn && navRadarOn)) ? box.y + 102.0 * sc : box.y + 30.0 * sc);
 			var pw = 340.0 * sc;
 			var ph = 28.0 * sc;
 			g.beginFill(0x18101C, 0.86);
@@ -1357,8 +1395,12 @@ class Overlay extends Sprite {
 		var scoreSize = Math.round(Math.max(11, 24.0 * osc));
 		if (trickSession > 0 && trickSessionAlpha > 0) {
 			trickSessionTf.visible = true;
-			trickSessionTf.text = "SCORE " + commas(trickSession);
-			placeVice(trickSessionTf, fViceItalic, TextFormatAlign.LEFT, left, y, 600.0 * osc, scoreSize, 0xFFFFFF, trickSessionAlpha / 100.0);
+			var showHigh = (trickSessionAlpha > 100 && trickBest > 0);
+			var alpha = showHigh ? ((trickSessionAlpha - 100) / 100.0) : (trickSessionAlpha / 100.0);
+			trickSessionTf.text = showHigh
+				? ((trickSession >= trickBest ? "NEW HIGH SCORE " : "HIGH SCORE ") + commas(trickBest))
+				: ("SCORE " + commas(trickSession));
+			placeVice(trickSessionTf, fViceItalic, TextFormatAlign.LEFT, left, y, 600.0 * osc, scoreSize, showHigh ? 0xFF8A3D : 0xFFFFFF, alpha);
 		}
 		y += scoreSize * 1.6;
 		if (trickPhase != 1 || trickChain == "") return;
@@ -1661,7 +1703,7 @@ class Overlay extends Sprite {
 			var p = geometry.substr(4).split(",");
 			navOn = on;
 			navRadarOn = p.length > 0 && p[0] == "1";
-			navTopBar = p.length > 0 && (p[0] == "1" || p[0] == "2");
+			navTopBar = navRadarOn;
 			navHdg = p.length > 1 ? Std.parseFloat(p[1]) : 0.0;
 			navHomeDeg = p.length > 2 ? Std.parseFloat(p[2]) : 0.0;
 			navHomeDist = p.length > 3 ? Std.parseFloat(p[3]) : 0.0;

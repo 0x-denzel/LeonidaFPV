@@ -9,7 +9,7 @@
 //! Vodka, a relative of Larp, provides GameInput the same way from `vodka.exe`.
 
 use core::ffi::c_void;
-use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 /// GameInput's `IGameInputReading::GetGamepadState`: slot 22 of the reading's table.
 const GAMEPAD_STATE_SLOT: usize = 22;
@@ -26,6 +26,8 @@ pub const BTN_LB: u32 = 0x0400;
 pub const BTN_RB: u32 = 0x0800;
 
 static LAST_BUTTONS: AtomicU32 = AtomicU32::new(0);
+static LAST_LX: AtomicI32 = AtomicI32::new(0);
+static LAST_LY: AtomicI32 = AtomicI32::new(0);
 const VK_ESCAPE: i32 = 0x1B;
 /// The programs that run the game and hold its GameInput. Larp is looked for first.
 const TRANSLATORS: [&str; 2] = ["larp.exe", "vodka.exe"];
@@ -63,6 +65,8 @@ unsafe extern "system" fn gamepad_state(this: *const c_void, out: *mut PadState)
     let ok = original(this, out);
     if ok && !out.is_null() {
         LAST_BUTTONS.store((*out).buttons, Ordering::Relaxed);
+        LAST_LX.store(((*out).left_x * 1000.0) as i32, Ordering::Relaxed);
+        LAST_LY.store(((*out).left_y * 1000.0) as i32, Ordering::Relaxed);
     }
     let fresh = zrox_rt::sys::now_ms().saturating_sub(RENEWED.load(Ordering::Relaxed)) < BLOCK_HOLD_MS;
     if ok && !out.is_null() && BLOCKING.load(Ordering::Relaxed) && fresh {
@@ -79,6 +83,14 @@ unsafe extern "system" fn gamepad_state(this: *const c_void, out: *mut PadState)
 /// Latest raw `GameInputGamepadButtons` mask seen before blocking.
 pub fn buttons() -> u32 {
     LAST_BUTTONS.load(Ordering::Relaxed)
+}
+
+/// Latest left analog stick `(x, y)` in `-1.0..1.0` seen before blocking.
+pub fn left_stick() -> (f32, f32) {
+    (
+        LAST_LX.load(Ordering::Relaxed) as f32 / 1000.0,
+        LAST_LY.load(Ordering::Relaxed) as f32 / 1000.0,
+    )
 }
 
 /// Passive controller family check (`"ps"` if a Sony DualSense/DualShock HID gamepad is present,
@@ -115,8 +127,9 @@ unsafe fn detect_sony_hid_gamepad() -> bool {
         cb_size: u32,
         dw_type: u32,
         hid: RidDeviceInfoHid,
-        _pad: [u32; 4],
+        _pad: [u32; 2],
     }
+    const _: () = assert!(core::mem::size_of::<RidDeviceInfo>() == 32);
     type GetListFn = unsafe extern "system" fn(*mut RawInputDeviceList, *mut u32, u32) -> u32;
     type GetInfoFn = unsafe extern "system" fn(*mut c_void, u32, *mut c_void, *mut u32) -> u32;
 
@@ -147,7 +160,7 @@ unsafe fn detect_sony_hid_gamepad() -> bool {
             cb_size: core::mem::size_of::<RidDeviceInfo>() as u32,
             dw_type: 0,
             hid: RidDeviceInfoHid { dw_vendor_id: 0, dw_product_id: 0, dw_version_number: 0, us_usage_page: 0, us_usage: 0 },
-            _pad: [0; 4],
+            _pad: [0; 2],
         };
         let mut sz = info.cb_size;
         // RIDI_DEVICEINFO == 0x2000000B

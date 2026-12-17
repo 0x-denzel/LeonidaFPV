@@ -171,6 +171,132 @@ fn render(lines: &[Line]) -> String {
     out
 }
 
+pub fn count() -> usize {
+    state().map_or(0, |st| spots(st).count())
+}
+
+pub fn list(player_pos: Option<Vec3>) -> Vec<(String, i32, f32, f32)> {
+    let Some(st) = state() else { return Vec::new() };
+    st.lines
+        .iter()
+        .filter_map(|l| match l {
+            Line::Spot(s) => {
+                let dist = player_pos
+                    .map(|p| libm::hypotf(s.at.x - p.x, s.at.y - p.y) as i32)
+                    .unwrap_or(-1);
+                Some((s.name.clone(), dist, s.at.x, s.at.y))
+            }
+            Line::Other(_) => None,
+        })
+        .collect()
+}
+
+pub fn remove_at(game: &Game<'_>, index: usize) -> bool {
+    let Some(st) = state() else { return false };
+    let Some(line_idx) = st
+        .lines
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| matches!(l, Line::Spot(_)))
+        .nth(index)
+        .map(|(i, _)| i)
+    else {
+        return false;
+    };
+    let Line::Spot(mut s) = st.lines.remove(line_idx) else { return false };
+    take_down(game, &mut s);
+    let msg = format!("FPV spot removed: {}", s.name);
+    zrox::log!("leonidafpv: spot \"{}\" removed from menu", s.name);
+    if !save(st) {
+        let _ = game.notify("LeonidaFPV could not write spots.txt (see zrox.log)");
+        return false;
+    }
+    let _ = game.notify(&msg);
+    true
+}
+
+pub fn rename_to(game: &Game<'_>, index: usize, new_name: &str) -> bool {
+    let trimmed = new_name.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let Some(st) = state() else { return false };
+    let Some(spot) = spots(st).nth(index) else { return false };
+    let clean: String = trimmed
+        .chars()
+        .filter(|c| !matches!(c, '\t' | '\r' | '\n' | '|' | ';'))
+        .take(28)
+        .collect();
+    if clean.is_empty() {
+        return false;
+    }
+    spot.name = clean;
+    if let Some(b) = spot.blip {
+        let _ = game.set_blip_name(b, &spot.name);
+    }
+    let msg = format!("FPV spot renamed: {}", spot.name);
+    zrox::log!("leonidafpv: spot #{} renamed to \"{}\"", index + 1, spot.name);
+    if !save(st) {
+        let _ = game.notify("LeonidaFPV could not write spots.txt (see zrox.log)");
+        return false;
+    }
+    let _ = game.notify(&msg);
+    true
+}
+
+pub fn rename_cycle(game: &Game<'_>, index: usize) -> bool {
+    const PRESETS: [&str; 8] = [
+        "Rooftop",
+        "Bando",
+        "Parking Garage",
+        "Bridge",
+        "Beach",
+        "Tower",
+        "Warehouse",
+        "Park",
+    ];
+    let Some(st) = state() else { return false };
+    let default_name = format!("FPV spot {}", index + 1);
+    let Some(spot) = spots(st).nth(index) else { return false };
+    let next_name = match PRESETS.iter().position(|p| p.eq_ignore_ascii_case(&spot.name)) {
+        Some(pos) if pos + 1 < PRESETS.len() => PRESETS[pos + 1].to_string(),
+        Some(_) => default_name,
+        None => PRESETS[0].to_string(),
+    };
+    spot.name = next_name.clone();
+    if let Some(b) = spot.blip {
+        let _ = game.set_blip_name(b, &spot.name);
+    }
+    let msg = format!("FPV spot renamed: {}", spot.name);
+    zrox::log!("leonidafpv: spot #{} renamed to \"{}\"", index + 1, spot.name);
+    if !save(st) {
+        let _ = game.notify("LeonidaFPV could not write spots.txt (see zrox.log)");
+        return false;
+    }
+    let _ = game.notify(&msg);
+    true
+}
+
+pub fn teleport_to(game: &Game<'_>, index: usize) -> bool {
+    let Some(st) = state() else { return false };
+    let Some(spot) = spots(st).nth(index) else { return false };
+    let target = Vec3::new(spot.at.x, spot.at.y, spot.at.z + 0.35);
+    let name = spot.name.clone();
+    let _ = game.set_streaming_focus(None, 0);
+    match game.player().and_then(|p| p.teleport(target)) {
+        Ok(()) => {
+            zrox::log!("leonidafpv: teleported to spot #{} \"{name}\" ({:.1}, {:.1}, {:.1})", index + 1, target.x, target.y, target.z);
+            let _ = game.notify(&format!("Jumped to {name}"));
+            true
+        }
+        Err(e) => {
+            zrox::log!("leonidafpv: teleport to spot \"{name}\" failed: {e}");
+            let _ = game.notify("Could not jump to FPV spot right now");
+            false
+        }
+    }
+}
+
 fn spots(st: &mut State) -> impl Iterator<Item = &mut Spot> {
     st.lines.iter_mut().filter_map(|l| match l {
         Line::Spot(s) => Some(s),

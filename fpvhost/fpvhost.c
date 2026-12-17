@@ -31,7 +31,7 @@
 #define BRIDGE_MAGIC 0x56504C46u /* "FLPV" */
 #define BRIDGE_VERSION 20u
 /* The release this is (tools/package.ps1 checks it against the Cargo.toml versions). */
-#define FPVHOST_VERSION "0.1.0"
+#define FPVHOST_VERSION "1.0.0"
 /* F4 opens libfpv's own settings window (ui.c) in place of the mod's menu. */
 #define LIBFPV_MENU 1
 #define MAX_SIGNAL_LINES 320  /* FPV_VIDEO_MAX_LINES */
@@ -839,6 +839,7 @@ enum { AUDIO_RATE = 48000, AUDIO_FRAMES = 480, AUDIO_BUFFERS = 8 };
  * is kept at 30%, so the sound is calmer but not muffled. */
 static volatile LONG g_soft_tone = 1;
 static volatile LONG g_menu_mouse_open;
+static volatile LONG g_legacy_allow_open;
 
 typedef struct Shaper {
     float a[2], b[2]; /* the shelf's two low-passes, per channel */
@@ -967,8 +968,8 @@ typedef struct OptDesc {
 
 static const OptDesc OPTS[O_COUNT] = {
     {L"preset", "Drone", 1, 0},
-    {L"video", "Video", 2, 0},
-    {L"aspect", "Aspect ratio", 2, 0},
+    {L"video", "Video", 2, 1},
+    {L"aspect", "Aspect ratio", 2, 1},
     {L"osd", "OSD", 5, 0},
     {L"camera_angle", "Camera angle", 34, 0},
     {L"fov", "Field of view", 10, 0},
@@ -983,7 +984,7 @@ static const OptDesc OPTS[O_COUNT] = {
     {L"signal_loss_off", "Analog signal loss", 2, 0},
     {L"configurator", "Betaflight Configurator", 1, 0},
     {L"physics", "Physics", 5, 0}, /* Classic: libfpv's own model */
-    {L"pilot_gear", "Pilot gear", 2, 0}, /* read by the mod at take-off and fly-on */
+    {L"pilot_gear", "Pilot gear", 2, 1}, /* read by the mod at take-off and fly-on */
     {L"war_mode", "War mode", 2, 0}, /* the war drone only; it explodes on vehicles and people (mod: war.rs) */
     {L"npc_reactions", "NPC reactions", 2, 1},
 };
@@ -1013,6 +1014,9 @@ static int g_rth_has_base;
 static int g_rth_btn_was;
 static double g_rth_touch_us;
 static double g_rth_disarm_us;
+static float g_rth_land_off[2] = {4.0f, 0.0f};
+static float g_rth_start_dist;
+static float g_rth_start_agl;
 static AnalogPublish analog_publish;
 
 /* The shared libfpv setting used to default to on even when the host supplied
@@ -1123,7 +1127,16 @@ static int g_battery_drain; /* larpfpv.ini battery_drain = 1: the pack empties, 
  * radio the gamepad flies as before. (The character never gets the gamepad during a flight:
  * pad_block.rs in the mod.) */
 static int g_radio_only = 1;
+static int g_airmode = 1;
+static volatile LONG g_menu_wheel_delta;
+static int16_t g_menu_wheel_seq;
 static const char *const DEFAULT_PRESET = "Freestyler (5\" 6S)";
+
+static void sync_radio_flags_bridge(void) {
+    LONG w = InterlockedExchange(&g_menu_wheel_delta, 0);
+    if (w != 0) g_menu_wheel_seq = (int16_t)(g_menu_wheel_seq + (int16_t)(w / WHEEL_DELTA));
+    g_bridge.radio_only = (uint32_t)((g_radio_only != 0) | ((g_airmode != 0) << 1) | (((uint32_t)(uint16_t)g_menu_wheel_seq) << 16));
+}
 
 static int opt_count(int i) {
     if (i == O_PRESET) {
@@ -1461,6 +1474,9 @@ static void rates_on_switch(void) {
     }
 }
 
+static void seed_craft_name(void);
+static void apply_airmode(void);
+
 static void note_preset_switched(const char *preset_file) {
     if (preset_file && preset_file[0]) {
         snprintf(g_active_preset, sizeof g_active_preset, "%s", preset_file);
@@ -1472,6 +1488,8 @@ static void note_preset_switched(const char *preset_file) {
         snprintf(g_bridge.active_preset, sizeof g_bridge.active_preset, "%s", g_active_preset);
     }
     if (LIBFPV_MENU) seed_new_quads();
+    seed_craft_name();
+    apply_airmode();
     rates_on_switch();
     if (!LIBFPV_MENU && g_opt[O_THR_EXPO]) apply_option(O_THR_EXPO, 1);
     refresh_live_rates(1);
@@ -1479,6 +1497,7 @@ static void note_preset_switched(const char *preset_file) {
 
 /* Applies option i to libfpv. `changed`: the player just changed it (rates and expo are written
  * into Betaflight only then; Betaflight keeps them itself). */
+
 static void apply_option(int i, int changed) {
     int v = g_opt[i];
     char cmd[512];
@@ -1488,7 +1507,10 @@ static void apply_option(int i, int changed) {
         if (changed && g_drone && preset_name(v)) {
             fpv_result r = fpv_drone_set_preset(g_drone, preset_name(v));
             logf_("preset \"%s\": %s", preset_name(v), r == FPV_OK ? "ok" : fpv_last_error());
-            if (r == FPV_OK) note_preset_switched(NULL);
+            if (r == FPV_OK) {
+                note_preset_switched(NULL);
+                seed_craft_name();
+            }
         } else if (changed && preset_name(v)) {
             snprintf(g_bridge.active_preset, sizeof g_bridge.active_preset, "%s", preset_name(v));
         }
@@ -1563,6 +1585,7 @@ static void save_settings(void) {
     }
     WritePrivateProfileStringW(L"settings", L"battery_drain", g_battery_drain ? L"1" : L"0", g_ini);
     WritePrivateProfileStringW(L"settings", L"radio_only_flying", g_radio_only ? L"1" : L"0", g_ini);
+    WritePrivateProfileStringW(L"settings", L"airmode", g_airmode ? L"1" : L"0", g_ini);
     WritePrivateProfileStringW(L"settings", L"moving_surfaces", g_moving_surfaces ? L"1" : L"0", g_ini);
     wchar_t model[16];
     _snwprintf(model, 16, L"%u", g_bridge.drone_model);
@@ -1600,6 +1623,8 @@ static void load_settings(void) {
     g_saved_rates = g_opt[O_RATES];
     g_battery_drain = GetPrivateProfileIntW(L"settings", L"battery_drain", 0, g_ini) != 0;
     g_radio_only = GetPrivateProfileIntW(L"settings", L"radio_only_flying", 1, g_ini) != 0;
+    g_airmode = GetPrivateProfileIntW(L"settings", L"airmode", 1, g_ini) != 0;
+    sync_radio_flags_bridge();
     g_moving_surfaces = GetPrivateProfileIntW(L"settings", L"moving_surfaces", 1, g_ini) != 0;
     int margin = (int)GetPrivateProfileIntW(L"settings", L"surface_margin_mm", 20, g_ini);
     g_surface_margin = (margin < 0 ? 0 : margin > 100 ? 100 : margin) * 0.001f;
@@ -2006,10 +2031,70 @@ static void apply_pending(void) {
     g_pending = 0;
 }
 
+static int find_cli_value(const char *out, const char *key, char *dst, size_t dst_sz) {
+    if (!out || !key || !dst || dst_sz == 0) return 0;
+    size_t klen = strlen(key);
+    const char *p = out;
+    while (*p) {
+        const char *eol = p;
+        while (*eol && *eol != '\r' && *eol != '\n') eol++;
+        const char *s = p;
+        while (s < eol && (*s == ' ' || *s == '\t')) s++;
+        if ((size_t)(eol - s) > klen && strncmp(s, key, klen) == 0 &&
+            (s[klen] == ' ' || s[klen] == '\t' || s[klen] == '=')) {
+            const char *eq = s + klen;
+            while (eq < eol && (*eq == ' ' || *eq == '\t')) eq++;
+            if (eq < eol && *eq == '=') {
+                const char *v = eq + 1;
+                while (v < eol && (*v == ' ' || *v == '\t')) v++;
+                const char *end = eol;
+                while (end > v && (end[-1] == ' ' || end[-1] == '\t')) end--;
+                size_t n = (size_t)(end - v);
+                if (n >= dst_sz) n = dst_sz - 1;
+                memcpy(dst, v, n);
+                dst[n] = 0;
+                return 1;
+            }
+        }
+        p = *eol ? eol + 1 : eol;
+    }
+    return 0;
+}
+
+/* Replaces libfpv's default "LIBFPV" Betaflight craft_name/pilot_name with "LEONIDAFPV" and
+ * shifts osd_pilot_name_pos from col 23 (2071, which clips to "LEONIDA") to col 20 (2068). */
+static void seed_craft_name(void) {
+    char *out = NULL;
+    if (fpv_cli_exec("get craft_name\nget pilot_name\nget osd_pilot_name_pos", &out) != FPV_OK) return;
+    char craft[32] = {0}, pilot[32] = {0}, ppos[32] = {0};
+    int has_craft = out && find_cli_value(out, "craft_name", craft, sizeof craft);
+    int has_pilot = out && find_cli_value(out, "pilot_name", pilot, sizeof pilot);
+    int has_ppos = out && find_cli_value(out, "osd_pilot_name_pos", ppos, sizeof ppos);
+    if (out) fpv_free(out);
+
+    char batch[256] = {0};
+    size_t len = 0;
+    if (has_craft && (craft[0] == 0 || _stricmp(craft, "LIBFPV") == 0)) {
+        len += (size_t)snprintf(batch + len, sizeof batch - len, "set craft_name = LEONIDAFPV\n");
+    }
+    if (has_pilot && (pilot[0] == 0 || _stricmp(pilot, "LIBFPV") == 0)) {
+        len += (size_t)snprintf(batch + len, sizeof batch - len, "set pilot_name = LEONIDAFPV\n");
+    }
+    if (has_ppos && atoi(ppos) == 2071) {
+        len += (size_t)snprintf(batch + len, sizeof batch - len, "set osd_pilot_name_pos = 2068\n");
+    }
+    if (len > 0) {
+        snprintf(batch + len, sizeof batch - len, "save");
+        cli(batch);
+        logf_("osd: updated Betaflight names/pos");
+    }
+}
+
 /* Shows the elements the player asked for (average cell voltage, speed, altitude) along the
  * bottom of Betaflight's OSD once, if none of them is on yet. After that the OSD is the
  * player's, in Betaflight Configurator's OSD tab. */
 static void seed_osd(void) {
+    seed_craft_name();
     if (GetPrivateProfileIntW(L"settings", L"osd_seeded", 0, g_ini)) return;
     static const char *const names[3] = {"osd_avg_cell_voltage_pos", "osd_gps_speed_pos", "osd_altitude_pos"};
     char *out = NULL;
@@ -2090,7 +2175,15 @@ static void hold_disarmed(void) {
 /* Tells libfpv whether the gamepad may fly (g_radio_only). */
 static void apply_radio_only(void) {
     fpv_input_set_radio_only(g_radio_only);
+    sync_radio_flags_bridge();
     logf_("gamepad while flying: %s", g_radio_only ? "ignored while a radio is connected" : "flies when no radio is set up");
+}
+
+/* Toggles Betaflight permanent AirMode feature (keeps PID control at zero throttle). */
+static void apply_airmode(void) {
+    cli(g_airmode ? "feature AIRMODE\nsave" : "feature -AIRMODE\nsave");
+    sync_radio_flags_bridge();
+    logf_("airmode: %s", g_airmode ? "ON" : "OFF");
 }
 
 /* Sample live radio/gamepad axes and buttons for the menu gimbals (works on foot too). */
@@ -2254,7 +2347,7 @@ static void poll_menu_sticks(const fpv_frame *f) {
                 g_bridge.aux_flags[k] = 0;
             }
         }
-        g_bridge.radio_only = (uint32_t)(g_radio_only != 0);
+        sync_radio_flags_bridge();
         if (f) {
             for (int k = 0; k < 6; k++) g_bridge.aux_live[k] = f->channels[4 + k];
         } else if (rr_valid) {
@@ -2307,14 +2400,35 @@ static void rth_sync_bridge(void) {
     g_bridge.rth_aux_flags = g_rth_aux_flags;
 }
 
+static void flip(void);
+
 static void rth_set(int active, const char *reason) {
     if (active && !g_rth_state) {
         if (!g_drone || g_parked) return;
+        const float *q = g_bridge.rotation;
+        float up_z = 1.0f - 2.0f * (q[0] * q[0] + q[1] * q[1]);
+        if (isfinite(up_z) && up_z < 0.35f) {
+            flip();
+        }
         g_rth_state = 1;
         g_rth_started_us = qpc_us();
+        float px = (g_bridge.pilot_valid && finite3(g_bridge.pilot)) ? g_bridge.pilot[0] : g_bridge.spawn[0];
+        float py = (g_bridge.pilot_valid && finite3(g_bridge.pilot)) ? g_bridge.pilot[1] : g_bridge.spawn[1];
         float tz = (g_bridge.pilot_valid && finite3(g_bridge.pilot)) ? g_bridge.pilot[2] : g_bridge.spawn[2];
+        float dx0 = (isfinite(g_bridge.position[0]) ? g_bridge.position[0] : px) - px;
+        float dy0 = (isfinite(g_bridge.position[1]) ? g_bridge.position[1] : py) - py;
+        float d0 = sqrtf(dx0 * dx0 + dy0 * dy0);
+        if (d0 > 0.5f) {
+            g_rth_land_off[0] = (dx0 / d0) * 4.0f;
+            g_rth_land_off[1] = (dy0 / d0) * 4.0f;
+        } else {
+            g_rth_land_off[0] = 4.0f;
+            g_rth_land_off[1] = 0.0f;
+        }
         float pz = isfinite(g_bridge.position[2]) ? g_bridge.position[2] : tz;
-        g_rth_target_z = fmaxf(tz + 22.0f, pz + 10.0f);
+        g_rth_start_dist = fmaxf(d0 - 4.0f, 1.0f);
+        g_rth_start_agl = fmaxf(0.0f, pz - tz);
+        g_rth_target_z = (g_rth_start_agl > 25.0f) ? (tz + g_rth_start_agl) : fmaxf(tz + 22.0f, pz + 10.0f);
         float thr = g_bridge.throttle;
         g_rth_thr_hover = (isfinite(thr) && thr > 0.15f) ? fminf(0.65f, fmaxf(0.25f, thr)) : 0.40f;
         g_rth_has_base = 0;
@@ -2375,6 +2489,15 @@ static void rth_poll_and_drive(const fpv_frame *f, float dt) {
         }
         return;
     }
+    if (g_battery_drain && f->battery.capacity_mah > 1.0f && f->battery.mah_drawn >= f->battery.capacity_mah) {
+        g_rth_state = 4;
+        g_rth_disarm_us = now_us;
+        g_bridge.rth_state = 3;
+        logf_("rth: battery depleted (0%%) -> disarming");
+        float ch[10] = {0.0f, 0.0f, -1.0f, 0.0f, -1.0f, 1.0f, -1.0f, -1.0f, -1.0f, -1.0f};
+        fpv_input_set_channels(ch, 10);
+        return;
+    }
 
     if (got_rr && rr.axis_count > 0 && (now_us - g_rth_started_us) > 400000.0) {
         if (!g_rth_has_base) {
@@ -2405,6 +2528,8 @@ static void rth_poll_and_drive(const fpv_frame *f, float dt) {
     } else {
         memcpy(target, g_bridge.spawn, sizeof target);
     }
+    target[0] += g_rth_land_off[0];
+    target[1] += g_rth_land_off[1];
     float dx = target[0] - f->position[0];
     float dy = target[1] - f->position[1];
     float dist = sqrtf(dx * dx + dy * dy);
@@ -2413,16 +2538,25 @@ static void rth_poll_and_drive(const fpv_frame *f, float dt) {
         g_rth_state = 2;
         logf_("rth: phase -> CRUISE (dist %.1f m)", dist);
     }
-    if (g_rth_state == 2 && dist < 4.5f) {
+    if (g_rth_state == 2 && dist < 8.0f) {
         g_rth_state = 3;
         g_rth_touch_us = 0.0;
         logf_("rth: phase -> AUTO-LAND (dist %.1f m)", dist);
     }
+    if (g_rth_state == 3 && dist > 18.0f && (f->position[2] - target[2]) > 8.0f) {
+        g_rth_state = 2;
+        g_rth_touch_us = 0.0;
+        logf_("rth: drift detected (dist %.1f m, agl %.1f m) -> re-entering CRUISE", dist, f->position[2] - target[2]);
+    }
     g_bridge.rth_state = (uint32_t)g_rth_state;
 
     static const float F0[3] = {0.0f, 1.0f, 0.0f};
-    float fwd3[3];
+    static const float R0[3] = {1.0f, 0.0f, 0.0f};
+    static const float U0[3] = {0.0f, 0.0f, 1.0f};
+    float fwd3[3], right3[3], up3[3];
     rotate(f->rotation, F0, fwd3);
+    rotate(f->rotation, R0, right3);
+    rotate(f->rotation, U0, up3);
     float fx = fwd3[0], fy = fwd3[1];
     float fl = sqrtf(fx * fx + fy * fy);
     if (fl > 0.05f) {
@@ -2435,49 +2569,80 @@ static void rth_poll_and_drive(const fpv_frame *f, float dt) {
     float rx = fy, ry = -fx;
     float v_fwd = f->velocity[0] * fx + f->velocity[1] * fy;
     float v_right = f->velocity[0] * rx + f->velocity[1] * ry;
+    float cur_pitch = atan2f(-fwd3[2], sqrtf(fwd3[0] * fwd3[0] + fwd3[1] * fwd3[1]));
+    float cur_roll = atan2f(-right3[2], fmaxf(0.10f, up3[2]));
 
     float agl = f->position[2] - target[2];
     float vz_des = 0.0f;
     float roll_cmd = 0.0f, pitch_cmd = 0.0f, yaw_cmd = 0.0f;
+    int use_acro = 0;
     if (g_rth_state == 1) {
         vz_des = fminf(5.5f, fmaxf(1.5f, (g_rth_target_z - f->position[2]) * 0.80f));
         pitch_cmd = fminf(0.22f, fmaxf(-0.22f, -v_fwd * 0.08f));
         roll_cmd = fminf(0.22f, fmaxf(-0.22f, -v_right * 0.08f));
     } else if (g_rth_state == 2) {
-        vz_des = fminf(3.0f, fmaxf(-2.5f, (g_rth_target_z - f->position[2]) * 0.70f));
+        float denom = fmaxf(g_rth_start_dist, 25.0f);
+        float u = fminf(1.0f, fmaxf(0.0f, 1.0f - dist / denom));
+        float s = u * u * (3.0f - 2.0f * u);
+        float start_agl = fmaxf(22.0f, g_rth_start_agl);
+        float des_agl = start_agl * (1.0f - s) + 12.0f * s;
+        float min_agl = fmaxf(12.0f, fminf(24.0f, dist * 0.18f));
+        if (des_agl < min_agl) des_agl = min_agl;
+        float desired_z = target[2] + des_agl;
+        vz_des = fminf(4.0f, fmaxf(-7.5f, (desired_z - f->position[2]) * 0.75f));
         float right_c = dx * rx + dy * ry;
         float fwd_c = dx * fx + dy * fy;
         float yaw_err = atan2f(right_c, fwd_c);
-        yaw_cmd = fminf(0.55f, fmaxf(-0.55f, yaw_err * 0.85f));
-        float v_des = fminf(13.0f, fmaxf(3.5f, dist * 0.45f));
-        if (fabsf(yaw_err) > 0.7f) v_des *= 0.20f;
-        pitch_cmd = fminf(0.48f, fmaxf(-0.32f, (v_des - v_fwd) * 0.085f));
-        roll_cmd = fminf(0.24f, fmaxf(-0.24f, -v_right * 0.07f));
+        if (dist > 45.0f && fabsf(yaw_err) < 0.50f && up3[2] > 0.25f) {
+            /* Mid/long-range ACRO attitude-hold cruise: bypasses Angle mode's tilt limit
+             * so fast quads reach 30-52 m/s and finish ~1.5 km returns under ~1 minute. */
+            use_acro = 1;
+            float v_des = fminf(52.0f, fmaxf(16.0f, dist * 0.085f));
+            float des_pitch = fminf(1.08f, fmaxf(0.22f, 0.30f + (v_des - v_fwd) * 0.045f + v_des * 0.015f));
+            float des_roll = fminf(0.35f, fmaxf(-0.35f, -v_right * 0.035f));
+            pitch_cmd = fminf(0.75f, fmaxf(-0.75f, (des_pitch - cur_pitch) * 1.45f));
+            roll_cmd = fminf(0.60f, fmaxf(-0.60f, (des_roll - cur_roll) * 1.45f));
+            yaw_cmd = fminf(0.65f, fmaxf(-0.65f, yaw_err * 0.90f));
+        } else {
+            yaw_cmd = fminf(0.55f, fmaxf(-0.55f, yaw_err * 0.85f));
+            float v_des = (dist < 10.0f)
+                ? fmaxf(3.0f, dist * 0.55f)
+                : fmaxf(5.0f, fminf(18.0f, dist * 0.45f));
+            if (fabsf(yaw_err) > 0.7f) v_des = fminf(v_des, 3.0f);
+            float max_pitch = (dist < 35.0f) ? 0.65f : 0.85f;
+            pitch_cmd = fminf(max_pitch, fmaxf(-0.60f, (v_des - v_fwd) * 0.28f));
+            roll_cmd = fminf(0.45f, fmaxf(-0.45f, -v_right * 0.16f));
+        }
     } else {
-        if (agl > 4.0f) {
+        if (agl > 40.0f) {
+            vz_des = -8.0f;
+        } else if (agl > 15.0f) {
+            vz_des = -4.5f;
+        } else if (agl > 5.0f) {
             vz_des = -2.2f;
         } else if (agl > 1.5f) {
-            vz_des = -1.2f;
+            vz_des = -1.1f;
         } else {
-            vz_des = -0.55f;
+            vz_des = -0.50f;
         }
         if (agl > 0.6f && dist > 1.5f) {
             float right_c = dx * rx + dy * ry;
             float fwd_c = dx * fx + dy * fy;
             float yaw_err = atan2f(right_c, fwd_c);
-            yaw_cmd = fminf(0.35f, fmaxf(-0.35f, yaw_err * 0.60f));
-            float v_des = fminf(2.5f, dist * 0.60f);
-            pitch_cmd = fminf(0.22f, fmaxf(-0.22f, (v_des - v_fwd) * 0.08f));
-            roll_cmd = fminf(0.18f, fmaxf(-0.18f, -v_right * 0.08f));
+            yaw_cmd = fminf(0.45f, fmaxf(-0.45f, yaw_err * 0.70f));
+            float v_des = fminf(8.0f, dist * 0.85f);
+            pitch_cmd = fminf(0.50f, fmaxf(-0.50f, (v_des - v_fwd) * 0.25f));
+            roll_cmd = fminf(0.45f, fmaxf(-0.45f, -v_right * 0.22f));
         } else {
-            pitch_cmd = fminf(0.14f, fmaxf(-0.14f, -v_fwd * 0.06f));
-            roll_cmd = fminf(0.14f, fmaxf(-0.14f, -v_right * 0.06f));
+            pitch_cmd = fminf(0.18f, fmaxf(-0.18f, -v_fwd * 0.08f));
+            roll_cmd = fminf(0.18f, fmaxf(-0.18f, -v_right * 0.08f));
         }
     }
 
     float vz_err = vz_des - f->velocity[2];
-    g_rth_thr_hover = fminf(0.68f, fmaxf(0.22f, g_rth_thr_hover + vz_err * dt * 0.12f));
-    float thr01 = fminf(0.88f, fmaxf(0.12f, g_rth_thr_hover + vz_err * 0.08f));
+    float cos_tilt = fmaxf(0.38f, up3[2]);
+    g_rth_thr_hover = fminf(0.78f, fmaxf(0.22f, g_rth_thr_hover + vz_err * dt * 0.12f));
+    float thr01 = fminf(0.96f, fmaxf(0.12f, (g_rth_thr_hover / cos_tilt) + vz_err * 0.10f));
 
     if (g_rth_state == 3) {
         int on_ground = (f->flags & (1u << 5)) != 0;
@@ -2499,7 +2664,7 @@ static void rth_poll_and_drive(const fpv_frame *f, float dt) {
         }
     }
 
-    float ch[10] = {roll_cmd, pitch_cmd, thr01 * 2.0f - 1.0f, yaw_cmd, 1.0f, 1.0f, -1.0f, -1.0f, 1.0f, -1.0f};
+    float ch[10] = {roll_cmd, pitch_cmd, thr01 * 2.0f - 1.0f, yaw_cmd, 1.0f, use_acro ? -1.0f : 1.0f, -1.0f, -1.0f, 1.0f, -1.0f};
     fpv_input_set_channels(ch, 10);
 }
 
@@ -2525,6 +2690,7 @@ static void handle_host_cmd(void) {
         save_settings();
         logf_("battery drain toggled -> %s", g_battery_drain ? "on" : "off");
     } else if (cmd == 3) {
+        InterlockedExchange(&g_legacy_allow_open, 1);
         fpv_overlay_set_open(1);
     } else if (cmd == 4) {
         fpv_overlay_start_gimbal_setup();
@@ -2574,6 +2740,7 @@ static void handle_host_cmd(void) {
         cal.gimbal_min = g_bridge.host_cmd_f[2];
         cal.gimbal_max = g_bridge.host_cmd_f[3];
         fpv_result rr = fpv_input_apply_calibration(&cal);
+        fpv_input_set_wizard_active(0);
         g_bridge.wizard_active = 0;
         poll_menu_sticks(NULL);
         logf_("radio calibration applied: %s", rr == FPV_OK ? "ok" : fpv_last_error());
@@ -2605,7 +2772,6 @@ static void handle_host_cmd(void) {
         g_radio_only = !g_radio_only;
         apply_radio_only();
         save_settings();
-        g_bridge.radio_only = (uint32_t)(g_radio_only != 0);
         if (LIBFPV_MENU) ui_publish_actions();
     } else if (cmd == 15) {
         ui_paste_rates();
@@ -2636,6 +2802,24 @@ static void handle_host_cmd(void) {
         rth_sync_bridge();
         save_settings();
         logf_("rth binding: kind %d idx %d flags %u", g_rth_aux_kind, g_rth_aux_index, g_rth_aux_flags);
+    } else if (cmd == 21) {
+        static const wchar_t *const ABOUT_URLS[6] = {
+            L"https://ko-fi.com/derafpv",
+            L"https://derafpv.com/",
+            L"https://www.youtube.com/@derafpv",
+            L"https://www.instagram.com/derafpv/",
+            L"https://www.tiktok.com/@derafpv0",
+            L"https://x.com/derafpv",
+        };
+        int idx = g_bridge.host_cmd_a;
+        if (idx >= 0 && idx < 6) {
+            ShellExecuteW(NULL, L"open", ABOUT_URLS[idx], NULL, NULL, SW_SHOWNORMAL);
+            logf_("about: opened link %d", idx);
+        }
+    } else if (cmd == 22) {
+        g_airmode = !g_airmode;
+        apply_airmode();
+        save_settings();
     }
     InterlockedExchange(&g_bridge.host_cmd_done, req);
 }
@@ -3279,6 +3463,8 @@ static int init_libfpv(void) {
     if (LIBFPV_MENU) apply_ini_overlay_key();
     if (LIBFPV_MENU) seed_new_quads();
     else seed_osd();
+    seed_craft_name();
+    apply_airmode();
     g_active_preset_known = current_preset(g_active_preset, sizeof g_active_preset);
     if (g_active_preset_known) snprintf(g_bridge.active_preset, sizeof g_bridge.active_preset, "%s", g_active_preset);
     g_bridge.battery_drain = (uint32_t)(g_battery_drain != 0);
@@ -3346,6 +3532,9 @@ static void spawn(void) {
         return;
     }
     fpv_drone_repair(g_drone); /* a full pack, which then never drains */
+    if (LIBFPV_MENU) seed_new_quads();
+    seed_craft_name();
+    apply_airmode();
     g_armed_seconds = 0.0f;
     g_bridge.armed_seconds = 0.0f;
     if (!LIBFPV_MENU) fpv_set_view(g_opt[O_HEAR] ? FPV_VIEW_PILOT : FPV_VIEW_FPV);

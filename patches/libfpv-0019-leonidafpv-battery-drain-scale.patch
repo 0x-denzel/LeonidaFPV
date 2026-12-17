@@ -1,0 +1,21 @@
+diff --git a/src/server/sim/flight.cpp b/src/server/sim/flight.cpp
+index b0a9067..f4ba1ae 100644
+--- a/src/server/sim/flight.cpp
++++ b/src/server/sim/flight.cpp
+@@ -1157,7 +1157,15 @@ void Flight::step(float dt, const float channels[kChannelCount], bool radioLost,
+     if (!m_damage) keepMotors();
+     simitl_update(m_input);
+     pushRcLinkStats();
+-    if (!drain) keepBattery(charge);
++    if (!drain) {
++        keepBattery(charge);
++    } else {
++        // Scale discharge rate to 0.22x so packs last ~5-8 real-world minutes while preserving voltage sag physics.
++        const double after = SimITL::Sim::getInstance().mSimState.batteryState.batCapacity;
++        if (after < charge) {
++            keepBattery(charge - (charge - after) * 0.22);
++        }
++    }
+     if (!m_damage) keepMotors();
+     if (hold) return;  // no integration, impact events or video during calibration
+     // after the update: arming inside it may have just moved home
