@@ -34,6 +34,35 @@ LeonidaFPV lets you fly a real Betaflight FPV drone through **Grand Theft Auto V
 
 Under the hood it runs a real Betaflight flight controller through `libfpv` and `SimITL`, so your rates, PIDs, propwash, voltage sag, and muscle memory carry straight over from the field and the simulators you already fly.
 
+## In the Game
+
+<table>
+  <tr>
+    <th width="50%">Freestyle tricks and combos</th>
+    <th width="50%">Antigravity A1 OSD, returning to home</th>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/gallery/freestyle-combos.jpg" alt="Night freestyle in LeonidaFPV with a x4 combo, trick list and score" width="100%"></td>
+    <td><img src="docs/screenshots/gallery/antigravity-a1-osd.jpg" alt="Antigravity A1 OSD over Vice City at sunset during Return to Home" width="100%"></td>
+  </tr>
+  <tr>
+    <th>DJI Avata 2 OSD</th>
+    <th>Goggles and radio on your character</th>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/gallery/dji-avata-2-osd.jpg" alt="DJI Avata 2 OSD with gimbal ladder and stick overlay above a highway junction" width="100%"></td>
+    <td><img src="docs/screenshots/gallery/pilot-gear.jpg" alt="Jason wearing FPV goggles and holding a radio beside a red car" width="100%"></td>
+  </tr>
+  <tr>
+    <th>Launch it from the in-game phone</th>
+    <th>OSD off for clean footage</th>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/gallery/phone-app.jpg" alt="LeonidaFPV app selected on the in-game phone" width="100%"></td>
+    <td><img src="docs/screenshots/gallery/clean-view.jpg" alt="Aerial FPV view of the port and bridges with the OSD off" width="100%"></td>
+  </tr>
+</table>
+
 ## Features
 
 | Category | What's Included in v1.1.0 |
