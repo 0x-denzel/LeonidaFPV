@@ -321,6 +321,7 @@ enum RowTarget {
     RateParam(u8), // 1=rc_rate, 2=srate, 3=expo, 4=thr_mid, 5=thr_expo
     AuxBind(usize),
     RthBind,
+    FlipBind,
     StickModeSelect,
     DeadzoneStep,
     RadioStatusInfo,
@@ -486,6 +487,7 @@ struct LiftoffCal {
 const CAL_SETTLE_MS: u64 = 650;
 
 const HOTKEYS_FILE: &str = "hotkeys.txt";
+const FLIP_BIND_FILE: &str = "flip_bind.txt";
 // [Fly/Park, Flip/Spot, Outside/LOS, RTH, Mod Menu]
 const HOTKEYS_FKEYS: [i32; 5] = [0x71, 0x72, 0x70, 0x52, 0x7B]; // F2, F3, F1, R, F12
 const HOTKEYS_NUMBERS: [i32; 5] = [0x31, 0x33, 0x34, 0x35, 0x32]; // 1, 3, 4, 5, 2 (top-row QWERTY)
@@ -1395,9 +1397,15 @@ pub struct Menu {
     pending_action: Option<MenuAction>,
     spot_edit: Option<(usize, String)>,
     spot_key_was: [bool; 42],
+    spot_scroll: usize,
     spot_hover: i32,
     spot_click_id: i32,
     spot_click_until: u64,
+    flip_bind_loaded: bool,
+    flip_aux_kind: i32,
+    flip_aux_index: i32,
+    flip_aux_flags: u32,
+    flip_btn_was: bool,
     chev_hover_slot: i32,
     chev_hover_dir: i32,
     about_hover: i32,
@@ -1472,9 +1480,15 @@ impl Menu {
             pending_action: None,
             spot_edit: None,
             spot_key_was: [false; 42],
+            spot_scroll: 0,
             spot_hover: 0,
             spot_click_id: 0,
             spot_click_until: 0,
+            flip_bind_loaded: false,
+            flip_aux_kind: 0,
+            flip_aux_index: -1,
+            flip_aux_flags: 0,
+            flip_btn_was: false,
             chev_hover_slot: -1,
             chev_hover_dir: 0,
             about_hover: 0,
@@ -1602,11 +1616,11 @@ impl Menu {
     }
 
     pub fn radar_compass(&self) -> bool {
-        matches!(self.radar_mode, 0 | 2)
+        self.radar_mode == 0
     }
 
     pub fn radar_minimap(&self) -> bool {
-        matches!(self.radar_mode, 1 | 2)
+        false
     }
 
     pub fn player_marker(&self) -> bool {
@@ -1628,6 +1642,53 @@ impl Menu {
     pub fn hotkeys(&mut self) -> [i32; 5] {
         self.hotkeys.ensure_loaded();
         self.hotkeys.keys
+    }
+
+    fn ensure_flip_loaded(&mut self) {
+        if self.flip_bind_loaded {
+            return;
+        }
+        self.flip_bind_loaded = true;
+        let path = zrox_rt::sys::WidePath::join(&[&zrox_rt::sys::exe_dir()], FLIP_BIND_FILE);
+        let Some(bytes) = zrox_rt::sys::read_file(&path, 256) else {
+            return;
+        };
+        let Ok(text) = core::str::from_utf8(&bytes) else {
+            return;
+        };
+        let parts: Vec<&str> = text.trim().split(',').collect();
+        if parts.len() >= 2 {
+            self.flip_aux_kind = parts[0].trim().parse().unwrap_or(0);
+            self.flip_aux_index = parts[1].trim().parse().unwrap_or(-1);
+            self.flip_aux_flags = parts.get(2).and_then(|s| s.trim().parse().ok()).unwrap_or(0);
+        }
+    }
+
+    fn save_flip_bind(&self) {
+        let path = zrox_rt::sys::WidePath::join(&[&zrox_rt::sys::exe_dir()], FLIP_BIND_FILE);
+        let body = format!("{},{},{}\n", self.flip_aux_kind, self.flip_aux_index, self.flip_aux_flags);
+        let _ = zrox_rt::sys::write_file_atomic(&path, body.as_bytes());
+    }
+
+    pub fn poll_flip_radio(&mut self, rr: &bridge::RawRadio) -> bool {
+        self.ensure_flip_loaded();
+        if self.flip_aux_kind == 0 || self.flip_aux_index < 0 || rr.axis_count <= 0 {
+            self.flip_btn_was = false;
+            return false;
+        }
+        let inv = (self.flip_aux_flags & 1) != 0;
+        let pressed = if self.flip_aux_kind == 2 && self.flip_aux_index < rr.button_count {
+            let raw = ((rr.raw_buttons >> (self.flip_aux_index as u32)) & 1) != 0;
+            inv != raw
+        } else if self.flip_aux_kind == 1 && self.flip_aux_index < rr.axis_count && self.flip_aux_index < 8 {
+            let v = rr.raw_axes[self.flip_aux_index as usize];
+            if inv { v < -0.25 } else { v > 0.25 }
+        } else {
+            false
+        };
+        let fired = pressed && !self.flip_btn_was;
+        self.flip_btn_was = pressed;
+        fired
     }
 
     pub fn hotkey_is_default_fkeys(&self) -> bool {
@@ -1657,6 +1718,7 @@ impl Menu {
 
     fn tick_inner(&mut self, game: &Game<'_>, bridge: Option<&Bridge>, focused: bool, paused: bool) -> Option<View> {
         self.hotkeys.ensure_loaded();
+        self.ensure_flip_loaded();
         if !self.hotkeys_draft_init {
             self.hotkeys_draft = self.hotkeys.keys;
             self.hotkeys_draft_init = true;
@@ -1940,19 +2002,27 @@ impl Menu {
                 self.spot_hover = 0;
                 if let Some(m) = crate::menu_mouse::poll(self.open, bridge) {
                     if let Some((edit_idx, _)) = self.spot_edit {
-                        let sy = 442.0 + (edit_idx as f32) * 72.0;
-                        let on_check = (1526.0..=1564.0).contains(&m.sx) && (sy + 8.0..=sy + 54.0).contains(&m.sy);
-                        if on_check {
-                            self.spot_hover = 10 + (edit_idx as i32) * 3 + 1;
+                        let total_spots = crate::spots::count();
+                        let max_scroll = total_spots.saturating_sub(6);
+                        if self.spot_scroll > max_scroll {
+                            self.spot_scroll = max_scroll;
                         }
-                        if m.clicked && on_check {
-                            if let Some((idx, buf)) = self.spot_edit.take() {
-                                if !buf.trim().is_empty() {
-                                    self.pending_action = Some(MenuAction::RenameSpotTo(idx, buf));
-                                }
-                                self.sounds.play(game, UiSound::Select);
+                        if edit_idx >= self.spot_scroll && edit_idx < self.spot_scroll + 6 {
+                            let slot = edit_idx - self.spot_scroll;
+                            let sy = 442.0 + (slot as f32) * 72.0;
+                            let on_check = (1526.0..=1564.0).contains(&m.sx) && (sy + 8.0..=sy + 54.0).contains(&m.sy);
+                            if on_check {
+                                self.spot_hover = 10 + (slot as i32) * 3 + 1;
                             }
-                            self.reset_edges();
+                            if m.clicked && on_check {
+                                if let Some((idx, buf)) = self.spot_edit.take() {
+                                    if !buf.trim().is_empty() {
+                                        self.pending_action = Some(MenuAction::RenameSpotTo(idx, buf));
+                                    }
+                                    self.sounds.play(game, UiSound::Select);
+                                }
+                                self.reset_edges();
+                            }
                         }
                     }
                 }
@@ -2107,6 +2177,11 @@ impl Menu {
                                 self.cancel_was = true;
                                 if aux_idx == 6 {
                                     b.bind_rth(bound_kind, bound_idx, bound_flags);
+                                } else if aux_idx == 7 {
+                                    self.flip_aux_kind = bound_kind;
+                                    self.flip_aux_index = bound_idx;
+                                    self.flip_aux_flags = bound_flags;
+                                    self.save_flip_bind();
                                 } else {
                                     b.send_host_cmd_args(12, aux_idx as i32, bound_kind, bound_idx, bound_flags, bound_f);
                                 }
@@ -2602,12 +2677,25 @@ impl Menu {
                     self.list_hovered = true;
                 }
             }
-            // Mouse-wheel scrolling on lists (forwarded from ui.c WM_MOUSEWHEEL via bridge)
+            // Mouse-wheel scrolling on lists & Saved FPV spots (forwarded from ui.c WM_MOUSEWHEEL via bridge)
             if let Some(b) = bridge {
                 let wseq = b.raw_radio().wheel_seq;
                 let wdelta = wseq.wrapping_sub(self.last_wheel_seq);
                 self.last_wheel_seq = wseq;
-                if wdelta != 0 && !rows.is_empty() && !self.about_open && !cal_card_mode && !cal_mode_pick && !self.rates_editing {
+                let spots_pane = !self.about_open
+                    && self.tab == 0
+                    && matches!(rows.get(self.sel[0]).map(|r| r.target), Some(RowTarget::ToggleSpot))
+                    && m.sx >= 969.0;
+                if wdelta != 0 && spots_pane {
+                    let total = crate::spots::count();
+                    let max_scroll = total.saturating_sub(6);
+                    let step = if wdelta > 0 { -1isize } else { 1isize };
+                    let next = (self.spot_scroll as isize + step).clamp(0, max_scroll as isize) as usize;
+                    if next != self.spot_scroll {
+                        self.spot_scroll = next;
+                        self.sounds.play(game, UiSound::Nav);
+                    }
+                } else if wdelta != 0 && !rows.is_empty() && !self.about_open && !cal_card_mode && !cal_mode_pick && !self.rates_editing {
                     let st = self.st();
                     let step = if wdelta > 0 { -1isize } else { 1isize };
                     if rows.len() > max_vis {
@@ -2676,8 +2764,11 @@ impl Menu {
                         self.sounds.play(game, UiSound::Select);
                     }
                 } else {
-                    let spot_count = crate::spots::count().min(6);
+                    let total = crate::spots::count();
+                    self.spot_scroll = self.spot_scroll.min(total.saturating_sub(6));
+                    let spot_count = total.saturating_sub(self.spot_scroll).min(6);
                     for i in 0..spot_count {
+                        let real_idx = self.spot_scroll + i;
                         let sy = 442.0 + (i as f32) * 72.0;
                         if m.sy >= sy + 8.0 && m.sy <= sy + 54.0 {
                             if (1480.0..=1518.0).contains(&m.sx) {
@@ -2687,7 +2778,7 @@ impl Menu {
                                     self.input_dev = "kb";
                                     self.spot_click_id = id;
                                     self.spot_click_until = now.saturating_add(180);
-                                    self.pending_action = Some(MenuAction::TeleportSpot(i));
+                                    self.pending_action = Some(MenuAction::TeleportSpot(real_idx));
                                     self.open = false;
                                     self.close_guard = 4;
                                     self.sounds.play(game, UiSound::Select);
@@ -2701,10 +2792,10 @@ impl Menu {
                                     self.spot_click_id = id;
                                     self.spot_click_until = now.saturating_add(180);
                                     let cur_name = crate::spots::list(None)
-                                        .get(i)
+                                        .get(real_idx)
                                         .map(|(n, _, _, _)| n.to_uppercase())
-                                        .unwrap_or_else(|| format!("FPV SPOT {}", i + 1));
-                                    self.spot_edit = Some((i, cur_name));
+                                        .unwrap_or_else(|| format!("FPV SPOT {}", real_idx + 1));
+                                    self.spot_edit = Some((real_idx, cur_name));
                                     self.spot_key_was = [false; 42];
                                     self.sounds.play(game, UiSound::Step);
                                 }
@@ -2716,7 +2807,7 @@ impl Menu {
                                     self.input_dev = "kb";
                                     self.spot_click_id = id;
                                     self.spot_click_until = now.saturating_add(180);
-                                    self.pending_action = Some(MenuAction::RemoveSpot(i));
+                                    self.pending_action = Some(MenuAction::RemoveSpot(real_idx));
                                     self.sounds.play(game, UiSound::Select);
                                 }
                                 break;
@@ -3105,6 +3196,14 @@ impl Menu {
                     self.sounds.play(game, UiSound::Step);
                 }
             }
+            RowTarget::FlipBind => {
+                self.aux_wait = None;
+                self.flip_aux_kind = 0;
+                self.flip_aux_index = -1;
+                self.flip_aux_flags = 0;
+                self.save_flip_bind();
+                self.sounds.play(game, UiSound::Step);
+            }
             RowTarget::HotkeyBind(slot) if slot < 5 => {
                 self.hotkey_wait = None;
                 let def_vk = HOTKEYS_FKEYS[slot];
@@ -3128,8 +3227,15 @@ impl Menu {
                 self.lang = (self.lang as i32 + delta).rem_euclid(7) as usize;
             }
             RowTarget::FlightMode => {
-                self.set_tab(4, bridge);
-                self.set_radio_sub(2, bridge);
+                let is_angle = (b.flags() & bridge::FLAG_MODE_ANGLE) != 0;
+                let want_angle = if delta != 0 {
+                    if delta < 0 { 1 } else { 0 }
+                } else if is_angle {
+                    0
+                } else {
+                    1
+                };
+                b.send_host_cmd_args(23, want_angle, 0, 0, 0, [0.0; 4]);
             }
             RowTarget::HostCmd(cmd) => {
                 b.send_host_cmd(cmd);
@@ -3151,7 +3257,7 @@ impl Menu {
                 self.crosshair = !self.crosshair;
             }
             RowTarget::DirectionRadar => {
-                self.radar_mode = ((self.radar_mode as i32 + delta).rem_euclid(4)) as u8;
+                self.radar_mode = if self.radar_mode == 0 { 3 } else { 0 };
             }
             RowTarget::PlayerMarker => {
                 self.player_marker = !self.player_marker;
@@ -3271,7 +3377,7 @@ impl Menu {
                 self.crosshair = !self.crosshair;
             }
             RowTarget::DirectionRadar => {
-                self.radar_mode = (self.radar_mode + 1) % 4;
+                self.radar_mode = if self.radar_mode == 0 { 3 } else { 0 };
             }
             RowTarget::PlayerMarker => {
                 self.player_marker = !self.player_marker;
@@ -3332,8 +3438,11 @@ impl Menu {
                 self.target_steps = 0;
             }
             RowTarget::FlightMode => {
-                self.set_tab(4, bridge);
-                self.set_radio_sub(2, bridge);
+                if let Some(b) = bridge {
+                    let is_angle = (b.flags() & bridge::FLAG_MODE_ANGLE) != 0;
+                    let want_angle = if is_angle { 0 } else { 1 };
+                    b.send_host_cmd_args(23, want_angle, 0, 0, 0, [0.0; 4]);
+                }
             }
             RowTarget::CalStart => {
                 if let Some(b) = bridge {
@@ -3487,6 +3596,25 @@ impl Menu {
                     }
                 }
             }
+            RowTarget::FlipBind => {
+                if let Some(b) = bridge {
+                    if self.aux_wait.as_ref().is_some_and(|w| w.aux_idx == 7) {
+                        self.aux_wait = None;
+                        self.flip_aux_kind = 0;
+                        self.flip_aux_index = -1;
+                        self.flip_aux_flags = 0;
+                        self.save_flip_bind();
+                    } else {
+                        let rr = b.raw_radio();
+                        self.aux_wait = Some(AuxListen {
+                            aux_idx: 7,
+                            base_axes: rr.raw_axes,
+                            base_btns: rr.raw_buttons,
+                            started_ms: now,
+                        });
+                    }
+                }
+            }
             RowTarget::RadioStatusInfo => {
                 if let Some(b) = bridge {
                     let rr = b.raw_radio();
@@ -3548,7 +3676,7 @@ impl Menu {
                 RowDef {
                     kind: RowKind::Action,
                     label: "Version",
-                    val: "v1.0".into(),
+                    val: "v1.1".into(),
                     caption: "Current LeonidaFPV mod build version for GTA VI on Vodka",
                     target: RowTarget::AboutNoop,
                 },
@@ -3602,9 +3730,9 @@ impl Menu {
                         label: "Flight mode",
                         val: format!("{}|Angle,Acro", if is_angle { 0 } else { 1 }),
                         caption: if is_angle {
-                            "Angle mode: self-levelling horizon stabilized — click to bind mode switch in Radio"
+                            "Angle mode: self-levelling horizon stabilized — toggle here or with your Radio switch"
                         } else {
-                            "Acro mode: full manual freestyle & racing control — click to bind mode switch"
+                            "Acro mode: full manual freestyle & racing control — toggle here or with your Radio switch"
                         },
                         target: RowTarget::FlightMode,
                     },
@@ -3672,7 +3800,7 @@ impl Menu {
                     kind: RowKind::Value,
                     label: "OSD style",
                     val: self.txt(bridge::OPT_OSD, "DJI Avata 2"),
-                    caption: "Switch live HUD layout: DJI Avata 2, DJI O4, Betaflight, Simple, or Off",
+                    caption: "Switch live HUD layout: DJI Avata 2, DJI O4, Antigravity A1, Betaflight, Simple, or Off",
                     target: RowTarget::Option(bridge::OPT_OSD),
                 },
                 RowDef {
@@ -3718,15 +3846,10 @@ impl Menu {
                     target: RowTarget::Crosshair,
                 },
                 RowDef {
-                    kind: RowKind::Value,
+                    kind: RowKind::Toggle,
                     label: "Direction radar",
-                    val: match self.radar_mode {
-                        0 => "Compass",
-                        1 => "Minimap",
-                        2 => "Both",
-                        _ => "Off",
-                    }.into(),
-                    caption: "Compass strip, native GTA minimap with GPS route, both, or off",
+                    val: if self.radar_mode == 0 { "1" } else { "0" }.into(),
+                    caption: "Minimal GTA-style top compass with custom Home (H) and Waypoint icons",
                     target: RowTarget::DirectionRadar,
                 },
                 RowDef {
@@ -4036,6 +4159,23 @@ impl Menu {
                             caption: "Auto-return stabilized toward Pilot (key R, stick takes over · Del/Right-click to clear)",
                             target: RowTarget::RthBind,
                         });
+                        let flip_wait = self.aux_wait.as_ref().is_some_and(|w| w.aux_idx == 7);
+                        let flip_val = if flip_wait {
+                            "Flip switch / press button...".into()
+                        } else if self.flip_aux_kind == 2 && self.flip_aux_index >= 0 {
+                            format!("Button {}", self.flip_aux_index + 1)
+                        } else if self.flip_aux_kind == 1 && self.flip_aux_index >= 0 {
+                            format!("Axis {}", self.flip_aux_index + 1)
+                        } else {
+                            format!("None (Key {})", vk_name(self.hotkeys.keys[1]))
+                        };
+                        v.push(RowDef {
+                            kind: RowKind::Action,
+                            label: "Flip upright",
+                            val: flip_val,
+                            caption: "Flip upside-down drone upright (key F3 · Del/Right-click to clear)",
+                            target: RowTarget::FlipBind,
+                        });
                         v.push(RowDef {
                             kind: RowKind::Action,
                             label: "Gimbal dial",
@@ -4125,7 +4265,7 @@ impl Menu {
         let is_angle_live = (flags & bridge::FLAG_MODE_ANGLE) != 0;
         let mode_label = if is_angle_live { "Angle" } else { "Acro" };
 
-        let osd_idx = self.val(bridge::OPT_OSD).clamp(0, 4);
+        let osd_idx = self.val(bridge::OPT_OSD).clamp(0, 5);
         let osd_label = self.txt(bridge::OPT_OSD, "DJI Avata 2");
 
         let g_live = bridge.map(|b| b.gimbal_info().4).filter(|v| v.is_finite());
@@ -4300,9 +4440,13 @@ impl Menu {
         if !self.about_open && self.tab == 0 {
             let spots_focused = rows.get(self.sel[0]).is_some_and(|r| matches!(r.target, RowTarget::ToggleSpot));
             let mut items = String::new();
-            if spots_focused {
+            let mut spot_total = 0usize;
+            let spot_scroll = if spots_focused {
                 let ppos = game.player().and_then(|p| p.position()).ok();
-                for (k, (name, dist, sx, sy)) in crate::spots::list(ppos).into_iter().take(6).enumerate() {
+                let all_spots = crate::spots::list(ppos);
+                spot_total = all_spots.len();
+                let clamped_scroll = self.spot_scroll.min(spot_total.saturating_sub(6));
+                for (k, (name, dist, sx, sy)) in all_spots.into_iter().skip(clamped_scroll).take(6).enumerate() {
                     if k > 0 {
                         items.push(';');
                     }
@@ -4315,20 +4459,25 @@ impl Menu {
                         .collect();
                     items.push_str(&format!("{clean_name}|{dist}|{:.0}|{:.0}", sx, sy));
                 }
-            }
+                clamped_scroll
+            } else {
+                0
+            };
             let (edit_idx, edit_buf) = match self.spot_edit.as_ref() {
                 Some((idx, buf)) => (*idx as i32, buf.as_str()),
                 None => (-1, ""),
             };
             let click_id = if game.now_ms() < self.spot_click_until { self.spot_click_id } else { 0 };
             out.push_str(&format!(
-                "\nSPOTS\t{}\t{}\t{}\t{}\t{}\t{}",
+                "\nSPOTS\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
                 if spots_focused { 1 } else { 0 },
                 items,
                 edit_idx,
                 clean_field(edit_buf),
                 self.spot_hover,
-                click_id
+                click_id,
+                spot_total,
+                spot_scroll
             ));
         }
 

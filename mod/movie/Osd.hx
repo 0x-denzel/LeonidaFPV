@@ -47,6 +47,10 @@ class Overlay extends Sprite {
 	var dji:DjiOsd;
 	var djiOn = false;
 
+	// Antigravity A1 Vision Goggles OSD.
+	var a1:AntigravityOsd;
+	var a1On = false;
+
 	// Betaflight's OSD.
 	var bfont:Array<Int> = [];
 	var grid:Sprite;
@@ -123,7 +127,7 @@ class Overlay extends Sprite {
 	var navWpOn:Bool = false;
 	var navWpDeg:Float = 0.0;
 	var navWpDist:Float = 0.0;
-	var navPmOn:Bool = false;
+	var navPmMode:Int = 0;
 	var navPmU:Float = 0.5;
 	var navPmV:Float = 0.5;
 	var navPmDist:Float = 0.0;
@@ -211,6 +215,12 @@ class Overlay extends Sprite {
 		}
 		dji = new DjiOsd();
 		addChild(dji);
+		var fns = dji.fontNames();
+		fViceBold = fns[0];
+		fViceBody = fns[1];
+		fViceItalic = fns[2];
+		a1 = new AntigravityOsd(fViceBody);
+		addChild(a1);
 		volts = field(this);
 		speed = field(this);
 		alt = field(this);
@@ -218,10 +228,6 @@ class Overlay extends Sprite {
 		addChild(sticks);
 		crosshair = new Shape();
 		addChild(crosshair);
-		var fns = dji.fontNames();
-		fViceBold = fns[0];
-		fViceBody = fns[1];
-		fViceItalic = fns[2];
 		navSprite = new Sprite();
 		addChild(navSprite);
 		navGfx = new Shape();
@@ -359,6 +365,7 @@ class Overlay extends Sprite {
 		place(speed, TextFormatAlign.CENTER, w / 2 - box.w * 0.15, y, box.w * 0.3, size, true);
 		place(alt, TextFormatAlign.RIGHT, right - box.w * 0.3, y, box.w * 0.3, size, true);
 		if (dji != null) dji.setBox(box.x, box.y, box.w, box.h);
+		if (a1 != null) a1.setBox(box.x, box.y, box.w, box.h);
 		drawSticks();
 		drawCrosshair();
 		drawNav();
@@ -1047,6 +1054,7 @@ class Overlay extends Sprite {
 		if (measure()) layout();
 		volts.visible = speed.visible = alt.visible = osdOn;
 		if (dji != null) dji.visible = djiOn;
+		if (a1 != null) a1.visible = a1On;
 		grid.visible = gridOn;
 		props.visible = propsOn;
 		if (menuPanel != null) menuPanel.visible = menuOn;
@@ -1060,30 +1068,46 @@ class Overlay extends Sprite {
 
 	public function fpv_style(isDigital:Bool, isWide:Bool):String {
 		if (isDigital != digital || isWide != wide) {
+			if (isDigital != digital) snow.graphics.clear();
 			digital = isDigital;
 			wide = isWide;
 			measure();
 			layout();
 		}
 		apply();
-		return w + "x" + h;
+		return w + "x" + h + (diag != "" ? " diag=" + diag : "");
 	}
 
 	public function fpv_osd(on:Bool, v:String, s:String, a:String):String {
+		if (v == "__props__") return fpv_props(on, s);
+		var prevA1 = a1On;
 		if (on && v == "dji") {
 			osdOn = false;
 			djiOn = true;
+			a1On = false;
+			if (prevA1 != a1On) { drawSticks(); drawNav(); drawCrosshair(); }
 			apply();
 			if (dji != null) dji.updateState(s, a);
 			return w + "x" + h;
 		}
+		if (on && v == "a1") {
+			osdOn = false;
+			djiOn = false;
+			a1On = true;
+			if (prevA1 != a1On) { drawSticks(); drawNav(); drawCrosshair(); }
+			apply();
+			if (a1 != null) a1.updateState(s, a);
+			return w + "x" + h;
+		}
 		djiOn = false;
+		a1On = false;
 		osdOn = on;
 		if (on) {
 			if (volts.text != v) volts.text = v;
 			if (speed.text != s) speed.text = s;
 			if (alt.text != a) alt.text = a;
 		}
+		if (prevA1 != a1On) { drawSticks(); drawNav(); drawCrosshair(); }
 		apply();
 		return w + "x" + h;
 	}
@@ -1099,7 +1123,7 @@ class Overlay extends Sprite {
 		var gap = 24.0 * sc;
 		var pad = 9.0 * sc;
 		var cx = box.x + box.w * 0.5;
-		var y0 = box.y + ((gridOn || (navOn && navRadarOn)) ? 108.0 : 34.0) * sc;
+		var y0 = box.y + (a1On ? 186.0 : ((navOn && navRadarOn) ? 102.0 : 24.0)) * sc;
 		var xs = [cx - gap * 0.5 - sz, cx + gap * 0.5];
 		var cols = [0xFF3D8B, 0xFF8A3D]; // Left: Vice Pink, Right: Sunset Orange
 		var ax = [stAx[3], stAx[0]];
@@ -1156,7 +1180,7 @@ class Overlay extends Sprite {
 		if (crosshair == null) return;
 		var g = crosshair.graphics;
 		g.clear();
-		if (!crosshairOn || w <= 10 || h <= 10) return;
+		if (!crosshairOn || a1On || w <= 10 || h <= 10) return;
 		var box = osdBox();
 		var sc = Math.min(h / 1080.0, w / 1920.0);
 		var cx = box.x + box.w * 0.5;
@@ -1219,112 +1243,161 @@ class Overlay extends Sprite {
 		var sc = Math.min(h / 1080.0, w / 1920.0);
 		var cx = box.x + box.w * 0.5;
 
-		// 1. GTA Waypoint-Style Direction Radar Ribbon
+		// 1. 1:1 GTA VI-Style Compass Ribbon (Track bar + circular heading puck + lightweight cardinals + custom H / WP)
 		if (navRadarOn) {
-			var rw = 420.0 * sc;
-			var rh = 30.0 * sc;
+			var rw = 640.0 * sc;
 			var rx = cx - rw * 0.5;
-			var ry = box.y + 16.0 * sc;
-			g.beginFill(0x120E18, 0.72);
-			g.lineStyle(Math.max(1.0, 1.3 * sc), 0xFFFFFF, 0.18);
-			g.drawRoundRect(rx, ry, rw, rh, 6.0 * sc);
+			var ry = box.y + 18.0 * sc;
+			var lineY = ry + 11.0 * sc;
+			var iconY = lineY + 22.0 * sc;
+			var pxPerDeg = (rw - 48.0 * sc) / 140.0;
+			var softShadow:Array<flash.filters.BitmapFilter> = [new GlowFilter(0x000000, 0.75, 2.5, 2.5, 2.5, 1)];
+
+			// Thin horizontal GTA VI track bar
+			g.beginFill(0x161920, 0.48);
+			g.lineStyle(Math.max(0.8, 1.0 * sc), 0xFFFFFF, 0.10);
+			g.drawRoundRect(rx, lineY - 1.5 * sc, rw, 3.0 * sc, 1.5 * sc);
 			g.endFill();
 			g.lineStyle();
 
-			// Center heading caret triangle
-			g.beginFill(0xFFFFFF, 0.92);
-			g.moveTo(cx - 4.0 * sc, ry);
-			g.lineTo(cx + 4.0 * sc, ry);
-			g.lineTo(cx, ry + 5.0 * sc);
+			// Center circular white-arrow heading puck
+			g.beginFill(0x000000, 0.90);
+			g.drawCircle(cx, lineY, 11.0 * sc);
+			g.endFill();
+			g.beginFill(0x1E2128, 0.94);
+			g.drawCircle(cx, lineY, 9.0 * sc);
+			g.endFill();
+			g.beginFill(0xFFFFFF, 0.96);
+			g.moveTo(cx, lineY - 5.2 * sc);
+			g.lineTo(cx + 4.2 * sc, lineY + 4.2 * sc);
+			g.lineTo(cx, lineY + 2.0 * sc);
+			g.lineTo(cx - 4.2 * sc, lineY + 4.2 * sc);
+			g.lineTo(cx, lineY - 5.2 * sc);
 			g.endFill();
 
-			var pxPerDeg = (rw - 28.0 * sc) / 140.0;
-			var labels = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+			// Clean lightweight cardinals (N, E, S, W only) scaled subtly toward center
+			var cardAngles = [0.0, 90.0, 180.0, 270.0];
+			var cardLabels = ["N", "E", "S", "W"];
 			var used = 0;
-			var base = Math.floor(navHdg / 15.0) * 15.0;
-			for (step in -6...7) {
-				var ang = (base + step * 15.0 + 360.0) % 360.0;
-				var diff = wrap180(ang - navHdg);
+			for (ci in 0...4) {
+				var diff = wrap180(cardAngles[ci] - navHdg);
 				if (Math.abs(diff) > 68.0) continue;
-				var tx = cx + diff * pxPerDeg;
-				var idx45 = Math.round(ang / 45.0);
-				var isCard = Math.abs(ang - idx45 * 45.0) < 0.5;
-				if (isCard && used < navTicksTf.length) {
-					var lbl = labels[((idx45 % 8) + 8) % 8];
+				if (used < navTicksTf.length) {
+					var tx = cx + diff * pxPerDeg;
+					var edge = 1.0 - Math.min(1.0, Math.abs(diff) / 68.0);
+					var sz = Math.round(Math.max(10, (12.0 + 3.5 * edge) * sc));
 					var tf = navTicksTf[used++];
 					tf.visible = true;
-					tf.text = lbl;
-					placeVice(tf, fViceBold, TextFormatAlign.CENTER, tx - 16.0 * sc, ry + 5.0 * sc, 32.0 * sc, Math.round(Math.max(9, 13.0 * sc)), lbl == "N" ? 0x38D9F5 : 0xFFFFFF, 0.90);
-				} else {
-					g.beginFill(0xFFFFFF, 0.38);
-					g.drawRect(tx - 0.8 * sc, ry + rh - 8.0 * sc, 1.6 * sc, 6.0 * sc);
-					g.endFill();
+					tf.text = cardLabels[ci];
+					placeVice(tf, fViceBold, TextFormatAlign.CENTER, tx - 16.0 * sc, iconY - sz * 0.65, 32.0 * sc, sz, 0xFFFFFF, 0.68 + 0.32 * edge);
+					tf.filters = softShadow;
 				}
 			}
 
-			// Pilot Home indicator (Cyan)
+			// Custom Home Point (H) badge on cardinal row (warm amber #FFAE2B + dark outline + snug white distance)
 			var hClamp = Math.max(-68.0, Math.min(68.0, navHomeDeg));
 			var hx = cx + hClamp * pxPerDeg;
-			g.beginFill(0x38D9F5, 1.0);
-			g.moveTo(hx, ry + rh - 10.0 * sc);
-			g.lineTo(hx - 5.5 * sc, ry + rh);
-			g.lineTo(hx + 5.5 * sc, ry + rh);
+			var hR = 11.5 * sc;
+			g.beginFill(0x000000, 0.88);
+			g.drawCircle(hx, iconY, hR);
 			g.endFill();
-			var hPrefix = navHomeDeg < -68.0 ? "< H " : (navHomeDeg > 68.0 ? "H > " : "H ");
+			AntigravityIcons.draw(g, AntigravityIcons.HOME_CIRCLE_H, hx - 9.5 * sc, iconY - 9.5 * sc, (19.0 * sc) / 24.0, 0xFFAE2B, 1.0, false);
+			var hPrefix = navHomeDeg < -68.0 ? "< " : (navHomeDeg > 68.0 ? "> " : "");
 			navHomeTf.visible = true;
 			navHomeTf.text = hPrefix + Math.round(navHomeDist) + "m";
-			var hbx = Math.max(rx, Math.min(rx + rw - 92.0 * sc, hx - 46.0 * sc));
-			placeVice(navHomeTf, fViceBold, TextFormatAlign.CENTER, hbx, ry + rh + 3.0 * sc, 92.0 * sc, Math.round(Math.max(9, 13.0 * sc)), 0x38D9F5);
+			var hbx = Math.max(rx, Math.min(rx + rw - 72.0 * sc, hx - 36.0 * sc));
+			placeVice(navHomeTf, fViceBody, TextFormatAlign.CENTER, hbx, iconY + hR + 2.0 * sc, 72.0 * sc, Math.round(Math.max(10, 12.5 * sc)), 0xFFFFFF);
+			navHomeTf.filters = softShadow;
 
-			// Waypoint indicator (Purple) if active
+			// Custom GTA VI-style Waypoint badge (4 white outer arcs + center teal teardrop pin, same size as (H) badge)
 			if (navWpOn) {
 				var wClamp = Math.max(-68.0, Math.min(68.0, navWpDeg));
 				var wx = cx + wClamp * pxPerDeg;
-				g.beginFill(0xC07BFF, 1.0);
-				g.moveTo(wx, ry + 3.0 * sc);
-				g.lineTo(wx + 5.5 * sc, ry + 9.0 * sc);
-				g.lineTo(wx, ry + 15.0 * sc);
-				g.lineTo(wx - 5.5 * sc, ry + 9.0 * sc);
-				g.endFill();
+				AntigravityIcons.drawWaypointBadge(g, wx, iconY, hR);
+
 				navWpTf.visible = true;
-				navWpTf.text = "WP " + Math.round(navWpDist) + "m";
-				var wbx = Math.max(rx, Math.min(rx + rw - 96.0 * sc, wx - 48.0 * sc));
-				placeVice(navWpTf, fViceBold, TextFormatAlign.CENTER, wbx, ry + rh + 18.0 * sc, 96.0 * sc, Math.round(Math.max(9, 12.0 * sc)), 0xC07BFF);
+				navWpTf.text = Math.round(navWpDist) + "m";
+				var wbx = Math.max(rx, Math.min(rx + rw - 72.0 * sc, wx - 36.0 * sc));
+				var wpY = Math.abs(wx - hx) < 44.0 * sc ? (iconY + hR + 15.0 * sc) : (iconY + hR + 2.0 * sc);
+				placeVice(navWpTf, fViceBody, TextFormatAlign.CENTER, wbx, wpY, 72.0 * sc, Math.round(Math.max(10, 12.5 * sc)), 0xFFFFFF);
+				navWpTf.filters = softShadow;
 			}
 		}
 
-		// 2. RTH Autonomous Flight Status Pill
-		if (navRth > 0) {
-			var rthY = sticksOn ? (box.y + 208.0 * sc) : ((gridOn || (navOn && navRadarOn)) ? box.y + 102.0 * sc : box.y + 30.0 * sc);
-			var pw = 340.0 * sc;
-			var ph = 28.0 * sc;
-			g.beginFill(0x18101C, 0.86);
-			g.lineStyle(Math.max(1.2, 1.8 * sc), navRth == 3 ? 0xFF3D8B : 0xFF8A3D, 0.95);
-			g.drawRoundRect(cx - pw * 0.5, rthY, pw, ph, 7.0 * sc);
+		// 2. RTH Autonomous Flight Status Pill (suppressed in Antigravity A1 since A1 shows native RTH HUD)
+		if (navRth > 0 && !a1On) {
+			var sticksY = (navOn && navRadarOn) ? 102.0 : 24.0;
+			var rthY = box.y + (sticksOn ? (sticksY + 100.0) : ((navOn && navRadarOn) ? 94.0 : 24.0)) * sc;
+			var sz = Math.round(Math.max(10, 13.0 * sc));
+			navRthTf.visible = true;
+			navRthTf.text = navRth == 1 ? "RTH · CLIMBING  ·  MOVE STICKS TO CANCEL"
+				: (navRth == 2 ? "RTH · RETURNING HOME  ·  MOVE STICKS TO CANCEL" : "RTH · AUTO LANDING  ·  MOVE STICKS TO TAKE OVER");
+			placeVice(navRthTf, fViceBold, TextFormatAlign.LEFT, 0, 0, 800.0 * sc, sz, 0xFFFFFF);
+			var tw = navRthTf.textWidth;
+			var padL = 12.0 * sc;
+			var barW = 3.5 * sc;
+			var icoSz = 16.0 * sc;
+			var padR = 14.0 * sc;
+			var ph = 30.0 * sc;
+			var pw = padL + barW + 8.0 * sc + icoSz + 8.0 * sc + tw + padR;
+			var px = cx - pw * 0.5;
+			var accCol = navRth == 3 ? 0xFF3D8B : 0xFFAE2B;
+
+			g.beginFill(0x000000, 0.36);
+			g.drawRoundRect(px + 1.5 * sc, rthY + 2.5 * sc, pw, ph, 7.0 * sc);
+			g.endFill();
+
+			g.beginFill(0x120E18, 0.86);
+			g.lineStyle(Math.max(1.0, 1.4 * sc), accCol, 0.78);
+			g.drawRoundRect(px, rthY, pw, ph, 7.0 * sc);
 			g.endFill();
 			g.lineStyle();
-			navRthTf.visible = true;
-			navRthTf.text = navRth == 1 ? "RTH · CLIMBING"
-				: (navRth == 2 ? "RTH · RETURNING TO PILOT" : "RTH · LANDING — MOVE STICKS");
-			placeVice(navRthTf, fViceBold, TextFormatAlign.CENTER, cx - pw * 0.5, rthY + 4.0 * sc, pw, Math.round(Math.max(10, 14.0 * sc)), 0xFFFFFF);
+
+			var barH = 16.0 * sc;
+			g.beginFill(accCol, 1.0);
+			g.drawRoundRect(px + padL, rthY + (ph - barH) * 0.5, barW, barH, 2.0 * sc);
+			g.endFill();
+
+			var icoX = px + padL + barW + 8.0 * sc;
+			var icoY = rthY + (ph - icoSz) * 0.5;
+			AntigravityIcons.draw(g, AntigravityIcons.HOME_CIRCLE_H, icoX, icoY, icoSz / 24.0, accCol, 1.0, false);
+
+			navRthTf.x = icoX + icoSz + 8.0 * sc;
+			navRthTf.y = rthY + (ph - navRthTf.textHeight) * 0.44;
+			navRthTf.width = tw + 8.0 * sc;
 		}
 
-		// 3. In-View 3D Pilot World Marker
-		if (navPmOn) {
-			var px = box.x + navPmU * box.w;
-			var py = box.y + navPmV * box.h;
-			var dm = 9.0 * sc;
-			g.lineStyle(Math.max(2.0, 2.8 * sc), 0x000000, 0.70);
-			g.moveTo(px, py - dm); g.lineTo(px + dm, py); g.lineTo(px, py + dm); g.lineTo(px - dm, py); g.lineTo(px, py - dm);
-			g.lineStyle(Math.max(1.4, 2.0 * sc), 0x38D9F5, 0.96);
-			g.moveTo(px, py - dm); g.lineTo(px + dm, py); g.lineTo(px, py + dm); g.lineTo(px - dm, py); g.lineTo(px, py - dm);
-			g.lineStyle();
-			g.beginFill(0x38D9F5, 0.96);
-			g.drawCircle(px, py, Math.max(1.5, 2.4 * sc));
-			g.endFill();
-			navPmTf.visible = true;
-			navPmTf.text = "PILOT " + Math.round(navPmDist) + "m";
-			placeVice(navPmTf, fViceBold, TextFormatAlign.CENTER, px - 64.0 * sc, py - dm - 20.0 * sc, 128.0 * sc, Math.round(Math.max(9, 13.0 * sc)), 0x38D9F5);
+		// 3. In-View / Edge-Clamped Antigravity A1 V2.0 Home Point Marker
+		if (navPmMode > 0) {
+			var distLabel = Math.round(navPmDist) + "m";
+			if (navPmMode == 1) {
+				var px = box.x + navPmU * box.w;
+				var py = box.y + navPmV * box.h;
+				var cScale = (22.0 * sc) / 24.0;
+				var half = 11.0 * sc;
+				AntigravityIcons.draw(g, AntigravityIcons.HOME_POINT_DOWN, px - half, py - half, cScale, 0xFFAE2B, 1.0, true);
+				navPmTf.visible = true;
+				navPmTf.text = distLabel;
+				placeVice(navPmTf, fViceBold, TextFormatAlign.CENTER, px - 56.0 * sc, py - half - 20.0 * sc, 112.0 * sc, Math.round(Math.max(10, 13.0 * sc)), 0xFFAE2B);
+			} else if (navPmMode == 2) {
+				var hx = box.x + 52.0 * sc;
+				var hy = box.y + box.h * 0.40;
+				var hScale = (32.0 * sc) / 40.0;
+				var hH = 27.46 * hScale;
+				AntigravityIcons.draw(g, AntigravityIcons.HOME_POINT, hx, hy - hH * 0.5, hScale, 0xFFAE2B, 1.0, true);
+				navPmTf.visible = true;
+				navPmTf.text = distLabel;
+				placeVice(navPmTf, fViceBold, TextFormatAlign.CENTER, hx - 12.0 * sc, hy + hH * 0.5 + 3.0 * sc, 64.0 * sc, Math.round(Math.max(10, 13.0 * sc)), 0xFFAE2B);
+			} else if (navPmMode == 3) {
+				var rx = box.x + box.w - 52.0 * sc;
+				var hy = box.y + box.h * 0.40;
+				var hScale = (32.0 * sc) / 40.0;
+				var hH = 27.46 * hScale;
+				AntigravityIcons.drawMirrored(g, AntigravityIcons.HOME_POINT, rx, hy - hH * 0.5, hScale, 0xFFAE2B, 1.0, true);
+				navPmTf.visible = true;
+				navPmTf.text = distLabel;
+				placeVice(navPmTf, fViceBold, TextFormatAlign.CENTER, rx - 52.0 * sc, hy + hH * 0.5 + 3.0 * sc, 64.0 * sc, Math.round(Math.max(10, 13.0 * sc)), 0xFFAE2B);
+			}
 		}
 	}
 
@@ -1461,6 +1534,13 @@ class Overlay extends Sprite {
 			case "matty-flip": "Matty Flip";
 			case "skim": "Skim";
 			case "gap": "Gap";
+			case "yaw-spin": "Yaw Spin";
+			case "rewind": "Rewind";
+			case "juicy-flick": "Juicy Flick";
+			case "barani": "Barani";
+			case "stall": "Stall";
+			case "wall-ride": "Wall Ride";
+			case "building-dive": "Building Dive";
 			default: key;
 		}
 	}
@@ -1689,17 +1769,37 @@ class Overlay extends Sprite {
 
 	/** The props' geometry (Rust overlay.rs props_text): tan, radius, blades, ducted, broken
 		bits, the drone's right, forward and up axes, the frame's centre, the four hubs. */
+	var propsPhase = "init";
+
 	public function fpv_props(on:Bool, geometry:String):String {
+		propsPhase = "enter";
+		try {
+			if (geometry == null) geometry = "";
+			propsPhase = "dispatch";
+			return fpv_props_inner(on, geometry);
+		} catch (e:Dynamic) {
+			var id = "";
+			var msg = "";
+			try { id = Std.string(Reflect.field(e, "errorID")); } catch (_:Dynamic) {}
+			try { msg = Std.string(Reflect.field(e, "message")); } catch (_:Dynamic) {}
+			return "err[" + propsPhase + "]: " + Std.string(e) + " #" + id + " " + msg;
+		}
+	}
+
+	function fpv_props_inner(on:Bool, geometry:String):String {
+		propsPhase = "cmp_navoff";
 		if (geometry == "nav:off") {
 			navOn = false;
 			navRadarOn = false;
 			navTopBar = false;
-			drawSticks();
-			drawNav();
-			apply();
+			propsPhase = "navoff_sticks"; drawSticks();
+			propsPhase = "navoff_nav"; drawNav();
+			propsPhase = "navoff_apply"; apply();
 			return "ok";
 		}
+		propsPhase = "cmp_nav";
 		if (geometry.substr(0, 4) == "nav:") {
+			propsPhase = "nav_parse";
 			var p = geometry.substr(4).split(",");
 			navOn = on;
 			navRadarOn = p.length > 0 && p[0] == "1";
@@ -1710,11 +1810,11 @@ class Overlay extends Sprite {
 			navWpOn = p.length > 4 && p[4] == "1";
 			navWpDeg = p.length > 5 ? Std.parseFloat(p[5]) : 0.0;
 			navWpDist = p.length > 6 ? Std.parseFloat(p[6]) : 0.0;
-			navPmOn = p.length > 7 && p[7] == "1";
+			navPmMode = pint(p, 7);
 			navPmU = p.length > 8 ? Std.parseFloat(p[8]) : 0.5;
 			navPmV = p.length > 9 ? Std.parseFloat(p[9]) : 0.5;
 			navPmDist = p.length > 10 ? Std.parseFloat(p[10]) : 0.0;
-			navRth = p.length > 11 ? Std.parseInt(p[11]) : 0;
+			navRth = pint(p, 11);
 			if (Math.isNaN(navHdg)) navHdg = 0.0;
 			if (Math.isNaN(navHomeDeg)) navHomeDeg = 0.0;
 			if (Math.isNaN(navHomeDist)) navHomeDist = 0.0;
@@ -1723,18 +1823,19 @@ class Overlay extends Sprite {
 			if (Math.isNaN(navPmU)) navPmU = 0.5;
 			if (Math.isNaN(navPmV)) navPmV = 0.5;
 			if (Math.isNaN(navPmDist)) navPmDist = 0.0;
-			drawSticks();
-			drawNav();
-			apply();
+			propsPhase = "nav_sticks"; drawSticks();
+			propsPhase = "nav_draw"; drawNav();
+			propsPhase = "nav_apply"; apply();
 			return "ok";
 		}
 		if (geometry == "trick:off") {
 			trickOn = false;
-			drawTricks();
-			apply();
+			propsPhase = "trickoff_draw"; drawTricks();
+			propsPhase = "trickoff_apply"; apply();
 			return "ok";
 		}
 		if (geometry.substr(0, 6) == "trick:") {
+			propsPhase = "trick_parse";
 			var p = geometry.substr(6).split("|");
 			trickOn = on;
 			trickPhase = pint(p, 0);
@@ -1750,31 +1851,33 @@ class Overlay extends Sprite {
 			trickSessionAlpha = pint(p, 10);
 			trickOlder = pint(p, 11);
 			trickUrl = p.length > 12 ? p[12] : "";
-			drawTricks();
-			apply();
+			propsPhase = "trick_draw"; drawTricks();
+			propsPhase = "trick_apply"; apply();
 			return "ok";
 		}
 		if (geometry == "crosshair:on" || geometry == "crosshair:off") {
 			crosshairOn = (geometry == "crosshair:on");
-			drawCrosshair();
-			apply();
+			propsPhase = "xh_a1"; if (a1 != null) a1.setCrosshair(crosshairOn);
+			propsPhase = "xh_draw"; drawCrosshair();
+			propsPhase = "xh_apply"; apply();
 			return "ok";
 		}
 		if (geometry == "sticks:off") {
 			sticksOn = false;
-			drawSticks();
-			apply();
+			propsPhase = "sticksoff_draw"; drawSticks();
+			propsPhase = "sticksoff_apply"; apply();
 			return "ok";
 		}
 		if (geometry.substr(0, 10) == "sticks:on,") {
+			propsPhase = "sticks_parse";
 			var p = geometry.substr(10).split(",");
 			for (i in 0...4) {
 				var v = i < p.length ? Std.parseFloat(p[i]) : 0.0;
 				stAx[i] = Math.isNaN(v) ? 0.0 : v;
 			}
 			sticksOn = true;
-			drawSticks();
-			apply();
+			propsPhase = "sticks_draw"; drawSticks();
+			propsPhase = "sticks_apply"; apply();
 			return "ok";
 		}
 		// "rpm:a,b,c,d": only the props' rpm (the movie's root takes no more than its first

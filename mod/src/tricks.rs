@@ -59,22 +59,34 @@ pub enum Trick {
     MattyFlip,
     Skim,
     Gap,
+    YawSpin,
+    Rewind,
+    JuicyFlick,
+    Barani,
+    Stall,
+    WallRide,
+    BuildingDive,
 }
 
 impl Trick {
     pub const fn base_points(self) -> f32 {
         match self {
             Trick::Roll | Trick::FrontFlip | Trick::BackFlip => 100.0,
+            Trick::YawSpin => 150.0,
+            Trick::Stall => 200.0,
             Trick::SplitS | Trick::InvertedYaw | Trick::PowerDive => 250.0,
+            Trick::Rewind => 300.0,
+            Trick::JuicyFlick | Trick::WallRide => 350.0,
+            Trick::Gap | Trick::BuildingDive => 400.0,
+            Trick::Barani => 450.0,
             Trick::PowerLoop | Trick::MattyFlip => 500.0,
-            Trick::Gap => 400.0,
             Trick::Skim => 0.0, // points accrue per second
         }
     }
 
     /// Rotations that chain into Doubles and Triples.
     const fn doubles(self) -> bool {
-        matches!(self, Trick::Roll | Trick::FrontFlip | Trick::BackFlip)
+        matches!(self, Trick::Roll | Trick::FrontFlip | Trick::BackFlip | Trick::YawSpin)
     }
 
     /// The piece of art for this trick on the combo sheet (tools/bake_combo_sheet.py).
@@ -89,6 +101,13 @@ impl Trick {
             Trick::MattyFlip => "matty-flip",
             Trick::Skim => "skim",
             Trick::Gap => "gap",
+            Trick::YawSpin => "yaw-spin",
+            Trick::Rewind => "rewind",
+            Trick::JuicyFlick => "juicy-flick",
+            Trick::Barani => "barani",
+            Trick::Stall => "stall",
+            Trick::WallRide => "wall-ride",
+            Trick::BuildingDive => "building-dive",
         }
     }
 
@@ -104,6 +123,13 @@ impl Trick {
             Trick::MattyFlip => "Matty Flip",
             Trick::Skim => "Skim",
             Trick::Gap => "Gap",
+            Trick::YawSpin => "Yaw Spin",
+            Trick::Rewind => "Rewind",
+            Trick::JuicyFlick => "Juicy Flick",
+            Trick::Barani => "Barani",
+            Trick::Stall => "Stall",
+            Trick::WallRide => "Wall Ride",
+            Trick::BuildingDive => "Building Dive",
         };
         match count {
             0 | 1 => String::from(base),
@@ -463,10 +489,25 @@ pub struct TrickTracker {
     inv_alt: f32,
     dive_secs: f32,
     dive_active: bool,
+    dive_near_wall: bool,
     cooldown_flip: f32,
     cooldown_roll: f32,
     cooldown_yaw: f32,
     cooldown_dive: f32,
+    rewind_peak_roll: f32,
+    rewind_roll_age: f32,
+    rewind_peak_pitch: f32,
+    rewind_pitch_age: f32,
+    cooldown_rewind: f32,
+    flick_axis: u8,
+    flick_peak_sign: f32,
+    flick_age: f32,
+    cooldown_flick: f32,
+    stall_entered_fast: bool,
+    stall_secs: f32,
+    cooldown_stall: f32,
+    wall_ride_secs: f32,
+    cooldown_wall: f32,
     last_impact_count: u32,
     was_crashed: bool,
     was_flying: bool,
@@ -490,10 +531,25 @@ impl TrickTracker {
             inv_alt: 0.0,
             dive_secs: 0.0,
             dive_active: false,
+            dive_near_wall: false,
             cooldown_flip: 0.0,
             cooldown_roll: 0.0,
             cooldown_yaw: 0.0,
             cooldown_dive: 0.0,
+            rewind_peak_roll: 0.0,
+            rewind_roll_age: 0.0,
+            rewind_peak_pitch: 0.0,
+            rewind_pitch_age: 0.0,
+            cooldown_rewind: 0.0,
+            flick_axis: 0,
+            flick_peak_sign: 0.0,
+            flick_age: 0.0,
+            cooldown_flick: 0.0,
+            stall_entered_fast: false,
+            stall_secs: 0.0,
+            cooldown_stall: 0.0,
+            wall_ride_secs: 0.0,
+            cooldown_wall: 0.0,
             last_impact_count: 0,
             was_crashed: false,
             was_flying: false,
@@ -541,6 +597,17 @@ impl TrickTracker {
         self.inv_alt = alt;
         self.dive_secs = 0.0;
         self.dive_active = false;
+        self.dive_near_wall = false;
+        self.rewind_peak_roll = 0.0;
+        self.rewind_roll_age = 0.0;
+        self.rewind_peak_pitch = 0.0;
+        self.rewind_pitch_age = 0.0;
+        self.flick_axis = 0;
+        self.flick_peak_sign = 0.0;
+        self.flick_age = 0.0;
+        self.stall_entered_fast = false;
+        self.stall_secs = 0.0;
+        self.wall_ride_secs = 0.0;
     }
 
     fn award(&mut self, trick: Trick, speed: f32) {
@@ -567,6 +634,10 @@ impl TrickTracker {
         self.cooldown_yaw = (self.cooldown_yaw - dt).max(0.0);
         self.cooldown_dive = (self.cooldown_dive - dt).max(0.0);
         self.cooldown_gap = (self.cooldown_gap - dt).max(0.0);
+        self.cooldown_rewind = (self.cooldown_rewind - dt).max(0.0);
+        self.cooldown_flick = (self.cooldown_flick - dt).max(0.0);
+        self.cooldown_stall = (self.cooldown_stall - dt).max(0.0);
+        self.cooldown_wall = (self.cooldown_wall - dt).max(0.0);
 
         let hard_hit = impact_count != self.last_impact_count;
         self.last_impact_count = impact_count;
@@ -644,9 +715,51 @@ impl TrickTracker {
                 self.inverted_secs = 0.0;
                 self.alt_min = altitude;
                 self.alt_max = altitude;
+                self.rewind_peak_roll = 0.0;
+                self.rewind_roll_age = 0.0;
+                self.rewind_peak_pitch = 0.0;
+                self.rewind_pitch_age = 0.0;
+            }
+            if self.idle_secs > 1.5 {
+                self.stall_entered_fast = false;
+                self.stall_secs = 0.0;
             }
         } else {
             self.idle_secs = 0.0;
+        }
+
+        // Wall Ride: fast banked carve close alongside a surface.
+        if altitude >= 1.5 && speed >= 10.0 && body_up[2] < 0.65 && self.surroundings.nearest.is_some_and(|d| d < 2.2) {
+            self.wall_ride_secs += dt;
+            if self.wall_ride_secs >= 0.55 && self.cooldown_wall == 0.0 {
+                self.award(Trick::WallRide, speed);
+                self.cooldown_wall = 1.4;
+                self.wall_ride_secs = 0.0;
+            }
+        } else {
+            self.wall_ride_secs = 0.0;
+        }
+
+        // Stall: bleed momentum from fast flight into a mid-air hang, then drop/resume.
+        if speed >= 10.0 && altitude >= 4.0 {
+            self.stall_entered_fast = true;
+        }
+        if altitude < 3.5 {
+            self.stall_entered_fast = false;
+            self.stall_secs = 0.0;
+        } else if self.stall_entered_fast && speed < 3.0 {
+            self.stall_secs += dt;
+            if self.stall_secs >= 0.28 && vel[2] < -1.5 && self.cooldown_stall == 0.0 {
+                self.award(Trick::Stall, speed);
+                self.cooldown_stall = 1.5;
+                self.stall_entered_fast = false;
+                self.stall_secs = 0.0;
+            }
+        } else if self.stall_secs >= 0.28 && self.cooldown_stall == 0.0 && (speed >= 3.0 || vel[2] < -1.5) {
+            self.award(Trick::Stall, speed);
+            self.cooldown_stall = 1.5;
+            self.stall_entered_fast = false;
+            self.stall_secs = 0.0;
         }
 
         self.acc_pitch += wx * dt;
@@ -681,37 +794,97 @@ impl TrickTracker {
             self.acc_roll = 0.0;
             self.acc_pitch = 0.0;
             self.inverted_secs = 0.0;
+            self.rewind_peak_roll = 0.0;
+            self.rewind_roll_age = 0.0;
+            self.rewind_peak_pitch = 0.0;
+            self.rewind_pitch_age = 0.0;
             return;
         }
 
-        // Power Dive & Pull-out.
+        // Power Dive & Building Dive (close wall dive) on pull-out.
         if vel[2] < -15.0 && altitude > 3.0 {
             self.dive_secs += dt;
+            if self.surroundings.nearest.is_some_and(|d| d < 6.0) {
+                self.dive_near_wall = true;
+            }
             if self.dive_secs >= 0.90 {
                 self.dive_active = true;
             }
         } else if self.dive_active && vel[2] > -4.0 && upright && self.cooldown_dive == 0.0 {
-            self.award(Trick::PowerDive, speed);
+            let trick = if self.dive_near_wall { Trick::BuildingDive } else { Trick::PowerDive };
+            self.award(trick, speed);
             self.cooldown_dive = 1.2;
             self.dive_active = false;
             self.dive_secs = 0.0;
+            self.dive_near_wall = false;
         } else if vel[2] > -8.0 && !self.dive_active {
             self.dive_secs = 0.0;
+            self.dive_near_wall = false;
         }
 
-        // Inverted Yaw Spin (270+ deg yaw while upside down).
+        // Inverted Yaw Spin (270+ deg yaw while upside down) or upright Yaw Spin (300+ deg).
         if inverted && self.cooldown_yaw == 0.0 && self.acc_yaw.abs() >= 270.0 {
             self.award(Trick::InvertedYaw, speed);
             self.cooldown_yaw = 0.65;
             self.acc_yaw = 0.0;
+        } else if upright && !inverted && self.cooldown_yaw == 0.0 && self.acc_yaw.abs() >= 300.0 {
+            self.award(Trick::YawSpin, speed);
+            self.cooldown_yaw = 0.65;
+            self.acc_yaw = 0.0;
         }
 
-        // Full pitch maneuvers: Power Loop, Matty Flip, Backflip, Frontflip.
+        // Juicy Flick: fast high-rate snap (< 150 deg excursion) immediately reversed on the same axis.
+        if self.flick_axis == 0 {
+            if wy.abs() >= 420.0 && self.rewind_peak_roll.abs() < 150.0 {
+                self.flick_axis = 1;
+                self.flick_peak_sign = wy.signum();
+                self.flick_age = 0.0;
+            } else if wx.abs() >= 420.0 && self.rewind_peak_pitch.abs() < 150.0 {
+                self.flick_axis = 2;
+                self.flick_peak_sign = wx.signum();
+                self.flick_age = 0.0;
+            }
+        } else {
+            self.flick_age += dt;
+            let (cur, peak_deg) = if self.flick_axis == 1 {
+                (wy, self.rewind_peak_roll.abs().max(self.acc_roll.abs()))
+            } else {
+                (wx, self.rewind_peak_pitch.abs().max(self.acc_pitch.abs()))
+            };
+            if peak_deg >= 150.0 {
+                self.flick_axis = 0;
+                self.flick_age = 0.0;
+            } else if self.flick_age <= 0.65 && cur * self.flick_peak_sign <= -320.0 && self.cooldown_flick == 0.0 {
+                self.award(Trick::JuicyFlick, speed);
+                self.cooldown_flick = 0.85;
+                self.cooldown_rewind = 0.85;
+                if self.flick_axis == 1 {
+                    self.acc_roll = 0.0;
+                    self.rewind_peak_roll = 0.0;
+                    self.rewind_roll_age = 0.0;
+                } else {
+                    self.acc_pitch = 0.0;
+                    self.rewind_peak_pitch = 0.0;
+                    self.rewind_pitch_age = 0.0;
+                }
+                self.flick_axis = 0;
+                self.flick_age = 0.0;
+            } else if self.flick_age > 0.65 {
+                self.flick_axis = 0;
+                self.flick_age = 0.0;
+            }
+        }
+
+        // Full pitch maneuvers: Barani, Matty Flip, Power Loop, Backflip, Frontflip.
         if self.cooldown_flip == 0.0 && self.acc_pitch.abs() >= 300.0 {
             let v_fwd = dot3(vel, body_fwd);
             let h_speed = libm::hypotf(vel[0], vel[1]);
             let arc = self.alt_max - self.alt_min;
-            let trick = if self.acc_pitch > 0.0 && v_fwd < -2.0 {
+            let trick = if self.acc_pitch < 0.0 && self.acc_yaw.abs() >= 150.0 {
+                self.acc_yaw = 0.0;
+                self.cooldown_yaw = 0.50;
+                Trick::Barani
+            } else if v_fwd < -1.5 {
                 Trick::MattyFlip
             } else if arc >= 4.5 && h_speed >= 5.5 {
                 Trick::PowerLoop
@@ -723,6 +896,8 @@ impl TrickTracker {
             self.award(trick, speed);
             self.cooldown_flip = 0.60;
             self.acc_pitch = 0.0;
+            self.rewind_peak_pitch = 0.0;
+            self.rewind_pitch_age = 0.0;
             self.inverted_secs = 0.0;
             self.alt_min = altitude;
             self.alt_max = altitude;
@@ -733,7 +908,62 @@ impl TrickTracker {
             self.award(Trick::Roll, speed);
             self.cooldown_roll = 0.55;
             self.acc_roll = 0.0;
+            self.rewind_peak_roll = 0.0;
+            self.rewind_roll_age = 0.0;
             self.inverted_secs = 0.0;
+        }
+
+        // Rewind: partial rotation (>= 150 deg) unwound back >= 140 deg on roll or pitch.
+        if self.acc_roll.abs() > self.rewind_peak_roll.abs()
+            && (self.rewind_peak_roll == 0.0 || self.acc_roll * self.rewind_peak_roll >= 0.0)
+        {
+            self.rewind_peak_roll = self.acc_roll;
+            self.rewind_roll_age = 0.0;
+        } else if self.rewind_peak_roll.abs() >= 120.0 {
+            self.rewind_roll_age += dt;
+            let pull_back = (self.rewind_peak_roll - self.acc_roll) * self.rewind_peak_roll.signum();
+            if self.rewind_peak_roll.abs() >= 150.0
+                && pull_back >= 140.0
+                && self.rewind_roll_age <= 1.2
+                && self.cooldown_rewind == 0.0
+                && self.cooldown_roll == 0.0
+            {
+                self.award(Trick::Rewind, speed);
+                self.cooldown_rewind = 0.9;
+                self.cooldown_roll = 0.55;
+                self.acc_roll = 0.0;
+                self.rewind_peak_roll = 0.0;
+                self.rewind_roll_age = 0.0;
+            } else if self.rewind_roll_age > 1.2 {
+                self.rewind_peak_roll = 0.0;
+                self.rewind_roll_age = 0.0;
+            }
+        }
+
+        if self.acc_pitch.abs() > self.rewind_peak_pitch.abs()
+            && (self.rewind_peak_pitch == 0.0 || self.acc_pitch * self.rewind_peak_pitch >= 0.0)
+        {
+            self.rewind_peak_pitch = self.acc_pitch;
+            self.rewind_pitch_age = 0.0;
+        } else if self.rewind_peak_pitch.abs() >= 120.0 {
+            self.rewind_pitch_age += dt;
+            let pull_back = (self.rewind_peak_pitch - self.acc_pitch) * self.rewind_peak_pitch.signum();
+            if self.rewind_peak_pitch.abs() >= 150.0
+                && pull_back >= 140.0
+                && self.rewind_pitch_age <= 1.2
+                && self.cooldown_rewind == 0.0
+                && self.cooldown_flip == 0.0
+            {
+                self.award(Trick::Rewind, speed);
+                self.cooldown_rewind = 0.9;
+                self.cooldown_flip = 0.55;
+                self.acc_pitch = 0.0;
+                self.rewind_peak_pitch = 0.0;
+                self.rewind_pitch_age = 0.0;
+            } else if self.rewind_pitch_age > 1.2 {
+                self.rewind_peak_pitch = 0.0;
+                self.rewind_pitch_age = 0.0;
+            }
         }
     }
 

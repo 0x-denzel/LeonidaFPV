@@ -141,7 +141,7 @@ pub fn format_payload(inp: &NavInput) -> Option<String> {
     }
 
     let (mut h_deg, mut h_dist) = (0.0f32, 0.0f32);
-    let (mut pm_on, mut pm_u, mut pm_v, mut pm_dist) = (false, 0.5f32, 0.5f32, 0.0f32);
+    let (mut pm_mode, mut pm_u, mut pm_v, mut pm_dist) = (0u8, 0.5f32, 0.5f32, 0.0f32);
 
     if let Some(p) = inp.pilot_pos {
         let dx = p.x - inp.drone_pos.x;
@@ -154,21 +154,31 @@ pub fn format_payload(inp: &NavInput) -> Option<String> {
 
         if inp.marker_on {
             let d = [dx, dy, (p.z + 1.45) - inp.drone_pos.z];
-            pm_dist = hypotf(h_dist, d[2]);
+            let dist_3d = hypotf(h_dist, d[2]);
+            pm_dist = h_dist;
             let zc = dot3(d, fwd);
-            if zc > 1.2 && pm_dist > 2.5 {
+            let xc = dot3(d, right);
+            if dist_3d > 2.5 {
                 let half_y = (inp.fov_y_deg.clamp(40.0, 145.0) * 0.5) * 0.017453292;
                 let tan_y = tanf(half_y).max(0.05);
                 let aspect = if inp.wide { 16.0 / 9.0 } else { 4.0 / 3.0 };
                 let tan_x = tan_y * aspect;
-                let xc = dot3(d, right);
-                let yc = dot3(d, up);
-                let u = 0.5 + 0.5 * (xc / (zc * tan_x));
-                let v = 0.5 - 0.5 * (yc / (zc * tan_y));
-                if (0.04..=0.96).contains(&u) && (0.04..=0.96).contains(&v) {
-                    pm_on = true;
-                    pm_u = u;
-                    pm_v = v;
+                if zc > 1.2 {
+                    let u = 0.5 + 0.5 * (xc / (zc * tan_x));
+                    let v = 0.5 - 0.5 * (dot3(d, up) / (zc * tan_y));
+                    if u < 0.04 {
+                        pm_mode = 2;
+                    } else if u > 0.96 {
+                        pm_mode = 3;
+                    } else {
+                        pm_mode = 1;
+                        pm_u = u;
+                        pm_v = v.clamp(0.08, 0.88);
+                    }
+                } else if xc < 0.0 {
+                    pm_mode = 2;
+                } else {
+                    pm_mode = 3;
                 }
             }
         }
@@ -198,7 +208,7 @@ pub fn format_payload(inp: &NavInput) -> Option<String> {
         wp_on,
         wp_deg,
         wp_dist,
-        if pm_on { 1 } else { 0 },
+        pm_mode,
         pm_u,
         pm_v,
         pm_dist,

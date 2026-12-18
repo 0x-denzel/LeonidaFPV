@@ -26,6 +26,10 @@ foreach ($dll in $built) {
     $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Resolve-Path $dll)))
     if (-not $text.Contains($Version)) { throw "$dll has no '$Version' in it: rebuild it after the version change" }
 }
+$hostText = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Resolve-Path 'build\fpvhost\fpvhost.dll')))
+if ($hostText.Contains('LEONIDA_PERSONAL_MACROS_BUILD')) {
+    throw "build\fpvhost\fpvhost.dll was compiled with LEONIDA_PERSONAL_MACROS=1; rebuild clean before packaging a public release"
+}
 
 $root = "dist\LeonidaFPV-v$Version"
 if (Test-Path $root) { Remove-Item $root -Recurse -Force -Confirm:$false }

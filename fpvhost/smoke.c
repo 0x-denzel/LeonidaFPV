@@ -380,6 +380,15 @@ int main(void) {
     const char *colon = otk ? strchr(otk, ':') : NULL;
     CHECK(colon && atoi(colon + 1) == 283, "settings.json overlayToggleKey was not set to 283 (F11): %s\n", json_buf);
 
+    /* Step O_OSD to Antigravity A1 (index 2), verify, then return to DJI Avata 2 (index 0). */
+    CHECK(opt_step(O_OSD_INDEX, 1, 1000) && opt_step(O_OSD_INDEX, 1, 1000),
+          "O_OSD step to Antigravity A1 was not handled\n");
+    CHECK(b->opt_values[O_OSD_INDEX] == 2 && strcmp(b->opt_texts[O_OSD_INDEX], "Antigravity A1") == 0,
+          "O_OSD value %d text \"%s\", want 2 \"Antigravity A1\"\n",
+          b->opt_values[O_OSD_INDEX], b->opt_texts[O_OSD_INDEX]);
+    CHECK(opt_step(O_OSD_INDEX, -1, 1000) && opt_step(O_OSD_INDEX, -1, 1000),
+          "O_OSD step back to DJI Avata 2 was not handled\n");
+
     /* Step O_RATES from 4 (Racing) -> 5 (Custom (CLI)); after 1.2 s debounce it applies custom_rates.txt. */
     CHECK(opt_step(O_RATES_INDEX, 1, 1000), "O_RATES step was not handled within 1 s\n");
     CHECK(b->opt_values[O_RATES_INDEX] == 5 && strcmp(b->opt_texts[O_RATES_INDEX], "Custom (CLI)") == 0,

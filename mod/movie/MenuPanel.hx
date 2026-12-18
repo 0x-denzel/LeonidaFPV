@@ -256,6 +256,8 @@ class MenuPanel extends Sprite {
 	var spotEditBuf:String = "";
 	var spotHoverId:Int = 0;
 	var spotClickId:Int = 0;
+	var spotTotal:Int = 0;
+	var spotScroll:Int = 0;
 	var chevHoverSlot:Int = -1;
 	var chevHoverDir:Int = 0;
 	var aboutHoverId:Int = 0;
@@ -319,7 +321,7 @@ class MenuPanel extends Sprite {
 	var osdOvWrap:Sprite;
 	var osdOvMask:Shape;
 	var osdOvLoaders:Array<Loader> = [];
-	var osdOvLoaded:Array<String> = ["", "", "", ""];
+	var osdOvLoaded:Array<String> = ["", "", "", "", ""];
 	var osdOvUrl:String = "";
 	var osdTricksLoader:Loader;
 	var osdTricksLoaded:String = "";
@@ -431,7 +433,7 @@ class MenuPanel extends Sprite {
 		stageRoot.addChild(osdBgWrap);
 
 		osdOvWrap = new Sprite();
-		for (i in 0...4) {
+		for (i in 0...5) {
 			var ld = new Loader();
 			ld.visible = false;
 			osdOvWrap.addChild(ld);
@@ -478,7 +480,7 @@ class MenuPanel extends Sprite {
 		tfBrand = mkTf(stageRoot, fHeadBold, 74, COL_WHITE, TextFormatAlign.LEFT);
 		tfBrand.text = "LEONIDAFPV";
 		tfBadge = mkTf(stageRoot, fHeadSemi, 20, COL_WHITE, TextFormatAlign.CENTER);
-		tfBadge.text = "DRONE MOD V1.0";
+		tfBadge.text = "DRONE MOD V1.1";
 		tfSubBadge = mkTf(stageRoot, fHeadSemi, 20, COL_WHITE, TextFormatAlign.LEFT, 0.85);
 		tfSubBadge.text = "FPV SETTINGS";
 		tfAboutBtn = mkTf(stageRoot, fHeadSemi, 22, COL_WHITE, TextFormatAlign.CENTER);
@@ -505,7 +507,7 @@ class MenuPanel extends Sprite {
 		tfCaption.multiline = true;
 
 		tfFootLeft = mkTf(stageRoot, fHeadMed, 22, COL_WHITE, TextFormatAlign.LEFT, 0.75);
-		tfFootLeft.text = "LEONIDAFPV // V1.0";
+		tfFootLeft.text = "LEONIDAFPV // V1.1";
 
 		for (i in 0...4) {
 			tfHintGlyphs.push(mkTf(stageRoot, fHeadSemi, 20, COL_WHITE, TextFormatAlign.CENTER));
@@ -711,6 +713,8 @@ class MenuPanel extends Sprite {
 			spotEditBuf = "";
 			spotHoverId = 0;
 			spotClickId = 0;
+			spotTotal = 0;
+			spotScroll = 0;
 			chevHoverSlot = -1;
 			chevHoverDir = 0;
 			aboutHoverId = 0;
@@ -754,6 +758,8 @@ class MenuPanel extends Sprite {
 					spotEditBuf = p.length > 4 ? safeStr(p[4]) : "";
 					spotHoverId = p.length > 5 ? safeInt(p[5], 0) : 0;
 					spotClickId = p.length > 6 ? safeInt(p[6], 0) : 0;
+					spotTotal = p.length > 7 ? safeInt(p[7], spotItems.length) : spotItems.length;
+					spotScroll = p.length > 8 ? safeInt(p[8], 0) : 0;
 				} else if (p.length >= 3 && p[0] == "CHEV") {
 					chevHoverSlot = safeInt(p[1], -1);
 					chevHoverDir = safeInt(p[2], 0);
@@ -1830,7 +1836,7 @@ class MenuPanel extends Sprite {
 			tfRightTitle.x = px; tfRightTitle.y = top; tfRightTitle.width = pw - 190; tfRightTitle.height = tfRightTitle.textHeight + 10;
 
 			fmt(tfRadMeta[0], fHeadSemi, 20, COL_CYAN, TextFormatAlign.RIGHT);
-			tfRadMeta[0].visible = true; tfRadMeta[0].text = "V1.0 · DERAFPV";
+			tfRadMeta[0].visible = true; tfRadMeta[0].text = "V1.1 · DERAFPV";
 			tfRadMeta[0].x = px + pw - 190; tfRadMeta[0].y = top + 12; tfRadMeta[0].width = 190; tfRadMeta[0].height = tfRadMeta[0].textHeight + 8;
 
 			fmt(tfRightSub, fHeadMed, 22, COL_WHITE, TextFormatAlign.LEFT, 0.65);
@@ -1904,7 +1910,7 @@ class MenuPanel extends Sprite {
 			g.endFill();
 			var mPairs = [
 				["CREATOR", "DERAFPV"],
-				["VERSION", "V1.0"],
+				["VERSION", "V1.1"],
 				["LANGUAGE", up(LANG_NAMES[langIdx])],
 			];
 			for (i in 0...3) {
@@ -1958,7 +1964,7 @@ class MenuPanel extends Sprite {
 
 			fmt(tfRightSub, fHeadMed, 20, COL_WHITE, TextFormatAlign.LEFT, 0.62);
 			tfRightSub.visible = true;
-			tfRightSub.text = spotItems.length + " SAVED · HOLD F3 ON FOOT OR MAP";
+			tfRightSub.text = (spotTotal > 0 ? spotTotal : spotItems.length) + " SAVED · HOLD F3 ON FOOT OR MAP";
 			tfRightSub.x = px; tfRightSub.y = top + 48; tfRightSub.width = pw;
 			tfRightSub.height = tfRightSub.textHeight + 8;
 
@@ -2002,7 +2008,7 @@ class MenuPanel extends Sprite {
 					var it = spotItems[i];
 					var cy = sy + i * 72.0;
 					var ch = 62.0;
-					var isEditing = (spotEditIdx == i);
+					var isEditing = (spotEditIdx == spotScroll + i);
 					var rowHov = spotHoverId >= 10 + i * 3 && spotHoverId <= 10 + i * 3 + 2;
 					g.beginFill(0x0B0910, isEditing ? 0.78 : (rowHov ? 0.68 : 0.56));
 					g.lineStyle(1, COL_WHITE, isEditing ? 0.24 : (rowHov ? 0.28 : 0.14));
@@ -2111,6 +2117,20 @@ class MenuPanel extends Sprite {
 					g.moveTo(tcx - 1.5, tcy - 1.5); g.lineTo(tcx - 1.5, tcy + 4.2);
 					g.moveTo(tcx + 1.5, tcy - 1.5); g.lineTo(tcx + 1.5, tcy + 4.2);
 					g.lineStyle();
+				}
+				if (spotTotal > 6) {
+					var trX = px + pw + 8.0;
+					var trW = 5.0;
+					var trH = 6.0 * 72.0 - 10.0;
+					g.beginFill(COL_WHITE, 0.12);
+					g.drawRoundRect(trX, sy, trW, trH, 3, 3);
+					g.endFill();
+					var thumbH = Math.max(36.0, trH * (6.0 / spotTotal));
+					var maxSc = Math.max(1, spotTotal - 6);
+					var thumbY = sy + (trH - thumbH) * Math.min(1.0, Math.max(0.0, spotScroll / maxSc));
+					gradFill(g, COL_PINK, COL_ORANGE, 0.92, 0.92, trX, thumbY, trW, thumbH);
+					g.drawRoundRect(trX, thumbY, trW, thumbH, 3, 3);
+					g.endFill();
 				}
 			}
 		} else if (tabIdx == 0) {
@@ -2244,8 +2264,8 @@ class MenuPanel extends Sprite {
 			g.drawRoundRect(frameX, oy, frameW, oh, 12, 12);
 			g.lineStyle();
 
-			if (osdMode != 4) {
-				var showOv = (osdOvUrl != "" && osdMode >= 0 && osdMode < 4) || (osdTricks && osdTricksUrl != "");
+			if (osdMode != 5) {
+				var showOv = (osdOvUrl != "" && osdMode >= 0 && osdMode < 5) || (osdTricks && osdTricksUrl != "");
 				if (showOv) {
 					osdOvWrap.visible = true;
 					osdOvWrap.x = ox;
@@ -2256,12 +2276,22 @@ class MenuPanel extends Sprite {
 					if (isWide) om.drawRoundRect(0, 0, ow, oh, 12, 12);
 					else om.drawRect(0, 0, ow, oh);
 					om.endFill();
-					for (i in 0...4) {
+					for (i in 0...5) {
 						var ld = osdOvLoaders[i];
 						ld.visible = (i == osdMode && osdOvUrl != "");
 						if (ld.visible) {
-							ld.scaleX = ow / 640.0;
-							ld.scaleY = oh / 360.0;
+							if (i == 2) {
+								var sideA1 = Math.min(ow, oh);
+								ld.x = (ow - sideA1) * 0.5;
+								ld.y = (oh - sideA1) * 0.5;
+								ld.scaleX = sideA1 / 360.0;
+								ld.scaleY = sideA1 / 360.0;
+							} else {
+								ld.x = 0;
+								ld.y = 0;
+								ld.scaleX = ow / 640.0;
+								ld.scaleY = oh / 360.0;
+							}
 							if (osdOvLoaded[i] != osdOvUrl) {
 								osdOvLoaded[i] = osdOvUrl;
 								try { ld.load(new URLRequest(osdOvUrl)); } catch (_:Dynamic) {}
@@ -2292,7 +2322,7 @@ class MenuPanel extends Sprite {
 					// 1:1 Top-center Vice sticks matching Osd.hx::drawSticks()
 					var sb = Math.max(24.0, 88.0 * scO);
 					var gapS = Math.max(6.0, 24.0 * scO);
-					var sy = oy + ((osdMode == 2 || osdRadarMode == 0 || osdRadarMode == 2) ? 42.0 : 12.0);
+					var sy = oy + (osdMode == 2 ? Math.max(70.0, oh * 0.22) : (osdRadarMode == 0 ? 34.0 : 12.0));
 					var sxL = ox + ow * 0.5 - sb - gapS * 0.5;
 					var sxR = ox + ow * 0.5 + gapS * 0.5;
 					for (k in 0...2) {
@@ -2334,53 +2364,46 @@ class MenuPanel extends Sprite {
 					g.drawCircle(chCx, chCy, 1.2);
 					g.endFill();
 				}
-				if (osdRadarMode == 0 || osdRadarMode == 2) {
-					var rw = Math.min(ow * 0.52, 220.0);
+				if (osdRadarMode == 0) {
+					var rw = Math.min(ow * 0.62, 240.0);
 					var rx = ox + (ow - rw) * 0.5;
-					var ry = oy + 8.0;
-					g.beginFill(0x120E18, 0.74);
-					g.lineStyle(1, COL_WHITE, 0.20);
-					g.drawRoundRect(rx, ry, rw, 16.0, 5, 5);
+					var ry = oy + 6.0;
+					var lineY = ry + 6.0;
+					var iconY = lineY + 11.0;
+					var pcx = ox + ow * 0.5;
+					// Thin GTA VI horizontal track bar
+					g.beginFill(0x161920, 0.48);
+					g.lineStyle(0.8, 0xFFFFFF, 0.12);
+					g.drawRoundRect(rx, lineY - 1.0, rw, 2.0, 1, 1);
 					g.endFill();
 					g.lineStyle();
-					g.beginFill(COL_WHITE, 0.90);
-					g.moveTo(ox + ow * 0.5 - 3, ry); g.lineTo(ox + ow * 0.5 + 3, ry); g.lineTo(ox + ow * 0.5, ry + 4);
+					// Circular white-arrow center heading puck
+					g.beginFill(0x000000, 0.90);
+					g.drawCircle(pcx, lineY, 5.8);
 					g.endFill();
-					g.beginFill(COL_CYAN, 1.0);
-					g.moveTo(rx + rw * 0.64, ry + 10.0);
-					g.lineTo(rx + rw * 0.64 - 4.0, ry + 16.0);
-					g.lineTo(rx + rw * 0.64 + 4.0, ry + 16.0);
+					g.beginFill(0x1E2128, 0.94);
+					g.drawCircle(pcx, lineY, 4.6);
 					g.endFill();
-					setPrev(17, "NW       N       NE", rx + 6, ry + 1.0, rw - 12, 10, TextFormatAlign.CENTER, COL_WHITE);
-					setPrev(18, "H 75m", rx + rw * 0.64 - 36, ry + 16.5, 72, 10, TextFormatAlign.CENTER, COL_CYAN);
-				}
-				if (osdRadarMode == 1 || osdRadarMode == 2) {
-					var mmW = 70.0;
-					var mmH = 40.0;
-					var mmX = ox + 14.0;
-					var mmY = oy + oh - mmH - 38.0;
-					g.beginFill(0x10131C, 0.84);
-					g.lineStyle(1.2, 0x38D9F5, 0.55);
-					g.drawRoundRect(mmX, mmY, mmW, mmH, 4, 4);
+					g.beginFill(COL_WHITE, 0.96);
+					g.moveTo(pcx, lineY - 2.8); g.lineTo(pcx + 2.2, lineY + 2.2); g.lineTo(pcx, lineY + 1.1); g.lineTo(pcx - 2.2, lineY + 2.2); g.lineTo(pcx, lineY - 2.8);
 					g.endFill();
-					g.lineStyle(2.0, 0xFF3D8B, 0.90);
-					g.moveTo(mmX + 12.0, mmY + mmH - 8.0);
-					g.curveTo(mmX + mmW * 0.55, mmY + mmH * 0.62, mmX + mmW - 14.0, mmY + 10.0);
-					g.lineStyle();
-					g.beginFill(COL_WHITE, 0.95);
-					g.drawCircle(mmX + 12.0, mmY + mmH - 8.0, 2.2);
+					// Amber (H) badge + snug distance
+					var hpx = rx + rw * 0.65;
+					g.beginFill(0x000000, 0.88);
+					g.drawCircle(hpx, iconY, 5.6);
 					g.endFill();
+					AntigravityIcons.draw(g, AntigravityIcons.HOME_CIRCLE_H, hpx - 4.6, iconY - 4.6, 9.2 / 24.0, 0xFFAE2B, 1.0, false);
+					// Teal-pin GTA VI waypoint badge (matching (H) size)
+					var wpx = rx + rw * 0.30;
+					AntigravityIcons.drawWaypointBadge(g, wpx, iconY, 5.6);
+					setPrev(17, "W       N       E", rx + 6, iconY - 6.0, rw - 12, 9, TextFormatAlign.CENTER, COL_WHITE);
+					setPrev(18, "75m", hpx - 20, iconY + 6.5, 40, 8, TextFormatAlign.CENTER, COL_WHITE);
 				}
 				if (osdMarker) {
 					var pxM = ox + ow * 0.28;
 					var pyM = oy + oh * 0.56;
-					g.lineStyle(1.4, COL_CYAN, 0.95);
-					g.moveTo(pxM, pyM - 6); g.lineTo(pxM + 6, pyM); g.lineTo(pxM, pyM + 6); g.lineTo(pxM - 6, pyM); g.lineTo(pxM, pyM - 6);
-					g.lineStyle();
-					g.beginFill(COL_CYAN, 0.95);
-					g.drawCircle(pxM, pyM, 1.8);
-					g.endFill();
-					setPrev(19, "PILOT 42m", pxM - 48, pyM - 22, 96, 11, TextFormatAlign.CENTER, COL_CYAN);
+					AntigravityIcons.draw(g, AntigravityIcons.HOME_CIRCLE_H, pxM - 8.5, pyM - 8.5, 17.0 / 24.0, 0xFFAE2B, 1.0, true);
+					setPrev(19, "42m", pxM - 36, pyM - 24, 72, 11, TextFormatAlign.CENTER, 0xFFAE2B);
 				}
 			}
 		} else if (tabIdx == 3) {

@@ -235,3 +235,127 @@ fn tracker_detects_a_roll() {
     let p = t.format_payload(true).unwrap();
     assert!(p.contains("|Roll|"), "{p}");
 }
+
+#[test]
+fn tracker_detects_yaw_spin() {
+    let mut t = TrickTracker::new();
+    t.set_surroundings(Surroundings { nearest: Some(30.0), in_gap: false });
+    let rate = 720.0_f32.to_radians();
+    let mut angle = 0.0_f32;
+    for _ in 0..10 {
+        let q = [0.0, 0.0, (angle / 2.0).sin(), (angle / 2.0).cos()];
+        t.step(0.05, true, false, false, 0, q, [0.0, 0.0, rate], [0.0, 10.0, 0.0], 20.0);
+        angle += rate * 0.05;
+    }
+    let p = t.format_payload(true).unwrap();
+    assert!(p.contains("|Yaw Spin|"), "{p}");
+}
+
+#[test]
+fn tracker_detects_rewind_without_full_roll() {
+    let mut t = TrickTracker::new();
+    t.set_surroundings(Surroundings { nearest: Some(30.0), in_gap: false });
+    let rate = 600.0_f32.to_radians();
+    let mut angle = 0.0_f32;
+    for _ in 0..6 {
+        let q = [0.0, (angle / 2.0).sin(), 0.0, (angle / 2.0).cos()];
+        t.step(0.05, true, false, false, 0, q, [0.0, rate, 0.0], [0.0, 10.0, 0.0], 20.0);
+        angle += rate * 0.05;
+    }
+    for _ in 0..6 {
+        let q = [0.0, (angle / 2.0).sin(), 0.0, (angle / 2.0).cos()];
+        t.step(0.05, true, false, false, 0, q, [0.0, -rate, 0.0], [0.0, 10.0, 0.0], 20.0);
+        angle -= rate * 0.05;
+    }
+    let p = t.format_payload(true).unwrap();
+    assert!(p.contains("|Rewind|"), "{p}");
+    assert!(!p.contains("roll:"), "should not double-count Roll: {p}");
+}
+
+#[test]
+fn tracker_detects_juicy_flick() {
+    let mut t = TrickTracker::new();
+    t.set_surroundings(Surroundings { nearest: Some(30.0), in_gap: false });
+    let rate = 500.0_f32.to_radians();
+    for _ in 0..3 {
+        t.step(0.05, true, false, false, 0, IDENTITY, [0.0, rate, 0.0], [0.0, 12.0, 0.0], 20.0);
+    }
+    for _ in 0..3 {
+        t.step(0.05, true, false, false, 0, IDENTITY, [0.0, -rate, 0.0], [0.0, 12.0, 0.0], 20.0);
+    }
+    let p = t.format_payload(true).unwrap();
+    assert!(p.contains("|Juicy Flick|"), "{p}");
+}
+
+#[test]
+fn tracker_detects_barani() {
+    let mut t = TrickTracker::new();
+    t.set_surroundings(Surroundings { nearest: Some(30.0), in_gap: false });
+    let pitch_rate = (-720.0_f32).to_radians();
+    let yaw_rate = 380.0_f32.to_radians();
+    for _ in 0..10 {
+        t.step(0.05, true, false, false, 0, IDENTITY, [pitch_rate, 0.0, yaw_rate], [0.0, 10.0, 0.0], 20.0);
+    }
+    let p = t.format_payload(true).unwrap();
+    assert!(p.contains("|Barani|"), "{p}");
+}
+
+#[test]
+fn tracker_detects_stall() {
+    let mut t = TrickTracker::new();
+    t.set_surroundings(Surroundings { nearest: Some(30.0), in_gap: false });
+    for _ in 0..4 {
+        t.step(0.05, true, false, false, 0, IDENTITY, [0.0; 3], [0.0, 14.0, 4.0], 20.0);
+    }
+    for _ in 0..8 {
+        t.step(0.05, true, false, false, 0, IDENTITY, [0.0; 3], [0.0, 0.8, 0.0], 22.0);
+    }
+    t.step(0.05, true, false, false, 0, IDENTITY, [0.0; 3], [0.0, 1.0, -3.0], 21.5);
+    let p = t.format_payload(true).unwrap();
+    assert!(p.contains("|Stall|"), "{p}");
+}
+
+#[test]
+fn tracker_detects_wall_ride() {
+    let mut t = TrickTracker::new();
+    // 90 deg roll so body_up[2] ~ 0 (< 0.65), close to wall (< 2.2 m), speed >= 10 m/s.
+    let s = (45.0_f32.to_radians()).sin();
+    let q_banked = [0.0, s, 0.0, s];
+    t.set_surroundings(Surroundings { nearest: Some(1.6), in_gap: false });
+    for _ in 0..14 {
+        t.step(0.05, true, false, false, 0, q_banked, [0.0; 3], [0.0, 14.0, 0.0], 10.0);
+    }
+    let p = t.format_payload(true).unwrap();
+    assert!(p.contains("|Wall Ride|"), "{p}");
+}
+
+#[test]
+fn tracker_detects_building_dive_vs_power_dive() {
+    let mut near = TrickTracker::new();
+    near.set_surroundings(Surroundings { nearest: Some(4.0), in_gap: false });
+    for _ in 0..20 {
+        near.step(0.05, true, false, false, 0, IDENTITY, [0.0; 3], [0.0, 2.0, -20.0], 50.0);
+    }
+    near.step(0.05, true, false, false, 0, IDENTITY, [0.0; 3], [0.0, 15.0, -1.0], 10.0);
+    assert!(near.format_payload(true).unwrap().contains("|Building Dive|"));
+
+    let mut open = TrickTracker::new();
+    open.set_surroundings(Surroundings { nearest: Some(25.0), in_gap: false });
+    for _ in 0..20 {
+        open.step(0.05, true, false, false, 0, IDENTITY, [0.0; 3], [0.0, 2.0, -20.0], 50.0);
+    }
+    open.step(0.05, true, false, false, 0, IDENTITY, [0.0; 3], [0.0, 15.0, -1.0], 10.0);
+    assert!(open.format_payload(true).unwrap().contains("|Power Dive|"));
+}
+
+#[test]
+fn tracker_detects_forward_matty_flip() {
+    let mut t = TrickTracker::new();
+    t.set_surroundings(Surroundings { nearest: Some(30.0), in_gap: false });
+    let rate = (-720.0_f32).to_radians();
+    for _ in 0..10 {
+        t.step(0.05, true, false, false, 0, IDENTITY, [rate, 0.0, 0.0], [0.0, -4.0, 0.0], 20.0);
+    }
+    let p = t.format_payload(true).unwrap();
+    assert!(p.contains("|Matty Flip|"), "{p}");
+}

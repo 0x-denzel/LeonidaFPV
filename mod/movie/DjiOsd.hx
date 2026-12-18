@@ -317,37 +317,16 @@ class DjiOsd extends Sprite {
 
 	function drawHomePoint(g:Graphics, leftBase:Float, rightEdge:Float, topBase:Float) {
 		var cy = topBase + bh * 0.5;
-		var arrW = s(12);
-		var arrH = s(14);
-		var arrScale = arrW / 14.0;
-		setText(tfHomeH, "H", fEb, s(31), COL_WHITE);
-		var hW = tfHomeH.textWidth;
-		var hH = tfHomeH.textHeight;
-		tfHomeH.y = cy - hH * 0.54;
+		var hScale = s(40.0) / 40.0;
+		var hH = 27.46 * hScale;
 
 		if (homeStr == "L") {
-			var x = leftBase + s(64);
-			DjiIcons.draw(g, DjiIcons.HOME_ARROW, x, cy - arrH * 0.5, arrScale, COL_WHITE, 1.0);
-			tfHomeH.x = x + arrW + s(8);
+			AntigravityIcons.draw(g, AntigravityIcons.HOME_POINT, leftBase + s(64), cy - hH * 0.5, hScale, 0xFFAE2B, 1.0, true);
 		} else if (homeStr == "R") {
-			var r = rightEdge - s(64);
-			// Mirror HOME_ARROW horizontally around x + arrW
-			g.beginFill(COL_WHITE, 1.0);
-			for (poly in DjiIcons.HOME_ARROW) {
-				for (ring in poly) {
-					if (ring.length < 6) continue;
-					g.moveTo(r - ring[0] * arrScale, cy - arrH * 0.5 + ring[1] * arrScale);
-					var i = 2;
-					while (i < ring.length) {
-						g.lineTo(r - ring[i] * arrScale, cy - arrH * 0.5 + ring[i + 1] * arrScale);
-						i += 2;
-					}
-					g.lineTo(r - ring[0] * arrScale, cy - arrH * 0.5 + ring[1] * arrScale);
-				}
-			}
-			g.endFill();
-			tfHomeH.x = r - arrW - s(8) - hW - s(4);
+			AntigravityIcons.drawMirrored(g, AntigravityIcons.HOME_POINT, rightEdge - s(64), cy - hH * 0.5, hScale, 0xFFAE2B, 1.0, true);
 		} else {
+			var cScale = s(28.0) / 24.0;
+			var half = s(14.0);
 			var comma = homeStr.indexOf(",");
 			if (comma >= 0) {
 				var u = Std.parseFloat(homeStr.substr(0, comma));
@@ -358,14 +337,13 @@ class DjiOsd extends Sprite {
 				if (u > 0.94) u = 0.94;
 				if (v < 0.08) v = 0.08;
 				if (v > 0.88) v = 0.88;
-				tfHomeH.x = leftBase + bw * u - (hW + s(4)) * 0.5;
-				tfHomeH.y = topBase + bh * v - hH * 0.54;
+				AntigravityIcons.draw(g, AntigravityIcons.HOME_CIRCLE_H, leftBase + bw * u - half, topBase + bh * v - half, cScale, 0xFFAE2B, 1.0, true);
 			} else {
 				var frac = Std.parseFloat(homeStr);
 				if (Math.isNaN(frac)) frac = 0.5;
 				if (frac < 0.06) frac = 0.06;
 				if (frac > 0.94) frac = 0.94;
-				tfHomeH.x = leftBase + bw * frac - (hW + s(4)) * 0.5;
+				AntigravityIcons.draw(g, AntigravityIcons.HOME_CIRCLE_H, leftBase + bw * frac - half, cy - half, cScale, 0xFFAE2B, 1.0, true);
 			}
 		}
 	}

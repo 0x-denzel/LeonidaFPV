@@ -11,6 +11,7 @@
 extern crate alloc;
 
 mod airframe;
+mod antigravity;
 mod boxer;
 mod bridge;
 pub(crate) mod math {
@@ -59,9 +60,8 @@ const HOLD_MS: u64 = 1500;
 /// VK_F2: start and stop a flight. Larp has F5-F10 (F5 on-foot keys, F6 the mouse, F7 first
 /// person, F8 vehicle camera auto-center, F9 its panel, F10 its menu); F4 is the settings window.
 const FLY_KEY: i32 = 0x71;
-/// Quick keyboard shortcuts when menu closed: top-row '1' / Numpad '1' also launch/park FPV.
+/// Quick keyboard shortcut when menu closed: top-row '1' also launches/parks FPV (Numpad '1' is left free).
 const ALT_FLY_KEY: i32 = 0x31;
-const NUM_FLY_KEY: i32 = 0x61;
 /// Holding F2 this long gives a fresh drone in front of the player; a shorter press parks the
 /// drone or flies on.
 const FRESH_HOLD_MS: u64 = 600;
@@ -335,15 +335,20 @@ fn register(module: &mut Mod) {
             let settings_open = bridge::get().map(|b| b.overlay_open()).unwrap_or(false);
             let f1_settings = bridge::get().map(|b| b.f1_is_settings_key()).unwrap_or(false);
             let focused = zrox_rt::win32::focused_window().is_some() && !settings_open;
-            let (hotkeys, hk_preset_fkeys, menu_typing, menu_open) = {
+            let watching = flight().as_ref().is_some_and(|f| f.recorded.track.watching());
+            let (hotkeys, hk_preset_fkeys, menu_typing, menu_open, radio_flip) = {
                 // SAFETY: home thread only, see `MenuSlot`.
                 let m = unsafe { &mut *MENU.0.get() };
-                (m.hotkeys(), m.hotkey_is_default_fkeys(), m.is_typing(), m.blocks_controls())
+                let rf = if !watching && focused && !m.blocks_controls() && !m.is_typing() && flight().is_some() {
+                    bridge::get().ok().is_some_and(|b| m.poll_flip_radio(&b.raw_radio()))
+                } else {
+                    false
+                };
+                (m.hotkeys(), m.hotkey_is_default_fkeys(), m.is_typing(), m.blocks_controls(), rf)
             };
             let [hk_fly, hk_flip, hk_view, hk_rth, _hk_menu] = hotkeys;
-            let watching = flight().as_ref().is_some_and(|f| f.recorded.track.watching());
             let flip_down = !watching && focused && !menu_open && !menu_typing && zrox_rt::win32::async_key_down(hk_flip);
-            if flip_down && !flip_was_down && flight().is_some() {
+            if ((flip_down && !flip_was_down) || radio_flip) && flight().is_some() {
                 if let Ok(b) = bridge::get() {
                     if b.idle() {
                         b.flip();
@@ -391,9 +396,7 @@ fn register(module: &mut Mod) {
                 (false, false)
             };
             let (k1_held, k1_tapped) = if hk_preset_fkeys && !menu_open && !menu_typing && !was_paused {
-                let (a_h, a_t) = poll_vk(ALT_FLY_KEY);
-                let (n_h, n_t) = poll_vk(NUM_FLY_KEY);
-                (a_h || n_h, a_t || n_t)
+                poll_vk(ALT_FLY_KEY)
             } else {
                 (false, false)
             };
@@ -597,6 +600,15 @@ fn register(module: &mut Mod) {
                         spots::rename_to(game, idx, &name);
                     }
                     menu::MenuAction::TeleportSpot(idx) => {
+                        if flight().is_some() {
+                            let _ = end_flight(game, "teleport to spot");
+                        }
+                        if let Some(m) = parked_model().take() {
+                            m.remove();
+                        }
+                        if let Ok(b) = bridge::get() {
+                            b.despawn();
+                        }
                         spots::teleport_to(game, idx);
                     }
                 }
@@ -1274,6 +1286,35 @@ fn show_overlay(game: &Game<'_>, focused: bool, paused: bool, altitude: Option<f
                 }, hk_refs));
             }
             2 if !osd_off => {
+                let telem = b.dji_telemetry();
+                let hk_refs = [
+                    hk_names[0].as_str(),
+                    hk_names[1].as_str(),
+                    hk_names[2].as_str(),
+                    hk_names[3].as_str(),
+                    hk_names[4].as_str(),
+                ];
+                frame.simple = Some(antigravity::a1_text_with_hotkeys(antigravity::A1OsdInput {
+                    telemetry: &telem,
+                    altitude: alt,
+                    ground_clearance: world::ground_clearance(),
+                    gnss_sats: world::gnss_satellites(),
+                    home: home_pt,
+                    wide: frame.wide,
+                    digital: frame.digital,
+                    session_secs,
+                    player_marker: menu.player_marker(),
+                    pilot_pos: pilot_pos_v3.map(|p| [p.x, p.y, p.z]),
+                    rc_connected: if replay.is_some() { true } else { rc_connected },
+                    rc_needs_setup: if replay.is_some() { false } else { rc_needs_setup },
+                    radio_only,
+                    arm_bound,
+                    arm_toast,
+                    gimbal_toast,
+                    rth_state: b.rth_state(),
+                }, hk_refs));
+            }
+            3 if !osd_off => {
                 if let Some((seq, rows)) = b.osd(&mut cells) {
                     // Strip Betaflight's baked center `-+-` glyphs (0x72, 0x73, 0x74)
                     // so `OSD -> Crosshair` controls the single reticle cleanly across presets.
@@ -1291,13 +1332,13 @@ fn show_overlay(game: &Game<'_>, focused: bool, paused: bool, altitude: Option<f
                     frame.grid = Some((seq, &cells[..], rows));
                 }
             }
-            3 if !osd_off => {
+            4 if !osd_off => {
                 let (volts, speed) = replay.map_or_else(|| (b.cell_voltage(), b.speed_kmh()), |r| (r.volts, r.speed));
                 frame.simple = Some(overlay::simple_text(volts, speed, alt));
             }
             _ => {}
         }
-        if replay.is_none() && !matches!(osd_mode, 0 | 1 if !osd_off) {
+        if replay.is_none() && !matches!(osd_mode, 0 | 1 | 2 if !osd_off) {
             let telem = b.dji_telemetry();
             let upside_down = dji::is_upside_down(&telem);
             if !rc_connected {

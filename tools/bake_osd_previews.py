@@ -1,7 +1,7 @@
-"""Bake 4 crisp 640x360 RGBA RLE OSD preview overlays for MenuPanel.hx.
+"""Bake 5 crisp RGBA RLE OSD preview overlays for MenuPanel.hx.
 
 Usage: python tools/bake_osd_previews.py
-Writes: mod/src/hero_assets/osd_ov_{avata2,o4,betaflight,simple}.rle
+Writes: mod/src/hero_assets/osd_ov_{avata2,o4,a1,betaflight,simple}.rle
 """
 import base64
 import struct
@@ -12,6 +12,7 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parent.parent
 MOVIE = ROOT / "mod" / "movie"
 COMBO_ASSETS = ROOT.parent / "design" / "combo-counter" / "assets"
+A1_SRC = Path(r"C:\Users\user\Projects\DeraFPV\Content\StreamOverlays\antigravity-a1-osd")
 OUT_DIR = ROOT / "mod" / "src" / "hero_assets"
 
 
@@ -123,10 +124,12 @@ def avata2_html() -> str:
     )
     return f"""<!doctype html><html><head><style>{font_css()}</style></head><body>
     <div class="osd">
-      <!-- Home point -->
-      <div style="position:absolute;left:64px;top:520px;display:flex;align-items:center;gap:8px;">
-        <svg class="svg-sh" width="14" height="16" viewBox="0 0 14 16"><path d="{poly_to_svg_path(HOME_ARROW)}" fill="#fff"/></svg>
-        <span class="txt-sh" style="font:800 32px/1 SairaEB;">H</span>
+      <!-- Home point (Antigravity A1 V2.0 amber H badge) -->
+      <div style="position:absolute;left:64px;top:514px;display:flex;align-items:center;gap:6px;">
+        <svg class="svg-sh" width="14" height="16" viewBox="0 0 14 16"><path d="{poly_to_svg_path(HOME_ARROW)}" fill="#ffae2b"/></svg>
+        <svg class="svg-sh" width="38" height="38" viewBox="0 0 24 24">
+          <path fill-rule="evenodd" d="M12 1A11 11 0 1 1 11.999 1ZM7.8 6.5V17.5H10.1V13.1H13.9V17.5H16.2V6.5H13.9V10.8H10.1V6.5Z" fill="#ffae2b"/>
+        </svg>
       </div>
 
       <!-- Top-right storage & REC -->
@@ -388,6 +391,57 @@ def tricks_html() -> str:
     </div></body></html>"""
 
 
+def a1_html() -> str:
+    def data_uri(name: str) -> str:
+        raw = (MOVIE / name).read_bytes()
+        b64 = base64.b64encode(raw).decode("ascii")
+        return f"data:font/ttf;base64,{b64}"
+
+    src_html = (A1_SRC / "index.html").read_text(encoding="utf-8")
+    src_css = (A1_SRC / "osd.css").read_text(encoding="utf-8")
+    start = src_html.index('<div id="osd-root"')
+    end = src_html.index("</main>")
+    canvas_inner = src_html[start:end]
+    return f"""<!doctype html><html><head><meta charset="utf-8"><style>
+    @font-face {{ font-family: 'Chakra Petch'; src: url('{data_uri("ChakraPetch-Bold.ttf")}') format('truetype'); font-weight: 700; font-style: normal; }}
+    @font-face {{ font-family: 'Chakra Petch'; src: url('{data_uri("ChakraPetch-Bold.ttf")}') format('truetype'); font-weight: 600; font-style: normal; }}
+    @font-face {{ font-family: 'Chakra Petch'; src: url('{data_uri("ChakraPetch-Bold.ttf")}') format('truetype'); font-weight: 500; font-style: normal; }}
+    @font-face {{ font-family: 'Chakra Petch'; src: url('{data_uri("ChakraPetch-BoldItalic.ttf")}') format('truetype'); font-weight: 700; font-style: italic; }}
+    @font-face {{ font-family: 'Chakra Petch'; src: url('{data_uri("ChakraPetch-BoldItalic.ttf")}') format('truetype'); font-weight: 600; font-style: italic; }}
+    {src_css}
+    html, body {{
+      width: 1080px !important;
+      height: 1080px !important;
+      margin: 0 !important;
+      padding: 0 !important;
+      background: transparent !important;
+      overflow: hidden !important;
+    }}
+    .studio {{
+      width: 1080px !important;
+      height: 1080px !important;
+      background: transparent !important;
+      display: block !important;
+    }}
+    #osd-root {{
+      position: relative !important;
+      width: 1080px !important;
+      height: 1080px !important;
+      background: transparent !important;
+      border: none !important;
+      box-shadow: none !important;
+      transform: none !important;
+    }}
+    #el-pip, #el-notification, #el-home-point, #el-nav-point, #el-fpv-horizon, #el-downward-sensing, #sig-light, .backdrop {{
+      display: none !important;
+    }}
+    </style></head><body>
+      <div class="studio theme-freemotion">
+        {canvas_inner}
+      </div>
+    </body></html>"""
+
+
 def main():
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     bake_betaflight(OUT_DIR / "osd_ov_betaflight.rle")
@@ -410,6 +464,16 @@ def main():
             rle_path = OUT_DIR / name
             rle_path.write_bytes(encode_rle(im))
             print(f"wrote {name}: {rle_path.stat().st_size} bytes")
+
+        # 1:1 1080x1080 Antigravity A1 preview -> 360x360 RLE
+        page_a1 = browser.new_page(viewport={"width": 1080, "height": 1080}, device_scale_factor=1)
+        page_a1.set_content(a1_html(), wait_until="load")
+        page_a1.evaluate("() => document.fonts.ready")
+        page_a1.screenshot(path=str(tmp_png), omit_background=True)
+        im_a1 = Image.open(tmp_png).convert("RGBA").resize((360, 360), Image.LANCZOS)
+        rle_a1 = OUT_DIR / "osd_ov_a1.rle"
+        rle_a1.write_bytes(encode_rle(im_a1))
+        print(f"wrote {rle_a1.name}: {rle_a1.stat().st_size} bytes")
         browser.close()
     tmp_png.unlink(missing_ok=True)
 

@@ -15,6 +15,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::cell::UnsafeCell;
 
+use zrox::query::Hits;
 use zrox::{Blip, BlipType, Game, Mod, Vec3};
 use zrox_rt::sys;
 
@@ -35,6 +36,14 @@ struct Spot {
     at: Vec3,
     name: String,
     blip: Option<Blip>,
+}
+
+struct PendingTeleport {
+    x: f32,
+    y: f32,
+    hold_z: f32,
+    deadline_ms: u64,
+    name: String,
 }
 
 /// One line of the file: a spot, or anything else (comments, blank lines, lines that don't
@@ -63,6 +72,7 @@ struct State {
     sprite_auto: bool,
     next_sprite_scan: u64,
     sprite_none_logged: bool,
+    pending_tp: Option<PendingTeleport>,
 }
 
 struct Slot(UnsafeCell<Option<State>>);
@@ -106,6 +116,7 @@ pub fn configure(module: &mut Mod) {
             sprite_auto,
             next_sprite_scan: 0,
             sprite_none_logged: false,
+            pending_tp: None,
         })
     };
     if !on {
@@ -277,23 +288,94 @@ pub fn rename_cycle(game: &Game<'_>, index: usize) -> bool {
     true
 }
 
+fn probe_ground_z(game: &Game<'_>, x: f32, y: f32) -> Option<f32> {
+    game.raycast(Vec3::new(x, y, 450.0), Vec3::new(x, y, -50.0), Hits::MAP, None)
+        .ok()
+        .flatten()
+        .map(|h| h.position.z)
+        .filter(|z| z.is_finite())
+}
+
 pub fn teleport_to(game: &Game<'_>, index: usize) -> bool {
     let Some(st) = state() else { return false };
     let Some(spot) = spots(st).nth(index) else { return false };
-    let target = Vec3::new(spot.at.x, spot.at.y, spot.at.z + 0.35);
+    let (x, y, spot_z) = (spot.at.x, spot.at.y, spot.at.z);
     let name = spot.name.clone();
-    let _ = game.set_streaming_focus(None, 0);
-    match game.player().and_then(|p| p.teleport(target)) {
-        Ok(()) => {
-            zrox::log!("leonidafpv: teleported to spot #{} \"{name}\" ({:.1}, {:.1}, {:.1})", index + 1, target.x, target.y, target.z);
-            let _ = game.notify(&format!("Jumped to {name}"));
-            true
+
+    if let Some(gz) = probe_ground_z(game, x, y) {
+        let target = Vec3::new(x, y, gz + 1.0);
+        st.pending_tp = None;
+        let _ = game.set_streaming_focus(None, 0);
+        match game.player().and_then(|p| {
+            p.teleport(target)?;
+            let _ = p.entity().set_velocity(Vec3::ZERO);
+            Ok(())
+        }) {
+            Ok(()) => {
+                zrox::log!("leonidafpv: teleported to spot #{} \"{name}\" ({:.1}, {:.1}, {:.1})", index + 1, target.x, target.y, target.z);
+                let _ = game.notify(&format!("Jumped to {name}"));
+                true
+            }
+            Err(e) => {
+                zrox::log!("leonidafpv: teleport to spot \"{name}\" failed: {e}");
+                let _ = game.notify("Could not jump to FPV spot right now");
+                false
+            }
         }
-        Err(e) => {
-            zrox::log!("leonidafpv: teleport to spot \"{name}\" failed: {e}");
-            let _ = game.notify("Could not jump to FPV spot right now");
-            false
+    } else {
+        // Distant chunk collision isn't loaded yet: hold the player safely above until Hits::MAP arrives.
+        let hold_z = if spot_z.abs() >= 0.05 { spot_z + 1.0 } else { 35.0 };
+        let target = Vec3::new(x, y, hold_z);
+        let _ = game.set_streaming_focus(Some(target), 0);
+        match game.player().and_then(|p| {
+            p.teleport(target)?;
+            let _ = p.entity().set_velocity(Vec3::ZERO);
+            Ok(())
+        }) {
+            Ok(()) => {
+                st.pending_tp = Some(PendingTeleport {
+                    x,
+                    y,
+                    hold_z,
+                    deadline_ms: game.now_ms().saturating_add(3500),
+                    name: name.clone(),
+                });
+                zrox::log!("leonidafpv: teleporting to \"{name}\" ({:.1}, {:.1}), waiting for ground collision", x, y);
+                let _ = game.notify(&format!("Loading {name}..."));
+                true
+            }
+            Err(e) => {
+                let _ = game.set_streaming_focus(None, 0);
+                zrox::log!("leonidafpv: teleport to spot \"{name}\" failed: {e}");
+                let _ = game.notify("Could not jump to FPV spot right now");
+                false
+            }
         }
+    }
+}
+
+fn tick_pending_teleport(game: &Game<'_>, st: &mut State, now: u64) {
+    let Some(tp) = st.pending_tp.as_ref() else { return };
+    if let Some(gz) = probe_ground_z(game, tp.x, tp.y) {
+        let landed = Vec3::new(tp.x, tp.y, gz + 1.0);
+        let name = tp.name.clone();
+        if let Ok(p) = game.player() {
+            let _ = p.entity().set_position(landed);
+            let _ = p.entity().set_velocity(Vec3::ZERO);
+        }
+        let _ = game.set_streaming_focus(None, 0);
+        st.pending_tp = None;
+        zrox::log!("leonidafpv: spot teleport \"{name}\" landed at z={:.1}", landed.z);
+        let _ = game.notify(&format!("Jumped to {name}"));
+    } else if now >= tp.deadline_ms {
+        let name = tp.name.clone();
+        let _ = game.set_streaming_focus(None, 0);
+        st.pending_tp = None;
+        zrox::log!("leonidafpv: spot teleport \"{name}\" ground probe timed out");
+        let _ = game.notify(&format!("Jumped to {name}"));
+    } else if let Ok(p) = game.player() {
+        let _ = p.entity().set_position(Vec3::new(tp.x, tp.y, tp.hold_z));
+        let _ = p.entity().set_velocity(Vec3::ZERO);
     }
 }
 
@@ -536,10 +618,11 @@ fn reload(game: &Game<'_>, st: &mut State) -> bool {
 /// Called every tick: keeps the markers on the map in step with spots.txt.
 pub fn tick(game: &Game<'_>) {
     let Some(st) = state() else { return };
+    let now = game.now_ms();
+    tick_pending_teleport(game, st, now);
     if !st.on {
         return;
     }
-    let now = game.now_ms();
     if now < st.next_check {
         return;
     }

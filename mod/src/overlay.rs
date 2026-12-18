@@ -70,6 +70,8 @@ struct State {
     grid_logs: u32,
     rpm_logs: u32,
     menu_err_logs: u32,
+    props_fallback_logged: bool,
+    props_err_logs: u32,
 }
 
 struct Slot(UnsafeCell<State>);
@@ -97,6 +99,8 @@ static STATE: Slot = Slot(UnsafeCell::new(State {
     grid_logs: 0,
     rpm_logs: 0,
     menu_err_logs: 0,
+    props_fallback_logged: false,
+    props_err_logs: 0,
 }));
 
 fn state() -> &'static mut State {
@@ -135,6 +139,43 @@ fn forget(s: &mut State) {
     s.video = -2;
     s.signal = -2;
     s.menu = None;
+}
+
+fn call_props(
+    game: &Game<'_>,
+    movie: &Movie,
+    on: bool,
+    arg: &str,
+    fallback_logged: &mut bool,
+    err_logs: &mut u32,
+) -> Result<zrox::MovieValue, Error> {
+    let r = movie.call(game, "root.fpv_props", &[MovieArg::Bool(on), MovieArg::Str(arg)]);
+    let res = match r {
+        Ok(ok) => Ok(ok),
+        Err(e) => {
+            if !*fallback_logged {
+                zrox::log!("leonidafpv: root.fpv_props failed ({e}), falling back via root.fpv_osd");
+                *fallback_logged = true;
+            }
+            movie.call(
+                game,
+                "root.fpv_osd",
+                &[MovieArg::Bool(on), MovieArg::Str("__props__"), MovieArg::Str(arg), MovieArg::Str("")],
+            )
+        }
+    };
+    match &res {
+        Ok(zrox::MovieValue::Str(msg)) if msg.starts_with("err:") && *err_logs < 6 => {
+            zrox::log!("leonidafpv: fpv_props({arg}) returned {msg}");
+            *err_logs += 1;
+        }
+        Err(e) if *err_logs < 6 => {
+            zrox::log!("leonidafpv: fpv_props({arg}) error: {e}");
+            *err_logs += 1;
+        }
+        _ => {}
+    }
+    res
 }
 
 pub fn update(game: &Game<'_>, f: Frame<'_>) {
@@ -237,7 +278,14 @@ pub fn update(game: &Game<'_>, f: Frame<'_>) {
     let geometry = f.props.map(|(p, kind)| PropGeometry::new(p, kind));
     if !same_geometry(s.props.as_ref(), geometry.as_ref()) {
         let text = geometry.as_ref().map(props_text);
-        let r = movie.call(game, "root.fpv_props", &[MovieArg::Bool(text.is_some()), MovieArg::Str(text.as_deref().unwrap_or(""))]);
+        let r = call_props(
+            game,
+            movie,
+            text.is_some(),
+            text.as_deref().unwrap_or(""),
+            &mut s.props_fallback_logged,
+            &mut s.props_err_logs,
+        );
         // Logging flushes a file on the game thread. Always report the first error and recovery.
         if now >= s.next_props_log || r.is_err() != s.props_failed {
             zrox::log!("leonidafpv: props sent ({}): {r:?}", text.as_deref().unwrap_or("off"));
@@ -254,7 +302,7 @@ pub fn update(game: &Game<'_>, f: Frame<'_>) {
         let rpm = [0, 1, 2, 3].map(|m| (p.hubs[m * 4 + 3] / 20.0) as i32);
         if s.rpm != Some(rpm) {
             let text = format!("rpm:{},{},{},{}", rpm[0] * 20, rpm[1] * 20, rpm[2] * 20, rpm[3] * 20);
-            let res = movie.call(game, "root.fpv_props", &[MovieArg::Bool(true), MovieArg::Str(&text)]);
+            let res = call_props(game, movie, true, &text, &mut s.props_fallback_logged, &mut s.props_err_logs);
             if s.rpm_logs < 5 || res.is_err() && s.rpm_logs % 200 == 0 {
                 zrox::log!("leonidafpv: prop rpm {rpm:?} x20: {res:?}");
             }
@@ -275,9 +323,9 @@ pub fn update(game: &Game<'_>, f: Frame<'_>) {
         let res = match next_sticks {
             Some(q) => {
                 let text = format!("sticks:on,{:.2},{:.2},{:.2},{:.2}", q[0] as f32 / 50.0, q[1] as f32 / 50.0, q[2] as f32 / 50.0, q[3] as f32 / 50.0);
-                movie.call(game, "root.fpv_props", &[MovieArg::Bool(true), MovieArg::Str(&text)])
+                call_props(game, movie, true, &text, &mut s.props_fallback_logged, &mut s.props_err_logs)
             }
-            None => movie.call(game, "root.fpv_props", &[MovieArg::Bool(false), MovieArg::Str("sticks:off")]),
+            None => call_props(game, movie, false, "sticks:off", &mut s.props_fallback_logged, &mut s.props_err_logs),
         };
         if res.is_ok() {
             s.sticks = next_sticks;
@@ -286,7 +334,7 @@ pub fn update(game: &Game<'_>, f: Frame<'_>) {
 
     if s.crosshair != Some(f.crosshair) {
         let arg = if f.crosshair { "crosshair:on" } else { "crosshair:off" };
-        if movie.call(game, "root.fpv_props", &[MovieArg::Bool(f.crosshair), MovieArg::Str(arg)]).is_ok() {
+        if call_props(game, movie, f.crosshair, arg, &mut s.props_fallback_logged, &mut s.props_err_logs).is_ok() {
             s.crosshair = Some(f.crosshair);
         }
     }
@@ -294,7 +342,7 @@ pub fn update(game: &Game<'_>, f: Frame<'_>) {
     if f.nav != s.nav {
         let on = f.nav.is_some();
         let arg = f.nav.as_deref().unwrap_or("nav:off");
-        if movie.call(game, "root.fpv_props", &[MovieArg::Bool(on), MovieArg::Str(arg)]).is_ok() {
+        if call_props(game, movie, on, arg, &mut s.props_fallback_logged, &mut s.props_err_logs).is_ok() {
             s.nav = f.nav;
         }
     }
@@ -302,7 +350,7 @@ pub fn update(game: &Game<'_>, f: Frame<'_>) {
     if f.trick != s.trick {
         let on = f.trick.is_some();
         let arg = f.trick.as_deref().unwrap_or("trick:off");
-        if movie.call(game, "root.fpv_props", &[MovieArg::Bool(on), MovieArg::Str(arg)]).is_ok() {
+        if call_props(game, movie, on, arg, &mut s.props_fallback_logged, &mut s.props_err_logs).is_ok() {
             s.trick = f.trick;
         }
     }

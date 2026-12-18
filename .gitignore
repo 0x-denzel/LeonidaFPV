@@ -37,3 +37,4 @@ rates-test-*/
 smoke-*/
 __pycache__/
 leonidafpv.ini
+fpvhost/personal_macros.h

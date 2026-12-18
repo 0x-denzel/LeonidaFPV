@@ -24,9 +24,10 @@ static OSD_OV_O4_RLE: &[u8] = include_bytes!("hero_assets/osd_ov_o4.rle");
 static OSD_OV_BF_RLE: &[u8] = include_bytes!("hero_assets/osd_ov_betaflight.rle");
 static OSD_OV_SIMPLE_RLE: &[u8] = include_bytes!("hero_assets/osd_ov_simple.rle");
 static OSD_OV_TRICKS_RLE: &[u8] = include_bytes!("hero_assets/osd_ov_tricks.rle");
+static OSD_OV_A1_RLE: &[u8] = include_bytes!("hero_assets/osd_ov_a1.rle");
 static ABOUT_SOCIALS_RLE: &[u8] = include_bytes!("hero_assets/about_socials.rle");
 
-const NAMES: [&str; 14] = [
+const NAMES: [&str; 15] = [
     "lfpv_hero_avata2",
     "lfpv_hero_five",
     "lfpv_hero_whoop75",
@@ -41,6 +42,7 @@ const NAMES: [&str; 14] = [
     "lfpv_osd_simple",
     "lfpv_about_socials",
     "lfpv_osd_ov_tricks",
+    "lfpv_osd_a1",
 ];
 
 enum Entry {
@@ -51,7 +53,7 @@ enum Entry {
 }
 
 struct Bank {
-    entries: [Entry; 14],
+    entries: [Entry; 15],
 }
 
 struct Slot(UnsafeCell<Bank>);
@@ -62,7 +64,7 @@ static BANK: Slot = Slot(UnsafeCell::new(Bank {
         Entry::Idle, Entry::Idle, Entry::Idle, Entry::Idle,
         Entry::Idle, Entry::Idle, Entry::Idle, Entry::Idle,
         Entry::Idle, Entry::Idle, Entry::Idle, Entry::Idle,
-        Entry::Idle, Entry::Idle,
+        Entry::Idle, Entry::Idle, Entry::Idle,
     ],
 }));
 
@@ -134,13 +136,14 @@ pub fn url_for_osd_bg(game: &Game<'_>) -> String {
     url_for_idx(game, 7)
 }
 
-/// Returns the img://<dict_key>/<tex_hash> URL for the 640x360 baked OSD preview overlay.
+/// Returns the img://<dict_key>/<tex_hash> URL for the baked OSD preview overlay.
 pub fn url_for_osd_ov(game: &Game<'_>, osd_mode: i32) -> String {
     match osd_mode {
         0 => url_for_idx(game, 8),
         1 => url_for_idx(game, 9),
-        2 => url_for_idx(game, 10),
-        3 => url_for_idx(game, 11),
+        2 => url_for_idx(game, 14),
+        3 => url_for_idx(game, 10),
+        4 => url_for_idx(game, 11),
         _ => String::new(),
     }
 }
@@ -204,6 +207,7 @@ fn url_for_idx(game: &Game<'_>, idx: usize) -> String {
         11 => OSD_OV_SIMPLE_RLE,
         12 => ABOUT_SOCIALS_RLE,
         13 => OSD_OV_TRICKS_RLE,
+        14 => OSD_OV_A1_RLE,
         _ => FIVE_RLE,
     };
     let Some((w, h, rgba)) = decode_rle(raw) else {

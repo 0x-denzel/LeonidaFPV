@@ -30,9 +30,12 @@ mod bridge {
 
 #[path = "../mod/src/dji.rs"]
 mod dji;
+#[path = "../mod/src/antigravity.rs"]
+mod antigravity;
 
-use bridge::{DjiTelemetry, FLAG_ARMED, FLAG_CRASHED, FLAG_FAILSAFE, FLAG_MODE_HORIZON, FLAG_ON_GROUND};
+use bridge::{DjiTelemetry, FLAG_ARMED, FLAG_CRASHED, FLAG_FAILSAFE, FLAG_MODE_ANGLE, FLAG_MODE_HORIZON, FLAG_ON_GROUND};
 use dji::{dji_text, DjiOsdInput, DjiVariant};
+use antigravity::{a1_text, A1OsdInput};
 
 fn base_telem() -> DjiTelemetry {
     DjiTelemetry {
@@ -323,4 +326,114 @@ fn upside_down_and_arm_toast_prompts() {
         gimbal_toast: None,
     });
     assert_eq!(disarmed_alerts, "Ready: Press Arm button to take off (F12 > RADIO > CONTROL)\tdisarmed\tDISARMED");
+}
+
+fn base_a1_input<'a>(t: &'a DjiTelemetry) -> A1OsdInput<'a> {
+    A1OsdInput {
+        telemetry: t,
+        altitude: 42.0,
+        ground_clearance: Some(3.2),
+        gnss_sats: 22,
+        home: Some([0.0, 50.0]),
+        wide: true,
+        digital: true,
+        session_secs: 120,
+        player_marker: false,
+        pilot_pos: None,
+        rc_connected: true,
+        rc_needs_setup: false,
+        radio_only: false,
+        arm_bound: true,
+        arm_toast: None,
+        gimbal_toast: None,
+        rth_state: 0,
+    }
+}
+
+#[test]
+fn a1_freemotion_vs_fpv_and_player_marker_dedup() {
+    // Angle mode -> FreeMotion theme, [N], OA ok, home_str populated when player_marker == false
+    let mut t = base_telem();
+    t.flags = FLAG_ARMED | FLAG_MODE_ANGLE;
+    let (tag, payload, alerts) = a1_text(base_a1_input(&t));
+    assert_eq!(tag, "a1");
+    let f: Vec<&str> = payload.split('\t').collect();
+    assert_eq!(f.len(), 27);
+    assert_eq!(f[0], "freemotion");
+    assert_eq!(f[1], "N");
+    assert_eq!(f[4], "100m");
+    assert_eq!(f[6], "3.2m"); // < 10m downward sensing active
+    assert_eq!(f[7], "0"); // amber warning (< 10m, >= 1.5m)
+    assert_eq!(f[16], "ok");
+    assert_eq!(f[26], "L"); // home directly left when player_marker == false
+    let a: Vec<&str> = alerts.split('\t').collect();
+    assert_eq!(a.len(), 7);
+    assert_eq!(a[0], "ok");
+    assert_eq!(a[1], "IN FLIGHT");
+
+    // Acro mode -> FPV theme, [S], OA off, player_marker == true suppresses duplicate home_str
+    t.flags = FLAG_ARMED;
+    let mut inp = base_a1_input(&t);
+    inp.player_marker = true;
+    inp.ground_clearance = Some(1.1);
+    inp.gnss_sats = 4;
+    let (_, payload_fpv, _) = a1_text(inp);
+    let ff: Vec<&str> = payload_fpv.split('\t').collect();
+    assert_eq!(ff[0], "fpv");
+    assert_eq!(ff[1], "S");
+    assert_eq!(ff[4], "--m"); // GNSS < 6 -> D --m
+    assert_eq!(ff[6], "1.1m");
+    assert_eq!(ff[7], "1"); // red critical (< 1.5m)
+    assert_eq!(ff[16], "off");
+    assert_eq!(ff[26], ""); // no duplicate home point when player_marker is ON
+}
+
+#[test]
+fn a1_alerts_critical_caution_info_and_toasts() {
+    // 1. Critical: Controller disconnected
+    let mut t = base_telem();
+    let mut inp = base_a1_input(&t);
+    inp.rc_connected = false;
+    inp.radio_only = true;
+    let (_, _, alerts) = a1_text(inp);
+    let a: Vec<&str> = alerts.split('\t').collect();
+    assert_eq!(a[0], "crit");
+    assert_eq!(a[1], "NO CONTROLLER");
+    assert!(a[4].contains("No controller detected"));
+
+    // 2. Caution: Low battery (cell_voltage 3.55, 25% remaining -> batt_state == 1)
+    t.cell_voltage = 3.55;
+    t.mah_drawn = 980.0;
+    let (_, _, alerts_low) = a1_text(base_a1_input(&t));
+    let al: Vec<&str> = alerts_low.split('\t').collect();
+    assert_eq!(al[0], "warn");
+    assert_eq!(al[1], "LOW BATTERY");
+    assert!(al[3].contains("Low battery"));
+    assert_eq!(al[4], "");
+
+    // 3. Info: RTH climbing + gimbal toast
+    t.cell_voltage = 3.97;
+    t.mah_drawn = 260.0;
+    let mut inp_rth = base_a1_input(&t);
+    inp_rth.rth_state = 1;
+    inp_rth.gimbal_toast = Some(25);
+    let (_, _, alerts_rth) = a1_text(inp_rth);
+    let ar: Vec<&str> = alerts_rth.split('\t').collect();
+    assert_eq!(ar[0], "ok");
+    assert_eq!(ar[1], "RETURNING TO HOME");
+    assert!(ar[2].contains("Climbing to safe RTH altitude"));
+    assert_eq!(ar[5], "neutral");
+    assert_eq!(ar[6], "25°");
+
+    // 4. Disarmed ready info + disarmed toast
+    t.flags = FLAG_ON_GROUND;
+    let mut inp_dis = base_a1_input(&t);
+    inp_dis.arm_toast = Some(false);
+    let (_, _, alerts_dis) = a1_text(inp_dis);
+    let ad: Vec<&str> = alerts_dis.split('\t').collect();
+    assert_eq!(ad[0], "ok");
+    assert_eq!(ad[1], "READY TO TAKE OFF");
+    assert!(ad[2].contains("Press Arm button"));
+    assert_eq!(ad[5], "disarmed");
+    assert_eq!(ad[6], "DISARMED");
 }

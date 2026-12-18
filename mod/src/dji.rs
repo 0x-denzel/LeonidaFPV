@@ -332,7 +332,7 @@ pub fn dji_text_with_hotkeys(inp: DjiOsdInput<'_>, hotkeys: [&str; 5]) -> (Strin
 
 /// Turns raw Betaflight arming-disable flags (e.g. "THROTTLE CMS ARM_SWITCH") into a single
 /// plain-English DJI-style pilot prompt. Ignores internal "CMS" noise when no real blocker exists.
-fn format_arming_reason(raw: &str, hotkeys: [&str; 5]) -> Option<String> {
+pub(crate) fn format_arming_reason(raw: &str, hotkeys: [&str; 5]) -> Option<String> {
     let mut has_rxloss = false;
     let mut has_throttle = false;
     let mut has_angle = false;

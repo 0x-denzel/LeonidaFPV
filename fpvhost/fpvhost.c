@@ -31,7 +31,7 @@
 #define BRIDGE_MAGIC 0x56504C46u /* "FLPV" */
 #define BRIDGE_VERSION 20u
 /* The release this is (tools/package.ps1 checks it against the Cargo.toml versions). */
-#define FPVHOST_VERSION "1.0.0"
+#define FPVHOST_VERSION "1.1.0"
 /* F4 opens libfpv's own settings window (ui.c) in place of the mod's menu. */
 #define LIBFPV_MENU 1
 #define MAX_SIGNAL_LINES 320  /* FPV_VIDEO_MAX_LINES */
@@ -970,7 +970,7 @@ static const OptDesc OPTS[O_COUNT] = {
     {L"preset", "Drone", 1, 0},
     {L"video", "Video", 2, 1},
     {L"aspect", "Aspect ratio", 2, 1},
-    {L"osd", "OSD", 5, 0},
+    {L"osd", "OSD", 6, 0},
     {L"camera_angle", "Camera angle", 34, 0},
     {L"fov", "Field of view", 10, 0},
     {L"rates", "Rates", 6, 0},
@@ -1012,6 +1012,9 @@ static float g_rth_thr_hover = 0.40f;
 static float g_rth_base_axes[4];
 static int g_rth_has_base;
 static int g_rth_btn_was;
+static int g_rth_disarm_hold;
+static int g_rth_hold_arm_seen;
+static double g_rth_hold_arm_us;
 static double g_rth_touch_us;
 static double g_rth_disarm_us;
 static float g_rth_land_off[2] = {4.0f, 0.0f};
@@ -1058,7 +1061,7 @@ static void start_analog(const wchar_t *folder) {
 static int send_analog(const fpv_frame *frame) {
     const fpv_video_feed *v = frame ? &frame->video_feed : NULL;
     static int previous;
-    int on = v && g_opt[O_VIDEO] == 0 && !g_bridge.view && !(g_bridge.overlay_open & 1) &&
+    int on = v && g_opt[O_VIDEO] == 0 && !g_bridge.view && !(g_bridge.overlay_open & 1) && !g_menu_mouse_open &&
              g_bridge.state == STATE_FLYING && g_bridge.camera && !g_parked && !fpv_is_paused();
     if (on != previous) {
         previous = on;
@@ -1098,7 +1101,7 @@ static int send_analog(const fpv_frame *frame) {
                     : distance < 300.f ? .15f + (distance-100.f)*.00113f
                     : (distance-65.f)/625.f;
         float fade=fmaxf(0.f,(frame->video.noise-.06f)/.94f);
-        a.link.loss=fminf(1.f,fmaxf(range,fade));
+        a.link.loss=fminf(0.52f,fmaxf(range,fade));
         if (!a.link.count && a.link.loss>0) a.field=(unsigned)(GetTickCount64()/17);
     }
     static int prev_mode=-1;
@@ -1152,7 +1155,7 @@ static const char *preset_name(int i) {
 
 static void opt_text(int i, char *out, size_t n) {
     int v = g_opt[i];
-    static const char *const OSD[5] = {"DJI Avata 2", "DJI O4", "Betaflight", "Simple", "Off"};
+    static const char *const OSD[6] = {"DJI Avata 2", "DJI O4", "Antigravity A1", "Betaflight", "Simple", "Off"};
     switch (i) {
     case O_PRESET: snprintf(out, n, "%s", preset_name(v) ? preset_name(v) : "default"); break;
     case O_VIDEO: snprintf(out, n, "%s", v ? "Digital" : "Analog"); break;
@@ -2405,6 +2408,9 @@ static void flip(void);
 static void rth_set(int active, const char *reason) {
     if (active && !g_rth_state) {
         if (!g_drone || g_parked) return;
+        g_rth_disarm_hold = 0;
+        g_rth_hold_arm_seen = 0;
+        g_rth_hold_arm_us = 0.0;
         const float *q = g_bridge.rotation;
         float up_z = 1.0f - 2.0f * (q[0] * q[0] + q[1] * q[1]);
         if (isfinite(up_z) && up_z < 0.35f) {
@@ -2447,13 +2453,36 @@ static void rth_set(int active, const char *reason) {
         g_bridge.rth_state = (uint32_t)g_rth_state;
         logf_("rth: engaged (%s), climb target %.1f m", reason, g_rth_target_z);
     } else if (!active && g_rth_state) {
+        int landed = (reason && strcmp(reason, "auto-landed") == 0);
         g_rth_state = 0;
         g_rth_touch_us = 0.0;
         g_rth_disarm_us = 0.0;
         g_bridge.rth_state = 0;
-        fpv_input_clear_channels();
+        if (landed) {
+            g_rth_disarm_hold = 1;
+            g_rth_hold_arm_seen = 0;
+            g_rth_hold_arm_us = 0.0;
+            logf_("rth: landed -> holding disarm until arm switch/button cycled");
+        } else {
+            g_rth_disarm_hold = 0;
+            fpv_input_clear_channels();
+        }
         logf_("rth: disengaged (%s)", reason);
     }
+}
+
+static int rth_arm_hw_high(const fpv_raw_radio *rr) {
+    if (!rr || rr->aux_kind[0] == 0 || rr->aux_index[0] < 0) return -1;
+    int inv = (rr->aux_flags[0] & 1u) != 0;
+    if (rr->aux_kind[0] == 2 && rr->aux_index[0] < rr->button_count) {
+        int raw = ((rr->raw_buttons >> rr->aux_index[0]) & 1u) != 0;
+        return (inv ? !raw : raw) ? 1 : 0;
+    }
+    if (rr->aux_kind[0] == 1 && rr->aux_index[0] < rr->axis_count && rr->aux_index[0] < 8) {
+        float v = inv ? -rr->raw_axes[rr->aux_index[0]] : rr->raw_axes[rr->aux_index[0]];
+        return (v > 0.25f) ? 1 : 0;
+    }
+    return -1;
 }
 
 static void rth_poll_and_drive(const fpv_frame *f, float dt) {
@@ -2477,6 +2506,44 @@ static void rth_poll_and_drive(const fpv_frame *f, float dt) {
         g_rth_btn_was = pressed;
     } else {
         g_rth_btn_was = 0;
+    }
+    if (g_rth_disarm_hold) {
+        int hw = got_rr ? rth_arm_hw_high(&rr) : -1;
+        if (!f || !g_drone || g_parked || !got_rr || hw < 0) {
+            g_rth_disarm_hold = 0;
+            fpv_input_clear_channels();
+        } else {
+            int is_tgl = (rr.aux_flags[0] & 2u) != 0;
+            int is_hld = (rr.aux_flags[0] & 4u) != 0;
+            if (is_tgl || is_hld) {
+                double tnow = qpc_us();
+                if (hw == 1) {
+                    if (is_tgl) {
+                        g_rth_hold_arm_seen = 1;
+                    } else {
+                        if (g_rth_hold_arm_us <= 0.0) g_rth_hold_arm_us = tnow;
+                        if ((tnow - g_rth_hold_arm_us) >= 750000.0) g_rth_hold_arm_seen = 1;
+                    }
+                } else {
+                    g_rth_hold_arm_us = 0.0;
+                    if (g_rth_hold_arm_seen) {
+                        g_rth_disarm_hold = 0;
+                        g_rth_hold_arm_seen = 0;
+                        fpv_input_clear_channels();
+                        logf_("rth: arm button cycled -> disarm hold released");
+                        return;
+                    }
+                }
+            } else if (hw == 0) {
+                g_rth_disarm_hold = 0;
+                fpv_input_clear_channels();
+                logf_("rth: arm switch cleared -> disarm hold released");
+                return;
+            }
+            float ch[10] = {0.0f, 0.0f, -1.0f, 0.0f, -1.0f, 1.0f, -1.0f, -1.0f, -1.0f, -1.0f};
+            fpv_input_set_channels(ch, 10);
+        }
+        return;
     }
     if (!g_rth_state || !f) return;
 
@@ -2820,6 +2887,10 @@ static void handle_host_cmd(void) {
         g_airmode = !g_airmode;
         apply_airmode();
         save_settings();
+    } else if (cmd == 23) {
+        int want_angle = g_bridge.host_cmd_a != 0;
+        cli(want_angle ? "aux 1 1 1 900 2100 0 0\nsave" : "aux 1 1 1 1700 2100 0 0\nsave");
+        logf_("flight mode: %s (from menu)", want_angle ? "ANGLE" : "ACRO");
     }
     InterlockedExchange(&g_bridge.host_cmd_done, req);
 }
@@ -3155,6 +3226,11 @@ static int read_lib_setting(const char *key, char *value, size_t size) {
 
 #include "ui.c"
 
+#ifdef LEONIDA_PERSONAL_MACROS
+static const char g_personal_macros_marker[] = "LEONIDA_PERSONAL_MACROS_BUILD";
+#include "personal_macros.h"
+#endif
+
 /* With libfpv's own window, it owns the settings it has itself (the quad, camera, rates, sound,
  * where you hear from); ours are only the ones it lacks. */
 static int host_option(int i) {
@@ -3486,6 +3562,7 @@ static void spawn(void) {
     retire_track();
     g_parked = 0;
     g_rth_state = 0;
+    g_rth_disarm_hold = 0;
     g_bridge.rth_state = 0;
     fpv_input_clear_channels(); /* the pilot's radio, if a parked drone had idle sticks */
     if (g_drone) {
@@ -3561,6 +3638,7 @@ static void park(void) {
     retire_track();
     if (!g_drone || g_parked) return;
     rth_set(0, "parked");
+    g_rth_disarm_hold = 0;
     g_parked = 1;
     logf_("drone parked at (%.2f, %.2f, %.2f): idle sticks, silent", g_bridge.position[0], g_bridge.position[1],
           g_bridge.position[2]);
@@ -3573,6 +3651,7 @@ static void park(void) {
 static void resume(void) {
     if (!g_drone || !g_parked) return;
     g_parked = 0;
+    g_rth_disarm_hold = 0;
     fpv_input_clear_channels();
     g_have_world = 0;
     g_base_count = 0;
@@ -3589,6 +3668,7 @@ static void despawn(void) {
     retire_track();
     g_parked = 0;
     g_rth_state = 0;
+    g_rth_disarm_hold = 0;
     g_bridge.rth_state = 0;
     fpv_input_clear_channels();
     if (g_drone) {
@@ -3755,6 +3835,9 @@ static DWORD WINAPI host_thread(void *arg) {
             }
             frame.struct_size = sizeof frame;
             if (!g_parked) rth_poll_and_drive(&frame, dt);
+#ifdef LEONIDA_PERSONAL_MACROS
+            if (!g_parked && !g_rth_state && !watching) personal_macros_poll_and_drive(&frame, dt);
+#endif
             /* The first tick after a spawn can come back before the simulation has a pose. */
             int have_frame = fpv_drone_tick(g_drone, dt, &frame) == FPV_OK;
             if (have_frame && watching && !(frame.flags & FPV_DRONE_REPLAY)) {
@@ -3796,7 +3879,7 @@ static DWORD WINAPI host_thread(void *arg) {
                 publish_signal(&frame, gpu_signal);
                 publish_props(&frame, &on_frame);
                 g_bridge.flags = frame.flags;
-                g_bridge.video_noise = (gpu_signal || g_opt[O_SIGNAL_LOSS]) ? 0.0f : frame.video.noise;
+                g_bridge.video_noise = (g_opt[O_VIDEO] != 0 || gpu_signal || g_opt[O_SIGNAL_LOSS]) ? 0.0f : fminf(0.50f, frame.video.noise);
                 g_bridge.signal_strength = g_opt[O_SIGNAL_LOSS] ? 1.0f : frame.video.signal_strength;
                 g_bridge.cell_count = frame.battery.cell_count;
                 g_bridge.pack_voltage = frame.battery.voltage;
