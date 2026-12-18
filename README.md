@@ -108,4 +108,4 @@ LeonidaFPV is made by **[DeraFPV](https://derafpv.com/)** (Chidera Okonkwo). It 
 
 LeonidaFPV is an independent fan project and is not affiliated with or endorsed by Rockstar Games, Take-Two Interactive, or DJI.
 
-Licensed under **GPL-3.0**. See [LICENSE](LICENSE).
+Licensed under **GPL-3.0**. See [LICENSE](LICENSE), [NOTICE](NOTICE.md) for third-party licences, and [BUILDING](BUILDING.md) to build from source.

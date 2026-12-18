@@ -38,3 +38,7 @@ smoke-*/
 __pycache__/
 leonidafpv.ini
 fpvhost/personal_macros.h
+
+# Code-signing certificates: never commit
+*.pfx
+*.p12

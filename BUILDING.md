@@ -1,0 +1,120 @@
+# Building LeonidaFPV
+
+Windows only. Run every command from the repo root in PowerShell unless a step says otherwise.
+
+## Toolchain
+
+Rust (MSVC target, rust-lld), MinGW-w64 gcc and g++ with D3D12 headers, CMake, Ninja, Git, Haxe 4.3 and Python 3. `tools/env.ps1` puts portable copies on PATH; say where yours are in `tools/env.local.ps1` (see the comment in `env.ps1`). Load it once per shell:
+
+```powershell
+. .\tools\env.ps1
+```
+
+## 1. libfpv 1.8.0 (patched)
+
+LeonidaFPV uses [libfpv v1.8.0](https://github.com/hammerill/libfpv/releases/tag/v1.8.0) with the patches in `patches/`. Patches 0001–0017 come from LarpFPV; 0018 and 0019 are LeonidaFPV's own.
+
+```powershell
+git clone --depth 1 --branch v1.8.0 --recurse-submodules --shallow-submodules https://github.com/hammerill/libfpv.git refs/libfpv
+```
+
+SimITL's nested `extern/betaflight` and `extern/libwebsockets` submodules use SSH URLs and fail over HTTPS. They aren't needed; only `fmt` is:
+
+```powershell
+git -C refs/libfpv/third_party/SimITL submodule update --init --depth 1 extern/fmt
+```
+
+Apply the patches in numerical order:
+
+```powershell
+Get-ChildItem patches -Filter 'libfpv-*.patch' | Sort-Object Name | ForEach-Object { git -C refs/libfpv apply $_.FullName }
+Get-ChildItem patches -Filter 'sdl-*.patch' | Sort-Object Name | ForEach-Object { git -C refs/libfpv/third_party/SDL apply $_.FullName }
+Get-ChildItem patches -Filter 'betaflight-0001-*.patch' | ForEach-Object { git -C refs/libfpv/third_party/betaflight apply $_.FullName }
+```
+
+`.gitattributes` keeps the patches' exact bytes (SimITL has CRLF files), so plain `git apply` works. Don't edit `refs/libfpv` without updating the patches.
+
+```powershell
+cmake -S refs/libfpv -B build/libfpv -G Ninja -DCMAKE_BUILD_TYPE=Release -DLIBFPV_SPLIT_PROCESS=OFF
+cmake --build build/libfpv --parallel
+```
+
+libfpv's own `fpv_replay_tests` target fails to link (a known issue from patch 0017). `libfpv.dll` still builds fine.
+
+## 2. fpvhost and the analog receiver
+
+```powershell
+.\fpvhost\build-analog.ps1 -Test
+gcc -O2 -Wall -Wextra -Wno-format-truncation -shared -o build\fpvhost\fpvhost.dll fpvhost\fpvhost.c -Irefs\libfpv\include -Lbuild\libfpv -lfpv -lwinmm -lshell32 -lole32 -lws2_32 -lgdi32 -luser32 -static-libgcc
+```
+
+Never package an `fpvhost.dll` built with `-DLEONIDA_PERSONAL_MACROS=1`; `tools\package.ps1` refuses it.
+
+## 3. Overlay movie
+
+Build the movie **before** the mod, because the mod embeds it:
+
+```powershell
+.\tools\build-movie.ps1
+```
+
+## 4. Mod
+
+Build from inside `mod\`, not with `--manifest-path`:
+
+```powershell
+cd mod; cargo build --release; cd ..
+```
+
+Check that `mod\target\x86_64-pc-windows-msvc\release\leonida_fpv.dll` has `AddressOfEntryPoint == 0x0`.
+
+## 5. Loader
+
+Before the first loader build, check out vicerpf (the loader uses its MIT-licensed core crate; players don't need it):
+
+```powershell
+git clone https://github.com/0x000NULL/vicerpf tools/dl/vicerpf-quad
+git -C tools/dl/vicerpf-quad checkout --detach 582b5abee574c5a748728199322627dd7914d8ef
+cd loader; cargo build --release; cd ..
+```
+
+## 6. Offline tests
+
+Put `build\libfpv` on PATH and copy `libfpv.dll` next to `fpvhost.dll` in `build\fpvhost`, then run each test there.
+
+```powershell
+$env:PATH = "$PWD\build\libfpv;$env:PATH"
+Copy-Item build\libfpv\libfpv.dll build\fpvhost\
+gcc -O2 -o build\fpvhost\smoke.exe fpvhost\smoke.c
+$flags = '-Irefs\libfpv\include', '-Lbuild\libfpv', '-lfpv', '-lwinmm', '-lshell32', '-lole32', '-lws2_32', '-lgdi32', '-static-libgcc'
+gcc -O2 -o build\fpvhost\rates-test.exe fpvhost\rates_test.c @flags
+gcc -O2 -o build\fpvhost\camera-step-test.exe fpvhost\camera_step_test.c @flags
+gcc -O2 -o build\fpvhost\replay-test.exe fpvhost\replay_test.c @flags
+cd build\fpvhost; .\smoke.exe; .\rates-test.exe; .\camera-step-test.exe; .\replay-test.exe; cd ..\..
+```
+
+`smoke.exe` ends with `PASS` or the first `FAIL`. The tests create private profiles in their working directory.
+
+Rust-only tests:
+
+```powershell
+rustc --edition 2021 --test tools/test-dji-osd.rs -o build/test-dji-osd.exe; .\build\test-dji-osd.exe
+rustc --edition 2021 --crate-type rlib --crate-name libm tools/test-tricks-libm.rs -o build/liblibm.rlib
+rustc --edition 2021 --test --extern libm=build/liblibm.rlib tools/test-tricks.rs -o build/test-tricks.exe; .\build\test-tricks.exe
+cd loader; cargo test --release; cd ..
+cd installer; cargo test --release; cd ..
+```
+
+Clearance test, after building libfpv and the mod: `.\tools\gaps\run.ps1` (add `-Whoops` for guard clearance).
+
+## 7. Package
+
+```powershell
+.\tools\package.ps1 -Version <x.y.z>
+```
+
+The version must match `loader/Cargo.toml`, `mod/Cargo.toml`, `installer/Cargo.toml` and `FPVHOST_VERSION` in `fpvhost/fpvhost.c`. It writes `dist\LeonidaFPV-v<x.y.z>.zip` and `dist\LeonidaFPV-v<x.y.z>-Setup.exe`. Both include the `licenses` folder.
+
+To sign the DLLs and Setup.exe, set `LEONIDA_SIGNTOOL` (path to `signtool.exe`) and `LEONIDA_SIGN_CERT_SHA1` (certificate thumbprint) before packaging. Never commit certificates or keys.
+
+F5 to F10 belong to Larp and Vodka; don't bind mod keys there.

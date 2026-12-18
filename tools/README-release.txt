@@ -215,4 +215,8 @@ Settings and logs are kept in Larp\mods\LeonidaFPV. Your radio setup and Betafli
 shared with other libfpv games in %APPDATA%\libfpv.
 
 LICENSE
-  GPL-3.0 (uses libfpv, Betaflight and the Z-ROX SDK). See the licenses folder.
+  LeonidaFPV is free software under GPL-3.0-or-later, with no warranty.
+  Source code: https://github.com/0x-denzel/LeonidaFPV
+  The source for this exact version is the v{VERSION} tag there.
+  The licenses folder has the full licence texts. licenses\NOTICE.txt
+  says what LeonidaFPV is based on and lists the third-party licences.

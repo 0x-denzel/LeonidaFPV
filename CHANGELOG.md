@@ -4,6 +4,16 @@ All notable changes to LeonidaFPV are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- `NOTICE.md` (modification notice, third-party licences, trademark line) and `BUILDING.md` (build from source with libfpv 1.8.0 and patches 0001–0019).
+- Setup.exe now installs the licence files to `mods\LeonidaFPV\licenses\` (removed on uninstall) and has LICENSES and SOURCE CODE links in its footer.
+- Chakra Petch OFL licence text (`mod/movie/ChakraPetch-OFL.txt`) for the fonts embedded in the OSD.
+- Optional code signing in `tools/package.ps1` (`LEONIDA_SIGNTOOL`, `LEONIDA_SIGN_CERT_SHA1`).
+
+### Changed
+- The release README gives the source link and points to the licences.
+- libfpv's game home-page link now points to LeonidaFPV's repo.
+
 ## [1.1.0] - 2026-12-18
 
 ### Added
