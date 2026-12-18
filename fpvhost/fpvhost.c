@@ -3505,7 +3505,7 @@ static int init_libfpv(void) {
     cfg.host_name = "leonida-fpv";
     cfg.host_title = "LeonidaFPV";
     cfg.host_build = FPVHOST_VERSION;
-    cfg.host_url = "https://github.com/Printathan/LarpFPV";
+    cfg.host_url = "https://github.com/0x-denzel/LeonidaFPV";
     note_new_quads();
     write_custom_presets();
     fpv_result r = fpv_global_init(&cfg);

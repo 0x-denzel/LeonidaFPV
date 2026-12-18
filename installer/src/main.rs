@@ -117,6 +117,8 @@ enum HitId {
     TikTokIcon,
     YtIcon,
     SocialHandle,
+    LicensesLink,
+    SourceLink,
 }
 
 struct Layout {
@@ -279,6 +281,27 @@ impl Layout {
         }
     }
 
+    // Footer links, right-aligned: ... CREDITS  LICENSES  SOURCE CODE
+    fn footer_source(&self) -> RECT {
+        let cy = (self.panel_bot + self.h) / 2;
+        RECT {
+            left: self.w - self.pad - 104,
+            top: cy - 12,
+            right: self.w - self.pad,
+            bottom: cy + 12,
+        }
+    }
+
+    fn footer_licenses(&self) -> RECT {
+        let src = self.footer_source();
+        RECT {
+            left: src.left - 18 - 76,
+            top: src.top,
+            right: src.left - 18,
+            bottom: src.bottom,
+        }
+    }
+
     fn social_handle(&self, w: i32) -> RECT {
         let cy = (self.panel_bot + self.h) / 2;
         RECT {
@@ -421,6 +444,12 @@ fn hit_test(st: &AppState, x: i32, y: i32) -> Option<HitId> {
     }
     if pt_in(&st.handle_rect, x, y) {
         return Some(HitId::SocialHandle);
+    }
+    if pt_in(&lay.footer_licenses(), x, y) {
+        return Some(HitId::LicensesLink);
+    }
+    if pt_in(&lay.footer_source(), x, y) {
+        return Some(HitId::SourceLink);
     }
     None
 }
@@ -782,6 +811,36 @@ fn open_url(url_str: &str) {
     let url = to_wide(url_str);
     unsafe {
         ShellExecuteW(null_mut(), verb.as_ptr(), url.as_ptr(), null(), null(), SW_SHOW);
+    }
+}
+
+const SOURCE_URL: &str = "https://github.com/0x-denzel/LeonidaFPV";
+const NOTICE_URL: &str = "https://github.com/0x-denzel/LeonidaFPV/blob/main/NOTICE.md";
+
+/// Opens the installed licences folder of the first selected target, or NOTICE.md online
+/// when the mod isn't installed yet.
+fn open_licenses() {
+    let dir = STATE.with(|cell| {
+        let Ok(st) = cell.try_borrow() else {
+            return None;
+        };
+        let st = st.as_ref()?;
+        collect_selected_targets(st)
+            .into_iter()
+            .map(|(_, p)| p)
+            .chain(st.targets.iter().map(|t| t.mods_dir.clone()))
+            .map(|p| p.join("LeonidaFPV").join("licenses"))
+            .find(|p| p.is_dir())
+    });
+    match dir {
+        Some(dir) => {
+            let verb = to_wide("open");
+            let path: Vec<u16> = dir.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+            unsafe {
+                ShellExecuteW(null_mut(), verb.as_ptr(), path.as_ptr(), null(), null(), SW_SHOW);
+            }
+        }
+        None => open_url(NOTICE_URL),
     }
 }
 
@@ -1701,11 +1760,30 @@ unsafe fn paint_window(hwnd: HWND) {
             DT_LEFT | DT_VCENTER | DT_SINGLELINE,
         );
 
+        let src_r = lay.footer_source();
+        let lic_r = lay.footer_licenses();
+        draw_text(
+            hdc,
+            "SOURCE CODE",
+            &src_r,
+            if st.hover == Some(HitId::SourceLink) { COL_CYAN } else { COL_TEXT },
+            st.f_val,
+            DT_RIGHT | DT_VCENTER | DT_SINGLELINE,
+        );
+        draw_text(
+            hdc,
+            "LICENSES",
+            &lic_r,
+            if st.hover == Some(HitId::LicensesLink) { COL_CYAN } else { COL_TEXT },
+            st.f_val,
+            DT_RIGHT | DT_VCENTER | DT_SINGLELINE,
+        );
+
         let foot_cy = (lay.panel_bot + lay.h) / 2;
         let foot_right = RECT {
             left: handle_r.right + 16,
             top: foot_cy - 12,
-            right: lay.w - lay.pad,
+            right: lic_r.left - 18,
             bottom: foot_cy + 12,
         };
         draw_text(
@@ -1912,6 +1990,8 @@ unsafe extern "system" fn wnd_proc(
                     HitId::IgIcon | HitId::SocialHandle => open_instagram(),
                     HitId::TikTokIcon => open_tiktok(),
                     HitId::YtIcon => open_youtube(),
+                    HitId::LicensesLink => open_licenses(),
+                    HitId::SourceLink => open_url(SOURCE_URL),
                     HitId::CloseBtn => {
                         DestroyWindow(hwnd);
                     }

@@ -68,6 +68,66 @@ fn main() {
 
     println!("cargo:rerun-if-env-changed=LEONIDA_PAYLOAD_DIR");
 
+    // Licence files, installed to <mods>\LeonidaFPV\licenses\. package.ps1 lays them out in
+    // dist\LeonidaFPV-v<version>\licenses (two levels above the payload's Larp\mods folder);
+    // a plain dev build uses the same files straight from the repo.
+    let packaged_licenses = payload_root
+        .as_ref()
+        .and_then(|p| p.parent().and_then(|p| p.parent()).map(|p| p.join("licenses")))
+        .filter(|p| p.is_dir());
+    let licenses: Vec<(String, PathBuf)> = if let Some(dir) = packaged_licenses {
+        let mut v: Vec<(String, PathBuf)> = fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().is_file())
+            .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()))
+            .collect();
+        v.sort();
+        v
+    } else {
+        [
+            ("NOTICE.txt", "NOTICE.md"),
+            ("GPL-3.0.txt", "LICENSE"),
+            ("libfpv-GPL-3.0.txt", "refs/libfpv/LICENSE"),
+            ("libfpv-MIT.txt", "refs/libfpv/LICENSE-MIT"),
+            ("zstd-BSD.txt", "refs/libfpv/third_party/zstd/LICENSE"),
+            ("Z-ROX-LICENSE.txt", "zrox/LICENSE"),
+            ("vicerpf-MIT.txt", "tools/zdr/LICENSE.vicerpf"),
+            ("vise-skate-MIT.txt", "tools/zdr/LICENSE.third-party"),
+            ("quad-CC0.md", "tools/quad/README.md"),
+            ("quad-dependencies.txt", "tools/quad/NOTICE.txt"),
+            ("DejaVu-LICENSE.txt", "mod/movie/DejaVu-LICENSE"),
+            ("Saira-OFL.txt", "mod/movie/Saira-OFL.txt"),
+            ("ChakraPetch-OFL.txt", "mod/movie/ChakraPetch-OFL.txt"),
+            ("OpenSans-OFL.txt", "mod/movie/OpenSans-OFL.txt"),
+            ("Betaflight-font.md", "mod/movie/BFONT-README.md"),
+        ]
+        .iter()
+        .map(|(name, rel)| (name.to_string(), repo_root.join(rel)))
+        .collect()
+    };
+    if !licenses.iter().any(|(n, _)| n == "Saira-OFL.txt") {
+        panic!("Saira-OFL.txt must ship with the installer: it embeds the Saira fonts");
+    }
+    let mut table = String::from("pub const LICENSE_FILES: &[PayloadFile] = &[\n");
+    for (i, (name, path)) in licenses.iter().enumerate() {
+        let abs = fs::canonicalize(path)
+            .unwrap_or_else(|e| panic!("Missing licence file {} ({}): {e}", name, path.display()));
+        println!("cargo:rerun-if-changed={}", abs.display());
+        let raw = fs::read(&abs).unwrap();
+        let mut encoder = DeflateEncoder::new(Vec::new(), Compression::best());
+        encoder.write_all(&raw).unwrap();
+        let out = out_dir.join(format!("license_{i}.deflate"));
+        fs::write(&out, encoder.finish().unwrap()).unwrap();
+        table.push_str(&format!(
+            "    PayloadFile {{ rel_path: {:?}, compressed: include_bytes!({:?}) }},\n",
+            format!("LeonidaFPV\\licenses\\{name}"),
+            out.display().to_string()
+        ));
+    }
+    table.push_str("];\n");
+    fs::write(out_dir.join("licenses.rs"), table).unwrap();
+
     // Embed Saira & Saira Condensed fonts from mod/movie/ so the installer matches the in-game menu.
     let font_dir = repo_root.join("mod").join("movie");
     let fonts = [
