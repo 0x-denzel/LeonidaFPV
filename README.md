@@ -42,24 +42,24 @@ Under the hood it runs a real Betaflight flight controller through `libfpv` and 
     <th width="50%">Antigravity A1 OSD, returning to home</th>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/gallery/freestyle-combos.jpg" alt="Night freestyle in LeonidaFPV with a x4 combo, trick list and score" width="100%"></td>
-    <td><img src="docs/screenshots/gallery/antigravity-a1-osd.jpg" alt="Antigravity A1 OSD over Vice City at sunset during Return to Home" width="100%"></td>
+    <td><img src="docs/screenshots/gallery/leonidafpv-gta-vi-fpv-drone-freestyle-trick-combos.jpg" alt="Night freestyle in LeonidaFPV with a x4 combo, trick list and score" width="100%"></td>
+    <td><img src="docs/screenshots/gallery/leonidafpv-gta-vi-fpv-drone-antigravity-a1-osd-return-to-home.jpg" alt="Antigravity A1 OSD over Vice City at sunset during Return to Home" width="100%"></td>
   </tr>
   <tr>
     <th>DJI Avata 2 OSD</th>
     <th>Goggles and radio on your character</th>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/gallery/dji-avata-2-osd.jpg" alt="DJI Avata 2 OSD with gimbal ladder and stick overlay above a highway junction" width="100%"></td>
-    <td><img src="docs/screenshots/gallery/pilot-gear.jpg" alt="Jason wearing FPV goggles and holding a radio beside a red car" width="100%"></td>
+    <td><img src="docs/screenshots/gallery/leonidafpv-gta-vi-fpv-drone-dji-avata-2-osd.jpg" alt="DJI Avata 2 OSD with gimbal ladder and stick overlay above a highway junction" width="100%"></td>
+    <td><img src="docs/screenshots/gallery/leonidafpv-gta-vi-fpv-drone-pilot-goggles-and-radio.jpg" alt="Jason wearing FPV goggles and holding a radio beside a red car" width="100%"></td>
   </tr>
   <tr>
     <th>Launch it from the in-game phone</th>
-    <th>OSD off for clean footage</th>
+    <th>Pick your drone in the in-game menu</th>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/gallery/phone-app.jpg" alt="LeonidaFPV app selected on the in-game phone" width="100%"></td>
-    <td><img src="docs/screenshots/gallery/clean-view.jpg" alt="Aerial FPV view of the port and bridges with the OSD off" width="100%"></td>
+    <td><img src="docs/screenshots/gallery/leonidafpv-gta-vi-fpv-drone-in-game-phone-app.jpg" alt="LeonidaFPV app selected on the in-game phone" width="100%"></td>
+    <td><img src="docs/screenshots/gallery/leonidafpv-gta-vi-fpv-drone-mod-menu-drone-selection.jpg" alt="LeonidaFPV in-game menu on the Drone tab with the Freestyler 5 inch quad and its specs" width="100%"></td>
   </tr>
 </table>
 
