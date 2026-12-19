@@ -4,13 +4,19 @@ All notable changes to LeonidaFPV are documented in this file.
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-19
+
 ### Added
 - `NOTICE.md` (modification notice, third-party licences, trademark line) and `BUILDING.md` (build from source with libfpv 1.8.0 and patches 0001–0019).
 - Setup.exe now installs the licence files to `mods\LeonidaFPV\licenses\` (removed on uninstall) and has LICENSES and SOURCE CODE links in its footer.
 - Chakra Petch OFL licence text (`mod/movie/ChakraPetch-OFL.txt`) for the fonts embedded in the OSD.
 - Optional code signing in `tools/package.ps1` (`LEONIDA_SIGNTOOL`, `LEONIDA_SIGN_CERT_SHA1`).
 
+### Fixed
+- **Darner runner game-exe detection (`loader/src/lib.rs`):** Fixed `LeonidaFPV.dll` exiting early with `no supported game file on the command line` on Darner when `darner.exe` launches without passing the game `.exe` as a CLI argument. The loader now falls back to `zrox_patch::find::find_local()`, matching any `.exe` beside the runner or in the working directory by PE header timestamp and full build signature regardless of filename.
+
 ### Changed
+- **Both `F-Keys` (`F2/F3/F1/R/F12`) and `Numbers` (`1/3/4/5/2`) now work simultaneously in the default preset (`mod/src/lib.rs`):** Kept `F-Keys` as the default preset while also activating top-row `3` (Flip / Save Spot), `4` (Outside / LOS View), and `5` (RTH) alongside the existing `1` (Fly / Park) and `2` (Mod Menu) fallbacks so Darner users can use `1`–`5` immediately without losing `F-Keys` on Vodka. Selecting `Numbers` or `Custom` in `RADIO → ADVANCED → Hotkeys` disables the F-key pairs.
 - The release README gives the source link and points to the licences.
 - libfpv's game home-page link now points to LeonidaFPV's repo.
 

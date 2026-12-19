@@ -60,8 +60,11 @@ const HOLD_MS: u64 = 1500;
 /// VK_F2: start and stop a flight. Larp has F5-F10 (F5 on-foot keys, F6 the mouse, F7 first
 /// person, F8 vehicle camera auto-center, F9 its panel, F10 its menu); F4 is the settings window.
 const FLY_KEY: i32 = 0x71;
-/// Quick keyboard shortcut when menu closed: top-row '1' also launches/parks FPV (Numpad '1' is left free).
+/// Quick keyboard shortcuts when menu closed (active alongside F-Keys in the default preset; Numpad left free).
 const ALT_FLY_KEY: i32 = 0x31;
+const ALT_FLIP_KEY: i32 = 0x33;
+const ALT_VIEW_KEY: i32 = 0x34;
+const ALT_RTH_KEY: i32 = 0x35;
 /// Holding F2 this long gives a fresh drone in front of the player; a shorter press parks the
 /// drone or flies on.
 const FRESH_HOLD_MS: u64 = 600;
@@ -267,7 +270,7 @@ fn option(i: usize) -> i32 {
 zrox::register!(register);
 
 fn register(module: &mut Mod) {
-    module.description("LeonidaFPV: fly an FPV drone with your radio (F2 flies or parks, hold F2 for a fresh drone, F3 flips it upright (hold F3 on foot to save a map spot), F1 outside view (hold for tracking LOS), F12/2 menu)");
+    module.description("LeonidaFPV: fly an FPV drone with your radio (F2/1 flies or parks, hold for a fresh drone, F3/3 flips upright or saves a spot, F1/4 outside/LOS view, R/5 RTH, F12/2 menu)");
     match module.setting_u64("bridge") {
         Some(at) => bridge::set(at),
         None => zrox::log!("leonidafpv: no bridge in the config; is fpvhost.dll next to LeonidaFPV.dll's folder?"),
@@ -347,7 +350,9 @@ fn register(module: &mut Mod) {
                 (m.hotkeys(), m.hotkey_is_default_fkeys(), m.is_typing(), m.blocks_controls(), rf)
             };
             let [hk_fly, hk_flip, hk_view, hk_rth, _hk_menu] = hotkeys;
-            let flip_down = !watching && focused && !menu_open && !menu_typing && zrox_rt::win32::async_key_down(hk_flip);
+            let flip_down = !watching && focused && !menu_open && !menu_typing
+                && (zrox_rt::win32::async_key_down(hk_flip)
+                    || (hk_preset_fkeys && zrox_rt::win32::async_key_down(ALT_FLIP_KEY)));
             if ((flip_down && !flip_was_down) || radio_flip) && flight().is_some() {
                 if let Ok(b) = bridge::get() {
                     if b.idle() {
@@ -365,7 +370,8 @@ fn register(module: &mut Mod) {
                 spots::toggle(game, was_paused);
             }
             flip_was_down = flip_down;
-            let view_down = zrox_rt::win32::async_key_down(hk_view);
+            let view_down = zrox_rt::win32::async_key_down(hk_view)
+                || (hk_preset_fkeys && zrox_rt::win32::async_key_down(ALT_VIEW_KEY));
             let allowed = !watching && focused && !menu_open && !menu_typing && !f1_settings && !was_paused && flight().is_some()
                 && !zrox_rt::win32::async_key_down(hk_fly) && !was_down;
             // Latch Ctrl while the View key is down so release order doesn't matter.
@@ -500,7 +506,8 @@ fn register(module: &mut Mod) {
             // SAFETY: home thread only, like FLIGHT.
             let menu_blocking = focused && !paused && menu_open;
             let rth_down = focused && !was_paused && !menu_blocking && !menu_typing && flight().is_some()
-                && zrox_rt::win32::async_key_down(hk_rth);
+                && (zrox_rt::win32::async_key_down(hk_rth)
+                    || (hk_preset_fkeys && zrox_rt::win32::async_key_down(ALT_RTH_KEY)));
             if rth_down && !rth_was_down {
                 if let Ok(b) = bridge::get() {
                     b.toggle_rth();

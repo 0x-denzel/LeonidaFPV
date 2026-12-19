@@ -68,15 +68,18 @@ You should end up with:
 
 Then start the game with Larp or Vodka as usual.
 
-CONTROLS
-  F2  tap: start flying; while flying, park the drone: it disarms and comes to rest (tap again
-      to fly on from there; F3 flips it upright if it lies upside down)
-      hold: a fresh drone on solid ground in front of your character. If the ground hasn't
-      loaded yet, wait a moment and try again.
-  F3  flip the drone upright (can also go on a radio switch: F4 > Radio > Set up game controls)
-      hold, when no drone is flying: save an FPV spot on the map (see FPV SPOTS)
-  F1  while flying: watch the drone from outside (the game's camera); F1 again for the
-      drone's camera
+CONTROLS (Both F-Keys and top-row 1-5 work simultaneously by default)
+  F2 or 1  tap: start flying; while flying, park the drone: it disarms and comes to rest
+           (tap again to fly on from there; F3 or 3 flips it upright if it lies upside down)
+           hold: a fresh drone on solid ground in front of your character. If the ground hasn't
+           loaded yet, wait a moment and try again.
+  F12 or 2 open or close the LeonidaFPV mod menu (pick Numbers-only for Darner or bind custom
+           keys under RADIO > ADVANCED > Hotkeys)
+  F3 or 3  flip the drone upright (can also go on a radio switch: RADIO > CONTROL)
+           hold, when no drone is flying: save an FPV spot on the map (see FPV SPOTS)
+  F1 or 4  while flying: watch the drone from outside (the game's camera); hold for tracking
+           LOS; tap again for the drone's camera
+  R or 5   return to home (RTH)
   F4  settings window: radio and controller setup, the quad, rates, OSD layout, Betaflight CLI
       and more (use the mouse; F4 or Esc closes it). LeonidaFPV's own settings (video look, OSD
       style, rate presets...) are buttons in its Fly tab.

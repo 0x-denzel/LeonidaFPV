@@ -11,9 +11,9 @@
 By **[DeraFPV](https://derafpv.com/leonidafpv/)** (Chidera Okonkwo)
 
 <p>
-  <a href="https://github.com/0x-denzel/LeonidaFPV/releases/tag/v1.1.0"><img src="https://img.shields.io/badge/Version-v1.1.0-ff3d8b?style=for-the-badge" alt="Version v1.1.0"></a>
+  <a href="https://github.com/0x-denzel/LeonidaFPV/releases/tag/v1.1.1"><img src="https://img.shields.io/badge/Version-v1.1.1-ff3d8b?style=for-the-badge" alt="Version v1.1.1"></a>
   <a href="https://github.com/0x-denzel/LeonidaFPV/releases"><img src="https://img.shields.io/github/downloads/0x-denzel/LeonidaFPV/total?style=for-the-badge&color=ff8a3d&label=Downloads" alt="GitHub Downloads"></a>
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/Changelog-v1.1.0-4fd1c5?style=for-the-badge" alt="Changelog"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/Changelog-v1.1.1-4fd1c5?style=for-the-badge" alt="Changelog"></a>
   <a href="https://derafpv.com/leonidafpv/"><img src="https://img.shields.io/badge/Website-derafpv.com-1c161e?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Official Website"></a>
   <a href="https://derafpv.com/blog/how-to-fly-fpv-drone-in-gta-vi-leonidafpv-mod/"><img src="https://img.shields.io/badge/Setup%20Guide-Read%20Post-ff8a3d?style=for-the-badge" alt="Setup Guide"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-4fd1c5?style=for-the-badge" alt="GPL-3.0 License"></a>
@@ -21,9 +21,9 @@ By **[DeraFPV](https://derafpv.com/leonidafpv/)** (Chidera Okonkwo)
 </p>
 
 <p>
-  <a href="https://github.com/0x-denzel/LeonidaFPV/releases/download/v1.1.0/LeonidaFPV-v1.1.0-Setup.exe"><img src="https://img.shields.io/badge/Download%20v1.1.0-Setup.exe%20(Recommended)-ff3d8b?style=for-the-badge&logo=windows&logoColor=white" alt="Download Setup.exe"></a>
+  <a href="https://github.com/0x-denzel/LeonidaFPV/releases/download/v1.1.1/LeonidaFPV-v1.1.1-Setup.exe"><img src="https://img.shields.io/badge/Download%20v1.1.1-Setup.exe%20(Recommended)-ff3d8b?style=for-the-badge&logo=windows&logoColor=white" alt="Download Setup.exe"></a>
   &nbsp;
-  <a href="https://github.com/0x-denzel/LeonidaFPV/releases/download/v1.1.0/LeonidaFPV-v1.1.0.zip"><img src="https://img.shields.io/badge/Download%20v1.1.0-Portable%20ZIP-1c161e?style=for-the-badge" alt="Download Portable ZIP"></a>
+  <a href="https://github.com/0x-denzel/LeonidaFPV/releases/download/v1.1.1/LeonidaFPV-v1.1.1.zip"><img src="https://img.shields.io/badge/Download%20v1.1.1-Portable%20ZIP-1c161e?style=for-the-badge" alt="Download Portable ZIP"></a>
 </p>
 
 </div>
@@ -65,9 +65,9 @@ Under the hood it runs a real Betaflight flight controller through `libfpv` and 
 
 ## Features
 
-| Category | What's Included in v1.1.0 |
+| Category | What's Included in v1.1.1 |
 | :--- | :--- |
-| **F12 Menu & Phone App** | Framed 5-tab Scaleform menu (`F12` or `2`) with **7 interface languages** (English, Español, Português BR, Français, Deutsch, Chinese, Japanese), mouse-wheel scrolling across tabs and Saved FPV Spots, direct `FLY -> Flight mode` toggle, and a circular Vice Sunset **LeonidaFPV** tile inside GTA VI's in-game smartphone. |
+| **F12 / `2` Menu & Phone App** | Framed 5-tab Scaleform menu (`F12` or `2`) with **7 interface languages** (English, Español, Português BR, Français, Deutsch, Chinese, Japanese), mouse-wheel scrolling across tabs and Saved FPV Spots, direct `FLY -> Flight mode` toggle, and a circular Vice Sunset **LeonidaFPV** tile inside GTA VI's in-game smartphone. |
 | **3D Radio Setup & Controls** | Liftoff-style guided 3D calibration for any USB-HID radio (**ExpressLRS**, **EdgeTX**, **DJI FPV Remote Controller 3**) or Xbox/PlayStation gamepad, Stick Mode 1–4 picker, `Hold 0.8s` arming safety, and plain-English switch binding (`Arm`, `Angle`, `Acro`, `Flip upright`, `Turtle`, `Reset`, `Beeper`, `RTH`, `Toggle OSD`, `Gimbal dial`). |
 | **5 OSDs & 4:3 Analog Feed** | Switch live between **Antigravity A1** (1:1 Vision Goggles HUD with FreeMotion/FPV horizon, circular radar & downward vision sensing), **DJI Avata 2** (53-tick gimbal ladder), **DJI O4**, **Betaflight** (`LEONIDAFPV`, single crosshair), and **Simple** HUD, or enable **Analog 4:3** RF video with navigable long-range static (`~50%` cap). |
 | **11 Airframes & Avata 2** | Custom 377 g **DJI Avata 2** 3D cinewhoop with animated props and `-85°` to `+75°` live gimbal dial control, alongside 5" freestyle/race quads, 65 mm / 75 mm whoops, and 7" cruisers with `0.22×` LiPo battery drain pacing. |
@@ -84,13 +84,13 @@ Under the hood it runs a real Betaflight flight controller through `libfpv` and 
 - **Controller:** A USB-HID FPV radio (ExpressLRS, EdgeTX, DJI RC 3), or an Xbox / PlayStation gamepad
 
 > [!TIP]
-> **Option 1 — Windows Installer (Recommended):** Close GTA VI and your runner, run [`LeonidaFPV-v1.1.0-Setup.exe`](https://github.com/0x-denzel/LeonidaFPV/releases/download/v1.1.0/LeonidaFPV-v1.1.0-Setup.exe), select your detected runner folder(s), and click **Install**. Existing `leonidafpv.ini`, `spots.txt`, `QuadCache`, and radio profiles are preserved automatically.
+> **Option 1 — Windows Installer (Recommended):** Close GTA VI and your runner, run [`LeonidaFPV-v1.1.1-Setup.exe`](https://github.com/0x-denzel/LeonidaFPV/releases/download/v1.1.1/LeonidaFPV-v1.1.1-Setup.exe), select your detected runner folder(s), and click **Install**. Existing `leonidafpv.ini`, `spots.txt`, `QuadCache`, and radio profiles are preserved automatically.
 
 <details>
 <summary><strong>Option 2 — Manual Portable ZIP Install</strong></summary>
 
 1. Close GTA VI and your runner.
-2. Download [`LeonidaFPV-v1.1.0.zip`](https://github.com/0x-denzel/LeonidaFPV/releases/download/v1.1.0/LeonidaFPV-v1.1.0.zip).
+2. Download [`LeonidaFPV-v1.1.1.zip`](https://github.com/0x-denzel/LeonidaFPV/releases/download/v1.1.1/LeonidaFPV-v1.1.1.zip).
 3. Extract `LeonidaFPV.dll` and the `LeonidaFPV/` folder into your runner's `mods/` directory (e.g., `Larp\mods\` or the `mods\` folder beside `vodka.exe`).
 4. Start the game as usual.
 
@@ -98,17 +98,20 @@ Under the hood it runs a real Betaflight flight controller through `libfpv` and 
 
 ## Quick Controls
 
-| Action | `F-Keys` (Default) | `Numbers` Preset | Gamepad / Radio |
+> [!TIP]
+> **Both key sets work at the same time by default:** On first launch, you can use either **`F-Keys`** or top-row **`1`–`5`** without changing any settings. If you're on **Darner** (where `F1`–`F3` and `F12` are used by the runner), just use **`1`–`5`**—or pick **`Numbers`** only in `F12 / 2 → RADIO → ADVANCED → Hotkeys`.
+
+| Action | `F-Keys` (Default) | `Numbers` (Also Active) | Gamepad / Radio |
 | :--- | :--- | :--- | :--- |
-| **Take off / Park / Fly on** | `F2` (hold `0.6s` fresh drone) | `1` (hold `0.6s` fresh) | Phone **LeonidaFPV** tile |
+| **Take off / Park / Fly on** | `F2` (hold `0.6s` fresh drone) | `1` (hold `0.6s` fresh drone) | Phone **LeonidaFPV** tile |
 | **Open / Close Mod Menu** | `F12` | `2` | `Start` / Menu button |
 | **Outside / LOS Camera** | `F1` (tap / hold `0.6s`) | `4` (tap / hold `0.6s`) | — |
-| **Flip Upright / Save Spot** | `F3` (hold on foot/map = spot) | `3` | Gamepad `B` / `○` |
+| **Flip Upright / Save Spot** | `F3` (hold on foot/map = spot) | `3` (hold on foot/map = spot) | Gamepad `B` / `○` |
 | **Return to Home (RTH)** | `R` | `5` | Bound radio switch |
 | **Turtle Mode / Arm** | `T` · Arm: `Space` | `T` · Arm: `Space` | `Y` / `△` / `AUX4` · Arm: `AUX1` (`Hold 0.8s`) |
 | **Clear Bound Control** | `Delete` or Right-click in `RADIO → CONTROL` | `Delete` or Right-click | — |
 
-> `F4` is left unbound to prevent VISE clashes (the legacy developer UI lives under `RADIO → ADVANCED → Legacy PID / CLI UI`). Switch presets or bind custom keys anytime in `F12 → RADIO → ADVANCED → Hotkeys`.
+> `F4` is left unbound to prevent VISE clashes (the legacy developer UI lives under `RADIO → ADVANCED → Legacy PID / CLI UI`). Switch to `Numbers`-only or bind custom keys anytime in `F12 / 2 → RADIO → ADVANCED → Hotkeys`.
 
 ## Guides & Tools
 

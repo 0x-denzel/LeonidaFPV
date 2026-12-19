@@ -36,7 +36,7 @@ dependencies = [
 
 [[package]]
 name = "leonida-fpv-installer"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "flate2",
  "windows-sys",

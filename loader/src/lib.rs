@@ -531,9 +531,16 @@ fn game_from_command_line() -> Option<PathBuf> {
     if !cur.is_empty() {
         args.push(cur);
     }
-    args.into_iter()
+    if let Some(found) = args
+        .into_iter()
         .skip(1)
         .map(PathBuf::from)
         .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) && p.is_absolute())
         .find(|p: &PathBuf| zrox_patch::find::validate_game(Path::new(p)).is_ok())
+    {
+        return Some(found);
+    }
+    // Darner launches without passing the game path on the command line; find_local()
+    // matches any .exe beside the runner or in cwd by PE timestamp + full build signature.
+    zrox_patch::find::find_local()
 }
