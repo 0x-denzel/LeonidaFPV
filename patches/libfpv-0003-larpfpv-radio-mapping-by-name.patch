@@ -1,5 +1,5 @@
 diff --git a/src/client/input/input.cpp b/src/client/input/input.cpp
-index 20cf3d2..48acbf2 100644
+index 797bc45d40a485d12fd832732b6ed32da45839b6..30498a3296ac221b980e62b97536ca60c8c2a19a 100644
 --- a/src/client/input/input.cpp
 +++ b/src/client/input/input.cpp
 @@ -487,6 +487,26 @@ void InputManager::mapKeyboard(float dt, bool radioDetected, float out[kChannelC
@@ -61,16 +61,16 @@ index 20cf3d2..48acbf2 100644
              if (m && !radio) {
                  radio = &d;
 diff --git a/tests/test_input.cpp b/tests/test_input.cpp
-index b07e1d9..d714c0e 100644
+index 575efe7e99ef9f4eb8aca87172dbb482a22c46fb..2eac0f451b2c627bf91f0fce8fcd9bd8250b335c 100644
 --- a/tests/test_input.cpp
 +++ b/tests/test_input.cpp
-@@ -81,6 +81,73 @@ int main() {
-         im.setPreferred("", "");
-         CHECK(im.preferredGuid().empty(), "back to automatic");
+@@ -123,6 +123,73 @@ int main() {
+         reread2.setDataDir(dir.string());
+         CHECK(reread2.getMapping(r.guid, back) && back.channels[kAux2].max == 1.0f, "unsaved edit not in the file");
      }
 +    {
 +        InputManager im;  // a radio that reconnected under a new GUID keeps its saved mapping
-+        im.setDataDir(dir.string());
++        im.setDataDir((dir / "byname").string());
 +        im.setBackend(std::make_unique<FakeBackend>(&devices));
 +        DeviceMapping m;
 +        m.guid = "old-radio-guid";
@@ -86,7 +86,7 @@ index b07e1d9..d714c0e 100644
 +
 +        devices[0].axes.assign(4, 0.0f);  // a different device of that name: AUX1's axis is missing
 +        InputManager fresh;
-+        fresh.setDataDir(dir.string());
++        fresh.setDataDir((dir / "byname").string());
 +        fresh.setBackend(std::make_unique<FakeBackend>(&devices));
 +        fresh.update(2.1, 0.01f, out, lost);
 +        st = fresh.status();
@@ -94,7 +94,7 @@ index b07e1d9..d714c0e 100644
 +    }
 +    {
 +        InputManager im;  // the chosen radio came back under a new GUID: its one same-name device flies
-+        im.setDataDir(dir.string());
++        im.setDataDir((dir / "byname").string());
 +        im.setBackend(std::make_unique<FakeBackend>(&devices));
 +        DeviceMapping m;
 +        m.guid = "old-radio-guid";
@@ -113,7 +113,7 @@ index b07e1d9..d714c0e 100644
 +        twin.guid = "twin-guid";
 +        devices = {radio, twin, pad};
 +        InputManager two;
-+        two.setDataDir(dir.string());
++        two.setDataDir((dir / "byname").string());
 +        two.setBackend(std::make_unique<FakeBackend>(&devices));
 +        two.update(3.1, 0.01f, out, lost);
 +        st = two.status();

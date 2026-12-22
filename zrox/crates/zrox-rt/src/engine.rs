@@ -2288,7 +2288,7 @@ fn read_scenes() -> Vec<AnimSceneInfo> {
 
 // --- Particle effects -----------------------------------------------------------------------------------
 
-/// The name hashes of every particle effect in the loaded effect lists, with the list's slot.
+/// The name hashes of every particle effect in the loaded effect lists, with the list's entry.
 pub fn particle_effects() -> Vec<(u16, u32)> {
     use g::ptfx_list as l;
     let mut out = Vec::new();
@@ -2302,8 +2302,8 @@ pub fn particle_effects() -> Vec<(u16, u32)> {
             if bits & (1 << (i % 64)) == 0 {
                 continue;
             }
-            let slot = rd::<u16>(game_addr(g::PTFX_LIST_SLOTS) + 2 * i);
-            let list = rd::<usize>(game_addr(g::PTFX_LISTS) + 8 * slot as usize);
+            // By entry, as the game's own lookup does; not by the entry's PTFX_LIST_SLOTS value.
+            let list = rd::<usize>(game_addr(g::PTFX_LISTS) + 8 * i);
             if !plausible(list) {
                 continue;
             }
@@ -2317,7 +2317,7 @@ pub fn particle_effects() -> Vec<(u16, u32)> {
                 continue;
             }
             for k in 0..n {
-                out.push((slot, rd::<u32>(hashes + 4 * k)));
+                out.push((i as u16, rd::<u32>(hashes + 4 * k)));
             }
         }
     }

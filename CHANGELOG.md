@@ -4,6 +4,46 @@ All notable changes to LeonidaFPV are documented in this file.
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-23
+
+### Added
+- **Camera flight mode:** a third choice beside Angle and Acro in `FLY → Flight mode`. The picture stays level, and the drone brakes and holds its position and height when the sticks are centred, on the same Betaflight and SimITL physics as the other modes. `Camera speed` picks Cine, Normal or Sport (about 5, 9 or 12 m/s). It always flies the DJI Mavic 3: your own drone is swapped for it, also in the air, and the FPV drone you picked last comes back after Camera mode. An FPV drone that comes back in the air holds its place until your throttle is about where it hovers, and the OSD tells you to raise or lower it. Picking the Mavic in `DRONE` turns Camera mode on, and picking another drone turns it off. Turn it on in the menu; the Angle / Acro switch on your radio or gamepad turns it off and flies that mode. Tilt the camera with `PgUp` / `PgDn`, the D-pad or the gimbal dial.
+- **DJI Mavic 3**, the drone Camera mode flies, with its own 3D model, weight, props and battery.
+- **Video recording:** `V`, the gamepad's Back button, `FLY → Record video` or a radio switch bound in `RADIO` saves the flight as an MP4 with the game's sound. The settings beside `FLY → Recording settings` are the OSD in the video, resolution (720p, 1080p, 1440p or the game's own), frame rate, bitrate and folder. The default is 1080p at 60 fps and 40 Mbps in `Videos\LeonidaFPV`. Turning the OSD off hides it on your screen too until the recording stops, and the `OSD` tab says so. Videos have normal colours, also when the game runs in HDR.
+    - Recording pauses with the game's pause menu, and the menu and its blur are left out of the video.
+    - A video survives the game being closed or crashing.
+    - On a PC with a second graphics chip, such as a laptop's built-in graphics, that chip encodes the video so the game keeps more of its frame rate.
+
+- **The game's drone races with your own drone:** sit in a race's drone and LeonidaFPV takes over with your quad, rates and radio, while the game keeps its gates, timer and results. A line on screen shows your time and the medal it still earns: bronze is the game's time to beat, silver 5% faster, gold 10% faster. `R` or your Return home switch goes back about 3 seconds along the line you flew and holds the drone there until you take off; holding `F2` goes back to the start. Tap `F2` to give the drone back to the game, or turn this off with `FLY → Fly drone races`. Wings can't fly races.
+- **LED lights:** the drone's LEDs light the ground and walls around it. `FLY → LED lights` picks Betaflight's own colours (default), one of seven colours, or Off.
+- **TBS Chupito and Mojito GT wings** on INAV 9.0.1 with JSBSim aerodynamics. `Flight mode` offers Acro, Manual, Loiter and Home, and `R` uses the wing's own return home, which circles the launch point and doesn't land. Arm at idle, then raise the throttle past 30% to launch.
+- **itsFPV ERA 5-inch** quads, with and without an Osmo Nano.
+- **Chase camera** on every drone: `Ctrl+F1`.
+- **Flight mode button:** one button bound to `Angle / Acro / Camera` in `RADIO` steps through the three modes, and the OSD shows the new mode for two seconds. A switch still picks Angle or Acro.
+- **Cap and glasses off under the goggles:** with `Pilot goggles` on, your character's cap and glasses come off for the flight and go back on afterwards.
+- **16 more tricks**, among them Knife Edge, Snap Roll, Barrel Roll, Immelmann, Orbit, Grind, Wall Tap and Perch.
+
+### Changed
+- The gamepad has its own buttons for Arm, Angle / Acro, Return home, Flip upright and Record video, separate from the radio's, and `RADIO` shows them by name. The menu has the gamepad to itself while it is open.
+- While a radio is connected, the gamepad does nothing to the drone, sticks or buttons. With Radio-only off, it can fly when no radio is connected. If you plug a radio in while the gamepad has the drone armed, the OSD asks you to disarm, and the radio takes over then or once you arm on it.
+- The gimbal dial and the menu tilt the camera smoothly. The further you turn the dial, the faster it goes, up to 20° a second. The `Gimbal step` setting is gone.
+- Five drones without a model of their own used to look the same, the game's white camera drone. Four now fly other drones from GTA VI, with spinning props, and `DRONE` shows them too: the game's tiny whoop for Fluid75 II, its ducted quad for both vtx-slayer-one, and its race drone for Nomade. SkyDart350 keeps the white one. The models are read from your own game files.
+- The turning drone pictures in `DRONE` have 2.5 times the resolution, and their memory is freed when the menu closes.
+- `boxer_hand_fit` replaces `boxer_wrist_fit` in `leonida_fpv.toml`.
+- libfpv 1.10.0 (was 1.8.0).
+- The pilot holds a Boxer radio in both hands: full size for Jason, 70% of that for Lucia, whose hands close too far for the full-size one.
+- A button can only be bound to one action. `RADIO` says which action already uses it, and you unbind it there first. A press and a hold on the same button still count as two.
+- Trick detection is stricter and takes the camera angle into account.
+- The DJI and Antigravity OSDs show the REC time only while a video is being recorded, and C, N or S for the camera mode's speed.
+
+### Fixed
+- A gamepad now flies the drone when the radio you set up is unplugged. Before, only the keyboard could, and the OSD said no controller was detected. `Radio-only` still blocks gamepads.
+- DualSense and DualShock 4 pads connected with Bluetooth can fly and be bound. Before, their sticks and buttons stayed frozen for the drone while the menu could still use them.
+- A DJI radio that Windows lists under a shorter name after reconnecting keeps its calibration.
+- `RADIO` shows short controller names, such as DualSense.
+- After a radio is unplugged, `RADIO` shows the gamepad instead of `HOST`, and buttons bind to the gamepad.
+- With a gamepad, the OSD says to press Cross (A) to arm instead of asking for an Arm switch.
+
 ## [1.1.1] - 2026-12-19
 
 ### Added

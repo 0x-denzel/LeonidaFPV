@@ -120,6 +120,8 @@ pub mod host {
     pub use zrox_rt::win32::*;
 }
 
+pub use runtime::skipped_calls;
+
 /// Writes a line to `zrox.log` (`format!` syntax).
 #[macro_export]
 macro_rules! log {

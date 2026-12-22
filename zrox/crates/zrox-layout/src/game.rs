@@ -1708,13 +1708,15 @@ pub const PTFX_OVERRIDES: u32 = 0x07BB_CCCC;
 site!(
     /// In the effect lookup callback: `lea r8, [rip+X]`, X = [`PTFX_LISTS`] - 8.
     PTFX_LISTS_READ, 0x0298_3BD6, [0x4c 0x8d 0x05 0x6b 0x84 0x23 0x05]);
-/// Loaded effect lists: `FxList* [slot]` at `PTFX_LISTS + 8 * slot`.
+/// Loaded effect lists: `FxList* [entry]` at `PTFX_LISTS + 8 * entry` (the walk passes its callback
+/// the entry, then the entry's [`PTFX_LIST_SLOTS`] value, which the lookup ignores).
 pub const PTFX_LISTS: u32 = 0x07BB_C050;
 site!(
     /// In the effect list walk: `mov rax, [rip+X]; andn rbx, rax, [rip+Y]`, X = [`PTFX_LISTS_DISABLED`],
     /// Y = [`PTFX_LISTS_USED`].
     PTFX_LISTS_MASK_READ, 0x055B_39D9, [0x48 0x8b 0x05 0x40 0x82 0x60 0x02 0xc4 0xe2 0xf8 0xf2 0x1d 0x17 0x82 0x60 0x02]);
-/// 256-bit masks of used and disabled list entries, and the `u16` slot of each entry.
+/// 256-bit masks of used and disabled list entries, and a `u16` value of each entry (not its index
+/// into [`PTFX_LISTS`]).
 pub const PTFX_LISTS_USED: u32 = 0x07BB_BC00;
 pub const PTFX_LISTS_DISABLED: u32 = 0x07BB_BC20;
 site!(

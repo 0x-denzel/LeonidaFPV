@@ -11,14 +11,23 @@ try {
     "#define ANALOG_VERSION `"$version`"" | Set-Content -Encoding Ascii "$outDir\analog_shader.h"
     & "$outDir\compile-analog.exe" | Add-Content -Encoding Ascii "$outDir\analog_shader.h"
     if ($LASTEXITCODE) {throw 'Shader compilation failed'}
-    g++ -std=c++17 -O2 -Wall -Wextra -static -shared analog.cpp "-I$outDir" -o "$outDir\analog.dll" -ldxgi -ldxguid -luuid
+    g++ -std=c++17 -O2 -Wall -Wextra -static -shared analog.cpp "-I$outDir" -o "$outDir\analog.dll" -ldxgi -ldxguid -luuid -lmfuuid -lole32
     if ($LASTEXITCODE) {throw 'Receiver build failed'}
     if ($Test) {
-        g++ -std=c++17 -O2 -Wall -Wextra -static analog_test.cpp "-I$outDir" -o "$outDir\analog-test.exe" -ld3d12 -ldxgi -ldxguid -luuid
+        g++ -std=c++17 -O2 -Wall -Wextra -static analog_test.cpp "-I$outDir" -o "$outDir\analog-test.exe" -ld3d12 -ldxgi -ldxguid -luuid -lmfuuid -lole32
         if ($LASTEXITCODE) {throw 'Test build failed'}
         & "$outDir\analog-test.exe"
         if ($LASTEXITCODE) {throw 'WARP test failed'}
         & "$outDir\analog-test.exe" hardware
         if ($LASTEXITCODE) {throw 'Hardware test failed'}
+        g++ -std=c++17 -O2 -Wall -Wextra -static recorder_test.cpp "-I$outDir" -o "$outDir\recorder-test.exe" -ld3d12 -ldxgi -ldxguid -luuid -lmfuuid -lmfplat -lmfreadwrite -lole32 -lwinmm
+        if ($LASTEXITCODE) {throw 'Recorder test build failed'}
+        Push-Location $outDir
+        try {
+            foreach ($run in 'hw sdr', 'same sdr', 'hw hdr', 'hw pause', 'hw kill', 'hw resize', 'hw short', 'hw slow', 'warp sdr') {
+                & .\recorder-test.exe ($run -split ' ')
+                if ($LASTEXITCODE) {throw "Recorder test failed: $run"}
+            }
+        } finally {Pop-Location}
     }
 } finally {Pop-Location}

@@ -1,12 +1,11 @@
 diff --git a/include/libfpv.h b/include/libfpv.h
-index eef8873..1c1353e 100644
+index 6e6ee2160258c1b995abd385d9de8d88918461da..e127bc73d9cbd30e07cfb3eb6a1483643d479a28 100644
 --- a/include/libfpv.h
 +++ b/include/libfpv.h
-@@ -793,6 +793,13 @@ typedef struct fpv_frame {
-     uint32_t camera_kind;
-     fpv_camera reserved;
-     fpv_ghost ghost;
-+
+@@ -808,6 +808,12 @@ typedef struct fpv_frame {
+     uint32_t osd_canvas_cols;
+     uint32_t osd_canvas_rows;
+     uint8_t osd_canvas[FPV_OSD_MAX_ROWS * FPV_OSD_MAX_COLS];
 +    /* LarpFPV: the preset's propellers, for drawing them in the camera view:
 +     * disc radius (host units), blade count, and nonzero for a ducted quad
 +     * (a whoop). */
@@ -17,10 +16,10 @@ index eef8873..1c1353e 100644
  
  typedef enum fpv_camera_kind {
 diff --git a/src/client/frame.cpp b/src/client/frame.cpp
-index e8b3ca4..4ec8aef 100644
+index 5f0dfed3550ac3a5e2d07cf7fc579c3e2b764656..5970da9ac6dc28f55c090da5689955625afcf230 100644
 --- a/src/client/frame.cpp
 +++ b/src/client/frame.cpp
-@@ -682,6 +682,9 @@ extern "C" FPV_API fpv_result fpv_drone_tick(fpv_drone *d, float frameDt, fpv_fr
+@@ -702,6 +702,9 @@ extern "C" FPV_API fpv_result fpv_drone_tick(fpv_drone *d, float frameDt, fpv_fr
          fov = std::min(std::atan(t) * 360.0f / kPi, 170.0f);
      }
      makeCamera(f.camera, camPos, camFwd, camUp, fov, p.camera.aspect, kFpvCameraNear);

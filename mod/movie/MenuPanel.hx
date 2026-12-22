@@ -251,6 +251,11 @@ class MenuPanel extends Sprite {
 	var heroKind:String = "five";
 	var droneStats:Array<Array<String>> = [];
 	var spotsFocused:Bool = false;
+	var recRows:Array<Array<String>> = [];
+	var recSel:Int = -1;
+	var tfRecLbl:Array<TextField> = [];
+	var tfRecVal:Array<TextField> = [];
+	var tfRecChips:Array<Array<TextField>> = [];
 	var spotItems:Array<Array<String>> = [];
 	var spotEditIdx:Int = -1;
 	var spotEditBuf:String = "";
@@ -367,6 +372,20 @@ class MenuPanel extends Sprite {
 		dirtyAnim = true;
 	}
 
+	/** Lets go of the drone picture: the mod frees it shortly after (hero_tex.rs tick). */
+	public function onClose() {
+		if (loadedHeroUrl == "") return;
+		loadedHeroUrl = "";
+		heroImgUrl = "";
+		heroWrap.visible = false;
+		heroLoader.mask = null;
+		if (heroLoader.parent == heroWrap) heroWrap.removeChild(heroLoader);
+		try { heroLoader.unload(); } catch (_:Dynamic) {}
+		heroLoader = new Loader();
+		heroWrap.addChildAt(heroLoader, 0);
+		heroLoader.mask = heroMask;
+	}
+
 	public function tickAnim() {
 		if (!visible) return;
 		if (!aboutOpen && tabIdx == 1) {
@@ -374,8 +393,8 @@ class MenuPanel extends Sprite {
 			if (heroPhase >= 24.0) heroPhase -= 24.0;
 			if (!dirtyAnim && loadedHeroUrl != "") {
 				var idx = Std.int(heroPhase) % 24;
-				heroLoader.x = -(idx % 6) * 200.0;
-				heroLoader.y = -Std.int(idx / 6) * 140.0;
+				heroLoader.x = -(idx % 6) * 500.0;
+				heroLoader.y = -Std.int(idx / 6) * 350.0;
 				heroWrap.y = heroBaseY - 178 + Math.sin(heroPhase * 0.52) * 3.0;
 				return;
 			}
@@ -470,7 +489,7 @@ class MenuPanel extends Sprite {
 		heroWrap.addChild(heroLoader);
 		heroMask = new Shape();
 		heroMask.graphics.beginFill(0xFFFFFF, 1.0);
-		heroMask.graphics.drawRect(0, 0, 200, 140);
+		heroMask.graphics.drawRect(0, 0, 500, 350);
 		heroMask.graphics.endFill();
 		heroWrap.addChild(heroMask);
 		heroLoader.mask = heroMask;
@@ -480,7 +499,7 @@ class MenuPanel extends Sprite {
 		tfBrand = mkTf(stageRoot, fHeadBold, 74, COL_WHITE, TextFormatAlign.LEFT);
 		tfBrand.text = "LEONIDAFPV";
 		tfBadge = mkTf(stageRoot, fHeadSemi, 20, COL_WHITE, TextFormatAlign.CENTER);
-		tfBadge.text = "DRONE MOD V1.1";
+		tfBadge.text = "DRONE MOD V1.2";
 		tfSubBadge = mkTf(stageRoot, fHeadSemi, 20, COL_WHITE, TextFormatAlign.LEFT, 0.85);
 		tfSubBadge.text = "FPV SETTINGS";
 		tfAboutBtn = mkTf(stageRoot, fHeadSemi, 22, COL_WHITE, TextFormatAlign.CENTER);
@@ -507,7 +526,7 @@ class MenuPanel extends Sprite {
 		tfCaption.multiline = true;
 
 		tfFootLeft = mkTf(stageRoot, fHeadMed, 22, COL_WHITE, TextFormatAlign.LEFT, 0.75);
-		tfFootLeft.text = "LEONIDAFPV // V1.1";
+		tfFootLeft.text = "LEONIDAFPV // V1.2";
 
 		for (i in 0...4) {
 			tfHintGlyphs.push(mkTf(stageRoot, fHeadSemi, 20, COL_WHITE, TextFormatAlign.CENTER));
@@ -588,6 +607,13 @@ class MenuPanel extends Sprite {
 		for (i in 0...6) {
 			tfSpotName.push(mkTf(stageRoot, fHeadSemi, 24, COL_WHITE, TextFormatAlign.LEFT));
 			tfSpotSub.push(mkTf(stageRoot, fHeadMed, 16, COL_WHITE, TextFormatAlign.LEFT, 0.58));
+		}
+		for (i in 0...7) {
+			tfRecLbl.push(mkTf(stageRoot, fHeadSemi, 28, COL_WHITE, TextFormatAlign.LEFT));
+			tfRecVal.push(mkTf(stageRoot, fHeadSemi, 26, COL_WHITE, TextFormatAlign.RIGHT));
+			var chips:Array<TextField> = [];
+			for (j in 0...4) chips.push(mkTf(stageRoot, fHeadSemi, 22, COL_WHITE, TextFormatAlign.CENTER));
+			tfRecChips.push(chips);
 		}
 		tfAboutTitle = mkTf(stageRoot, fHeadBold, 26, COL_WHITE, TextFormatAlign.LEFT);
 		tfAboutBody = mkTf(stageRoot, fBody, 17, COL_WHITE, TextFormatAlign.LEFT, 0.85);
@@ -708,6 +734,8 @@ class MenuPanel extends Sprite {
 			osdTricksUrl = h.length > 41 ? safeStr(h[41]) : "";
 			ctrlView.setRadioImgUrl(radioImgUrl);
 			spotsFocused = false;
+			recRows = [];
+			recSel = -1;
 			spotItems = [];
 			spotEditIdx = -1;
 			spotEditBuf = "";
@@ -739,6 +767,10 @@ class MenuPanel extends Sprite {
 				var p = lines[i].split("\t");
 				if (p.length >= 3 && p[0] == "ROW") {
 					rowData.push([safeStr(p[1]), safeStr(p[2]), p.length > 3 ? safeStr(p[3]) : ""]);
+				} else if (p.length >= 2 && p[0] == "REC") {
+					recSel = safeInt(p[1], -1);
+				} else if (p.length >= 4 && p[0] == "RECROW") {
+					if (recRows.length < 7) recRows.push([safeStr(p[1]), safeStr(p[2]), safeStr(p[3])]);
 				} else if (p.length >= 2 && p[0] == "SPOTS") {
 					spotsFocused = p[1] == "1";
 					if (p.length > 2 && p[2] != "") {
@@ -910,6 +942,82 @@ class MenuPanel extends Sprite {
 		tfSpotSaveBtn.visible = false;
 		tfSpotEmpty.visible = false;
 		for (i in 0...6) { tfSpotName[i].visible = false; tfSpotSub[i].visible = false; }
+		for (i in 0...7) {
+			tfRecLbl[i].visible = false;
+			tfRecVal[i].visible = false;
+			for (c in tfRecChips[i]) c.visible = false;
+		}
+	}
+
+	// Drawn like the rows of the left list (drawLeftRows); menu.rs has their place in REC_TOP.
+	function drawRecording(g:Graphics, px:Float, top:Float, pw:Float) {
+		fmt(tfRightTitle, fHeadBold, 42, COL_WHITE, TextFormatAlign.LEFT);
+		tfRightTitle.visible = true; tfRightTitle.text = "RECORDING";
+		tfRightTitle.x = px; tfRightTitle.y = top; tfRightTitle.width = pw;
+		tfRightTitle.height = tfRightTitle.textHeight + 10;
+		var rh = 50.0;
+		for (i in 0...recRows.length) {
+			var ry = top + 64.0 + i * 56.0;
+			var kind = recRows[i][0];
+			var val = recRows[i][2];
+			var focused = i == recSel;
+			if (focused) gradFill(g, COL_PINK, COL_ORANGE, 1.0, 1.0, px, ry, pw, rh);
+			else g.beginFill(COL_ROW, 0.72);
+			g.drawRoundRect(px, ry, pw, rh, 9, 9);
+			g.endFill();
+
+			var end = px + pw - 22.0;
+			if (kind == "tog") {
+				var on = val == "1";
+				var sw = 58.0; var sh = 32.0;
+				end -= sw;
+				var sy = ry + (rh - sh) * 0.5;
+				g.beginFill(focused ? (on ? COL_WHITE : 0x000000) : (on ? COL_TEAL : COL_WHITE), focused && !on ? 0.22 : (on ? 1.0 : 0.18));
+				g.drawRoundRect(end, sy, sw, sh, 32, 32);
+				g.endFill();
+				g.beginFill(focused && on ? COL_PINK : COL_WHITE, 1.0);
+				g.drawCircle(end + (on ? sw - 16 : 16), sy + 16, 12);
+				g.endFill();
+			} else if (kind == "seg") {
+				var sp = val.split("|");
+				var active = safeInt(sp[0], 0);
+				var opts = sp.length > 1 ? safeStr(sp[1]).split(",") : [];
+				var j = opts.length - 1;
+				while (j >= 0 && j < 4) {
+					var tf = tfRecChips[i][j];
+					var isOn = j == active;
+					tf.visible = true;
+					tf.text = up(safeStr(opts[j]));
+					fmt(tf, fHeadSemi, 22, isOn ? 0x1A1220 : COL_WHITE, TextFormatAlign.CENTER, isOn || focused ? 1.0 : 0.7);
+					var cw = Math.max(44.0, tf.textWidth + 28.0);
+					end -= cw;
+					g.beginFill(isOn || !focused ? COL_WHITE : 0x000000, isOn ? 1.0 : (focused ? 0.18 : 0.08));
+					g.drawRoundRect(end, ry + 8, cw, 34, 6, 6);
+					g.endFill();
+					tf.x = end; tf.width = cw;
+					centerTf(tf, ry + 8, 34);
+					end -= 6;
+					j--;
+				}
+			} else {
+				var tf = tfRecVal[i];
+				drawChevron(g, px + pw - 28.0, ry + rh * 0.5, 1, COL_WHITE, focused ? 1.0 : 0.62);
+				tf.visible = true;
+				tf.text = up(val);
+				tf.width = pw * 0.62;
+				fitText(tf, fHeadSemi, 26, 16, COL_WHITE, TextFormatAlign.RIGHT, focused ? 1.0 : 0.62);
+				var vw = Math.min(pw * 0.62, tf.textWidth + 10.0);
+				end -= 12.0 + vw;
+				tf.x = end; tf.width = vw;
+				centerTf(tf, ry, rh);
+			}
+			var ltf = tfRecLbl[i];
+			ltf.visible = true;
+			ltf.text = up(recRows[i][1]);
+			ltf.x = px + 22; ltf.width = Math.max(120.0, end - px - 38.0);
+			fitText(ltf, fHeadSemi, 28, 20, COL_WHITE, TextFormatAlign.LEFT);
+			centerTf(ltf, ry, rh);
+		}
 	}
 
 	function drawChevron(g:Graphics, cx:Float, cy:Float, dir:Int, col:Int, a:Float) {
@@ -1836,7 +1944,7 @@ class MenuPanel extends Sprite {
 			tfRightTitle.x = px; tfRightTitle.y = top; tfRightTitle.width = pw - 190; tfRightTitle.height = tfRightTitle.textHeight + 10;
 
 			fmt(tfRadMeta[0], fHeadSemi, 20, COL_CYAN, TextFormatAlign.RIGHT);
-			tfRadMeta[0].visible = true; tfRadMeta[0].text = "V1.1 · DERAFPV";
+			tfRadMeta[0].visible = true; tfRadMeta[0].text = "V1.2 · DERAFPV";
 			tfRadMeta[0].x = px + pw - 190; tfRadMeta[0].y = top + 12; tfRadMeta[0].width = 190; tfRadMeta[0].height = tfRadMeta[0].textHeight + 8;
 
 			fmt(tfRightSub, fHeadMed, 22, COL_WHITE, TextFormatAlign.LEFT, 0.65);
@@ -1910,7 +2018,7 @@ class MenuPanel extends Sprite {
 			g.endFill();
 			var mPairs = [
 				["CREATOR", "DERAFPV"],
-				["VERSION", "V1.1"],
+				["VERSION", "V1.2"],
 				["LANGUAGE", up(LANG_NAMES[langIdx])],
 			];
 			for (i in 0...3) {
@@ -1955,6 +2063,8 @@ class MenuPanel extends Sprite {
 					try { aboutSocLoader.load(new URLRequest(aboutSocUrl)); } catch (_:Dynamic) {}
 				}
 			}
+		} else if (tabIdx == 0 && recRows.length > 0) {
+			drawRecording(g, px, top, pw);
 		} else if (tabIdx == 0 && spotsFocused) {
 			// SAVED FPV SPOTS MANAGER
 			fmt(tfRightTitle, fHeadBold, 42, COL_WHITE, TextFormatAlign.LEFT);
@@ -3211,10 +3321,10 @@ class MenuPanel extends Sprite {
 		}
 		if (loadedHeroUrl != "") {
 			var idx = Std.int(heroPhase) % 24;
-			heroLoader.x = -(idx % 6) * 200.0;
-			heroLoader.y = -Std.int(idx / 6) * 140.0;
-			heroWrap.scaleX = 2.48;
-			heroWrap.scaleY = 2.48;
+			heroLoader.x = -(idx % 6) * 500.0;
+			heroLoader.y = -Std.int(idx / 6) * 350.0;
+			heroWrap.scaleX = 0.992;
+			heroWrap.scaleY = 0.992;
 			heroWrap.x = cx - 248;
 			heroWrap.y = baseCy - 178 + Math.sin(heroPhase * 0.52) * 3.0;
 			heroWrap.visible = true;

@@ -24,7 +24,8 @@ fn main() {
         .ok()
         .map(PathBuf::from)
         .filter(|p| p.exists())
-        .or_else(|| dist_mods.exists().then_some(dist_mods));
+        // a dist folder from before the wings lacks files this version installs
+        .or_else(|| dist_mods.join("LeonidaFPV/wing/chupito.dll").exists().then_some(dist_mods));
 
     let files: [(&str, &str, PathBuf); 6] = if let Some(ref dir) = payload_root {
         [
@@ -101,6 +102,11 @@ fn main() {
             ("ChakraPetch-OFL.txt", "mod/movie/ChakraPetch-OFL.txt"),
             ("OpenSans-OFL.txt", "mod/movie/OpenSans-OFL.txt"),
             ("Betaflight-font.md", "mod/movie/BFONT-README.md"),
+            ("INAV-LICENSE.txt", "build/wing/build/wing/licenses/INAV-LICENSE.txt"),
+            ("INAV-AUTHORS.txt", "build/wing/build/wing/licenses/INAV-AUTHORS.txt"),
+            ("JSBSim-LGPL-2.1.txt", "build/wing/build/wing/licenses/JSBSim-LGPL-2.1.txt"),
+            ("JSBSim-Expat.txt", "build/wing/build/wing/licenses/JSBSim-Expat.txt"),
+            ("JSBSim-GeographicLib.txt", "build/wing/build/wing/licenses/JSBSim-GeographicLib.txt"),
         ]
         .iter()
         .map(|(name, rel)| (name.to_string(), repo_root.join(rel)))
@@ -122,6 +128,27 @@ fn main() {
         table.push_str(&format!(
             "    PayloadFile {{ rel_path: {:?}, compressed: include_bytes!({:?}) }},\n",
             format!("LeonidaFPV\\licenses\\{name}"),
+            out.display().to_string()
+        ));
+    }
+    table.push_str("];\n");
+
+    // The INAV wings: each has its own flight controller DLL and airframe file.
+    let wing_dir = payload_root
+        .as_ref()
+        .map_or_else(|| repo_root.join("build/wing/build/wing"), |p| p.join("LeonidaFPV").join("wing"));
+    table.push_str("pub const WING_FILES: &[PayloadFile] = &[\n");
+    for name in ["chupito.dll", "chupito.xml", "mojito.dll", "mojito.xml"] {
+        let abs = fs::canonicalize(wing_dir.join(name))
+            .unwrap_or_else(|e| panic!("Missing wing file {name}: {e}. Run fpvhost\\wing\\build.ps1 first."));
+        println!("cargo:rerun-if-changed={}", abs.display());
+        let mut encoder = DeflateEncoder::new(Vec::new(), Compression::best());
+        encoder.write_all(&fs::read(&abs).unwrap()).unwrap();
+        let out = out_dir.join(format!("{name}.deflate"));
+        fs::write(&out, encoder.finish().unwrap()).unwrap();
+        table.push_str(&format!(
+            "    PayloadFile {{ rel_path: {:?}, compressed: include_bytes!({:?}) }},\n",
+            format!("LeonidaFPV\\wing\\{name}"),
             out.display().to_string()
         ));
     }

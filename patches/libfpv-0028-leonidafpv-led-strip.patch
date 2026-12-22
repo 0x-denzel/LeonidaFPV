@@ -1,0 +1,299 @@
+diff --git a/cmake/SimITLCore.cmake b/cmake/SimITLCore.cmake
+index 3c9a9ef..9729443 100644
+--- a/cmake/SimITLCore.cmake
++++ b/cmake/SimITLCore.cmake
+@@ -110,14 +110,14 @@ set(BF_MAIN_SOURCES
+   common/maths.c common/streambuf.c common/crc.c common/filter.c
+   common/sensor_alignment.c common/bitarray.c common/printf.c
+   common/printf_serial.c common/time.c common/typeconversion.c
+-  common/encoding.c common/vector.c common/gps_conversion.c
++  common/encoding.c common/vector.c common/gps_conversion.c common/colorconversion.c
+   config/config.c config/feature.c config/config_streamer.c
+   config/config_eeprom.c config/simplified_tuning.c
+   drivers/accgyro/accgyro_virtual.c drivers/accgyro/gyro_sync.c
+   drivers/barometer/barometer_virtual.c drivers/timer_common.c
+   drivers/motor.c drivers/bus.c drivers/dshot.c drivers/serial.c
+   drivers/buf_writer.c drivers/stack_check.c drivers/io.c drivers/display.c
+-  drivers/light_led.c drivers/rx/rx_pwm.c drivers/pinio.c drivers/resource.c
++  drivers/light_led.c drivers/light_ws2811strip.c drivers/rx/rx_pwm.c drivers/pinio.c drivers/resource.c
+   drivers/bus_i2c_busdev.c drivers/bus_i2c_soft.c drivers/vtx_common.c
+   drivers/vtx_table.c drivers/pwm_output.c
+   fc/init.c
+@@ -135,7 +135,7 @@ set(BF_MAIN_SOURCES
+   flight/rpm_filter.c drivers/dshot_command.c
+   flight/gps_rescue_multirotor.c flight/autopilot_multirotor.c
+   io/beeper.c io/statusindicator.c io/rcdevice_cam.c io/rcdevice.c io/gps.c
+-  io/displayport_msp.c io/serial_resource.c io/gps_virtual.c
++  io/displayport_msp.c io/serial_resource.c io/gps_virtual.c io/ledstrip.c
+   cms/cms.c cms/cms_menu_blackbox.c cms/cms_menu_failsafe.c
+   cms/cms_menu_firmware.c cms/cms_menu_gps_rescue_multirotor.c
+   cms/cms_menu_imu.c cms/cms_menu_ledstrip.c cms/cms_menu_main.c
+@@ -168,6 +168,7 @@ list(FILTER BFEXT_SOURCES EXCLUDE REGEX "string_light\\.c$")
+ list(FILTER BFEXT_SOURCES EXCLUDE REGEX "blackbox_io_fake\\.c$")
+ list(APPEND BFEXT_SOURCES
+   "${PROJECT_SOURCE_DIR}/src/server/core/bf_compat.c"
++  "${PROJECT_SOURCE_DIR}/src/server/core/bf_ledstrip.c"
+   "${PROJECT_SOURCE_DIR}/src/server/core/blackbox_io.c"
+   "${BFEXT_DIR}/src/main/drivers/pwm_output_fake.c"
+   "${BFEXT_DIR}/src/main/drivers/sound_beeper.c"
+diff --git a/include/libfpv.h b/include/libfpv.h
+index 3ef2186..5467dc1 100644
+--- a/include/libfpv.h
++++ b/include/libfpv.h
+@@ -588,6 +588,7 @@ typedef struct fpv_impact {
+ #define FPV_IMPACT_CARGO (-2)
+ 
+ #define FPV_MAX_IMPACTS 16
++#define FPV_MAX_LEDS 32 /* Betaflight's LED_STRIP_MAX_LENGTH */
+ #define FPV_OSD_ROWS 16
+ #define FPV_OSD_COLS 30
+ /* The biggest OSD canvas (fpv_frame.osd_canvas): HD systems' 53 x 20 and
+@@ -829,6 +830,15 @@ typedef struct fpv_frame {
+     /* FPV_DRONE_CHUPITO only. Actual left and right elevon travel [-1,1],
+      * trailing edge up positive. Zero on the ground and in older recordings. */
+     float elevons[2];
++    /* LeonidaFPV: the flight controller's LED strip (Betaflight's LED_STRIP
++     * feature, set up in the Configurator or with the `led` CLI command):
++     * led_count LEDs in strip order, each with the colour Betaflight shows
++     * now and its cell on Betaflight's 16 x 16 LED grid. Seen from above, x
++     * runs 0..15 left to right and y 0..15 front to back. led_count is 0 when
++     * the feature is off or no LED is configured. The host draws the lights. */
++    uint32_t led_count;
++    uint8_t led_rgb[FPV_MAX_LEDS][3];
++    uint8_t led_grid[FPV_MAX_LEDS][2]; /* x, y */
+ } fpv_frame;
+ 
+ typedef enum fpv_camera_kind {
+diff --git a/patches/simitl/0035-leonidafpv-led-strip.patch b/patches/simitl/0035-leonidafpv-led-strip.patch
+new file mode 100644
+index 0000000..bf1c655
+--- /dev/null
++++ b/patches/simitl/0035-leonidafpv-led-strip.patch
+@@ -0,0 +1,13 @@
++diff --git a/extern/betaflightext/src/main/target/simITL/target.h b/extern/betaflightext/src/main/target/simITL/target.h
++--- a/extern/betaflightext/src/main/target/simITL/target.h
+++++ b/extern/betaflightext/src/main/target/simITL/target.h
++@@ -161,7 +161,8 @@
++ #undef USE_SERIALRX_SUMD
++ #undef USE_SERIALRX_SUMH
++ #undef USE_SERIALRX_XBUS
++-#undef USE_LED_STRIP
+++#define USE_LED_STRIP  // libfpv captures the strip: src/server/core/bf_ledstrip.c
+++#define USE_LED_STRIP_STATUS_MODE
++ //#undef USE_PWM_OUTPUT
++ #undef USE_TELEMETRY_FRSKY_HUB
++ #undef USE_TELEMETRY_HOTT
+diff --git a/src/client/frame.cpp b/src/client/frame.cpp
+index 28fe370..c1fe0a8 100644
+--- a/src/client/frame.cpp
++++ b/src/client/frame.cpp
+@@ -908,6 +908,12 @@ extern "C" FPV_API fpv_result fpv_drone_tick(fpv_drone *d, float frameDt, fpv_fr
+     }
+ 
+     f.osd_revision = cur.osdRevision;
++    f.led_count = (uint32_t)std::min(cur.ledCount, (int)FPV_MAX_LEDS);
++    for (uint32_t i = 0; i < f.led_count; i++) {
++        memcpy(f.led_rgb[i], &cur.ledRgb[i * 3], 3);
++        f.led_grid[i][0] = cur.ledXy[i] >> 4;
++        f.led_grid[i][1] = cur.ledXy[i] & 15;
++    }
+ #if defined(LIBFPV_KAMIKAZE)
+     {
+         uint8_t canvas[FPV_OSD_MAX_ROWS * FPV_OSD_MAX_COLS];
+diff --git a/src/server/core/bf_bridge.h b/src/server/core/bf_bridge.h
+index 884c918..fd4a829 100644
+--- a/src/server/core/bf_bridge.h
++++ b/src/server/core/bf_bridge.h
+@@ -108,6 +108,11 @@ int bfb_gps_running(void);
+  * does not have that way yet (features apply at boot), or changes the motor
+  * protocol family or bidirectional DShot (the motor driver starts at boot). */
+ int bfb_features_pending(void);
++/* The LED strip's last frame (bf_ledstrip.c): for each configured LED, in
++ * strip order, its colour (3 bytes RGB) and its position on Betaflight's
++ * 16 x 16 LED grid (x << 4 | y). Returns the LED count, 0 when the LED_STRIP
++ * feature is off. */
++int bfb_led_strip(uint8_t *rgb, uint8_t *xy, int max);
+ /* Betaflight's debug[] values, as `debug_mode` sets them (the blackbox's
+  * debug fields). */
+ #define BFB_DEBUG_VALUE_COUNT 8
+diff --git a/src/server/core/bf_ledstrip.c b/src/server/core/bf_ledstrip.c
+new file mode 100644
+index 0000000..ee5b005
+--- /dev/null
++++ b/src/server/core/bf_ledstrip.c
+@@ -0,0 +1,82 @@
++/*
++ * libfpv - the WS2811 LED strip of the simulated flight controller.
++ *
++ * Betaflight's LED strip code (io/ledstrip.c, drivers/light_ws2811strip.c)
++ * runs unchanged: its colours, warnings, larson scanner, rainbow and so on
++ * come out here instead of going to a timer and DMA, and the host reads the
++ * last whole frame with bfb_led_strip(). Compiled with the Betaflight sources;
++ * simulation thread only.
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++#include <stdbool.h>
++#include <stdint.h>
++#include <string.h>
++
++#include "platform.h"
++
++#include "bf_bridge.h"
++
++#if defined(USE_LED_STRIP)
++
++#include "common/color.h"
++#include "config/feature.h"
++#include "drivers/io.h"
++#include "drivers/light_ws2811strip.h"
++#include "io/ledstrip.h"
++
++extern volatile bool ws2811LedDataTransferInProgress;
++
++static rgbColor24bpp_t pending[WS2811_LED_STRIP_LENGTH];  // the frame being written
++static rgbColor24bpp_t shown[WS2811_LED_STRIP_LENGTH];    // the last whole frame
++
++void ws2811LedStripInit(ioTag_t ioTag, ledStripFormatRGB_e ledFormat)
++{
++    UNUSED(ioTag);  // no pin: the strip is captured, not driven
++    UNUSED(ledFormat);
++}
++
++bool ws2811LedStripHardwareInit(void)
++{
++    return true;
++}
++
++void ws2811LedStripUpdateTransferBuffer(const rgbColor24bpp_t *color, unsigned ledIndex)
++{
++    if (ledIndex < WS2811_LED_STRIP_LENGTH) pending[ledIndex] = *color;
++}
++
++void ws2811LedStripStartTransfer(void)
++{
++    memcpy(shown, pending, sizeof(shown));
++    ws2811LedDataTransferInProgress = false;  // a real strip is done in about a millisecond
++}
++
++int bfb_led_strip(uint8_t *rgb, uint8_t *xy, int max)
++{
++    if (!featureIsEnabled(FEATURE_LED_STRIP)) return 0;
++    int n = 0;
++#if defined(USE_LED_STRIP_STATUS_MODE)
++    // The configured LEDs, in strip order: Betaflight keeps them contiguous.
++    for (int i = 0; i < LED_STRIP_MAX_LENGTH && n < max; i++) {
++        const ledConfig_t *c = &ledStripStatusModeConfig()->ledConfigs[i];
++        if (!*c) break;
++        memcpy(&rgb[n * 3], shown[i].raw, 3);
++        xy[n] = (uint8_t)(ledGetX(c) << 4 | ledGetY(c));
++        n++;
++    }
++#endif
++    return n;
++}
++
++#else
++
++int bfb_led_strip(uint8_t *rgb, uint8_t *xy, int max)
++{
++    (void)rgb;
++    (void)xy;
++    (void)max;
++    return 0;
++}
++
++#endif
+diff --git a/src/server/sim/flight.cpp b/src/server/sim/flight.cpp
+index ec24775..3caa7ca 100644
+--- a/src/server/sim/flight.cpp
++++ b/src/server/sim/flight.cpp
+@@ -1376,6 +1376,7 @@ void Flight::step(float dt, const float channels[kChannelCount], bool radioLost,
+     m_snap.modeHorizon = (modes & 2u) != 0;  // HORIZON_MODE
+     m_snap.turtle = m_input.motorsReversed != 0;
+     m_snap.osdDisabled = bfb_osd_disabled() != 0;
++    m_snap.ledCount = bfb_led_strip(m_snap.ledRgb.data(), m_snap.ledXy.data(), FlightSnapshot::kMaxLeds);
+     m_snap.onGround = m_active && m_lastGroundContact >= 0 && m_simTime - m_lastGroundContact < 0.05;
+     m_snap.crashed = m_active && (anyBurned || anyBroken);
+     {
+diff --git a/src/shared/simapi/state.h b/src/shared/simapi/state.h
+index e4fd8d7..7aca0a2 100644
+--- a/src/shared/simapi/state.h
++++ b/src/shared/simapi/state.h
+@@ -64,6 +64,11 @@ struct FlightSnapshot {
+     std::array<uint8_t, FPV_OSD_MAX_ROWS * FPV_OSD_MAX_COLS> osd{};
+     uint8_t osdCols = FPV_OSD_COLS, osdRows = FPV_OSD_ROWS;
+     uint32_t osdRevision = 0;
++    // LED strip in strip order: colour (RGB) and Betaflight grid cell (x << 4 | y).
++    static constexpr int kMaxLeds = 32;
++    std::array<uint8_t, kMaxLeds * 3> ledRgb{};
++    std::array<uint8_t, kMaxLeds> ledXy{};
++    int ledCount = 0;
+     std::array<float, kChannelCount> channels{};
+     // Counts the jumps (portal passes, teleports): no interpolation across one.
+     uint32_t teleports = 0;
+diff --git a/tests/test_input.cpp b/tests/test_input.cpp
+index efff0ef..2149196 100644
+--- a/tests/test_input.cpp
++++ b/tests/test_input.cpp
+@@ -39,7 +39,7 @@ int main() {
+     namespace fs = std::filesystem;
+     fs::path dir = fs::temp_directory_path() / "libfpv-input-test";
+     fs::remove_all(dir);
+-    fs::create_directories(dir);
++    fs::create_directories(dir / "byname");  // "byname": saved there by one manager, read by the next
+ 
+     RawDevice radio, pad;
+     radio.guid = "radio-guid";
+diff --git a/tests/test_main.cpp b/tests/test_main.cpp
+index c2749b6..aba22e9 100644
+--- a/tests/test_main.cpp
++++ b/tests/test_main.cpp
+@@ -575,6 +575,30 @@ void testRaycastGroundTwoSidedAtSpawn() {
+     }
+ }
+ 
++// The LED strip Betaflight drives reaches the frame: colours and grid cells.
++void testLedStrip() {
++    char *o = nullptr;
++    // colour 2 is red, 10 is blue (Betaflight's default palette)
++    CHECK(fpv_cli_exec("feature LED_STRIP\nled 0 1,2::C:2\nled 1 14,13::C:10\nsave\n", &o) == FPV_OK, "LEDs: %s",
++          o ? o : fpv_last_error());
++    fpv_free(o);
++    Session s;
++    float p[3] = {0, 0, 0};
++    s.spawn(p);
++    s.run(5.0f);  // past the reboot after the save, which turns the strip on
++    CHECK(s.f.led_count == 2, "2 LEDs, got %u", s.f.led_count);
++    if (s.f.led_count == 2) {
++        const uint8_t *a = s.f.led_rgb[0], *b = s.f.led_rgb[1];
++        CHECK(s.f.led_grid[0][0] == 1 && s.f.led_grid[0][1] == 2 && s.f.led_grid[1][0] == 14 &&
++                  s.f.led_grid[1][1] == 13, "grid cells");
++        CHECK(a[0] > 100 && a[1] < 60 && a[2] < 60, "LED 0 red: %d %d %d", a[0], a[1], a[2]);
++        CHECK(b[2] > 100 && b[0] < 60, "LED 1 blue: %d %d %d", b[0], b[1], b[2]);
++    }
++    s.destroy();
++    CHECK(fpv_cli_exec("led 0 0,0::C:0\nled 1 0,0::C:0\nfeature -LED_STRIP\nsave\n", &o) == FPV_OK, "LEDs off");
++    fpv_free(o);
++}
++
+ void testArmDisarm() {
+     Host h(fpv_coords_preset(FPV_COORDS_Y_UP_RIGHT_HANDED, 1));
+     loadWorld(makeLevel(h, 100, 0));
+@@ -3904,7 +3928,7 @@ void testGpsElementsAfterReboot() {
+                                      "set osd_gps_sats_pos = 2145\nfeature -TELEMETRY\n", &rep) == FPV_OK,
+           "diff import: %s", fpv_last_error());
+     fpv_free(rep);
+-    s.run(2.0f);
++    s.run(4.0f);  // it turns LED_STRIP off again: a reboot, with its boot logo
+     CHECK(sats(s.f), "GPS satellites shown after a diff import");
+     s.destroy();
+ }
+@@ -6407,6 +6431,7 @@ int main(int argc, char **argv) {
+         {"osd_profiles", testOsdProfiles},
+         {"osd_audio_overlay", testOsdAudioOverlay},
+         {"osd_hd_canvas", testOsdHdCanvas},
++        {"led_strip", testLedStrip},
+         {"boot_logo_on_spawn", testBootLogoOnSpawn},
+         {"osd_refresh", testOsdRefresh},
+         {"sim_options", testSimOptions},

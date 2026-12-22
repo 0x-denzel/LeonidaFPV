@@ -25,7 +25,10 @@ pub struct A1OsdInput<'a> {
     pub rc_needs_setup: bool,
     pub radio_only: bool,
     pub arm_bound: bool,
+    pub gamepad: bool,
+    pub pad_holds: bool,
     pub arm_toast: Option<bool>,
+    pub mode_toast: Option<&'static str>,
     pub gimbal_toast: Option<i32>,
     pub rth_state: u32,
 }
@@ -82,10 +85,12 @@ pub fn a1_text_with_hotkeys(inp: A1OsdInput<'_>, hotkeys: [&str; 5]) -> (String,
     let flags = t.flags;
     let is_angle = (flags & FLAG_MODE_ANGLE) != 0;
     let is_horizon = (flags & FLAG_MODE_HORIZON) != 0;
-    let is_fpv = !is_angle && !is_horizon;
+    let is_fpv = !is_angle && !is_horizon && t.camera_mode.is_none();
 
     let control_mode = if is_fpv { "fpv" } else { "freemotion" };
-    let flight_mode = if is_fpv {
+    let flight_mode = if let Some(speed) = t.camera_mode {
+        ["C", "N", "S"][speed.min(2) as usize]
+    } else if is_fpv {
         "S"
     } else if is_horizon {
         "C"
@@ -221,12 +226,7 @@ pub fn a1_text_with_hotkeys(inp: A1OsdInput<'_>, hotkeys: [&str; 5]) -> (String,
         "ok"
     };
 
-    let rec_str = if flags & FLAG_ARMED != 0 {
-        let secs = t.armed_seconds.max(0.0) as u32;
-        format!("{:02}:{:02}", secs / 60, secs % 60)
-    } else {
-        String::new()
-    };
+    let rec_str = t.rec_seconds.map_or_else(String::new, |s| format!("{:02}:{:02}", s / 60, s % 60));
 
     let used_min = (t.armed_seconds.max(0.0) as u32) / 60;
     let sto_ac = fmt_storage_time(119u32.saturating_sub(used_min).max(1));
@@ -345,6 +345,10 @@ pub fn a1_text_with_hotkeys(inp: A1OsdInput<'_>, hotkeys: [&str; 5]) -> (String,
                 info_text = String::from("Landing - Move sticks to take over");
             }
         }
+    } else if inp.pad_holds {
+        status_state = "warn";
+        status_text = String::from("RADIO CONNECTED");
+        caution_text = String::from(crate::dji::PAD_HOLDS);
     } else if flags & FLAG_TURTLE != 0 {
         status_state = "warn";
         status_text = String::from("TURTLE MODE");
@@ -368,11 +372,7 @@ pub fn a1_text_with_hotkeys(inp: A1OsdInput<'_>, hotkeys: [&str; 5]) -> (String,
     } else if !armed {
         status_state = "ok";
         status_text = String::from("READY TO TAKE OFF");
-        info_text = if inp.arm_bound {
-            format!("Ready: Press Arm button to take off ({} > RADIO > CONTROL)", hotkeys[4])
-        } else {
-            format!("Bind Arm switch in {} > RADIO > CONTROL to take off", hotkeys[4])
-        };
+        info_text = crate::dji::arm_hint(inp.arm_bound, inp.gamepad, hotkeys[4]);
     }
 
     let (toast_kind, toast_text) = if let Some(is_armed) = inp.arm_toast {
@@ -381,6 +381,8 @@ pub fn a1_text_with_hotkeys(inp: A1OsdInput<'_>, hotkeys: [&str; 5]) -> (String,
         } else {
             ("disarmed", String::from("DISARMED"))
         }
+    } else if let Some(mode) = inp.mode_toast {
+        ("neutral", String::from(mode))
     } else if let Some(g_deg) = inp.gimbal_toast {
         ("neutral", format!("{g_deg}°"))
     } else {

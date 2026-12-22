@@ -14,14 +14,29 @@ Find .fpvrec flights and .bbl logs under recordings\leonida-fpv in your libfpv
 profile. Open .bbl files in Betaflight Blackbox Explorer. Recent flights
 share a 200 MB limit by default. Use Keep to save a flight outside that limit.
 
+CAMERA MODE
+  F12 > FLY > Flight mode > Camera flies a DJI Mavic 3. Let go of the sticks and it brakes and
+  holds its place, and the picture stays level. "Camera speed" picks Cine, Normal or Sport.
+  Your own drone comes back when you pick Angle or Acro, also in the air: it holds its place
+  until your throttle is about where it hovers, and the OSD says whether to raise or lower it.
+  Tilt the camera with Page Up / Page Down, the D-pad or your gimbal dial.
+
+VIDEO
+  V (or Back on the gamepad) starts and stops an MP4 with the game's sound. Videos go to
+  Videos\LeonidaFPV. F12 > FLY > Recording settings has the OSD in the video, resolution,
+  frame rate, bitrate and folder.
+
+CHASE CAMERA
+  Ctrl+F1 follows behind the drone. Press it again for the drone's camera.
+
 QUADS AND VIEWS
 Choose DJI Avata 2, Freestyler 5", 270 Supra, PropEater, Air65 II Freestyle or Meteor75 Pro
 in F4 for a game-rendered quad with animated props. Hold F1 to track it
 from the pilot's viewpoint.
 Release to keep tracking and tap F1 to return to FPV.
 
-Land and disarm before switching between Air65 II, Meteor75 Pro and DJI Avata 2 in F4.
-All three should stay on the same surface when you switch back and forth.
+You can switch quads in the air: the new one holds its place until you take over with the
+throttle. Land before switching to or from a wing.
 
 FPV reflections are on by default for these quads where the glass supports
 them. To turn them off, set fpv_reflections = false in
@@ -63,6 +78,7 @@ You should end up with:
   Larp\mods\LeonidaFPV\analog.dll
   Larp\mods\LeonidaFPV\fpvhost.dll
   Larp\mods\LeonidaFPV\libfpv.dll
+  Larp\mods\LeonidaFPV\wing\   (chupito and mojito, a .dll and an .xml each)
   Larp\mods\LeonidaFPV\mods\leonida_fpv.dll
   Larp\mods\LeonidaFPV\mods\leonida_fpv.toml   (settings for how people react to the drone, and the game's sound)
 
@@ -107,7 +123,7 @@ CONTROLS (Both F-Keys and top-row 1-5 work simultaneously by default)
     Left stick      throttle (up from the centre) and yaw
     Right stick     pitch and roll
     A / Cross       arm / disarm
-    X / Square      flight mode: Angle (self-levelling, default) / Acro
+    X / Square      flight mode: Angle (self-levelling, default), Acro, Camera
     B / Circle      flip the drone upright
     Y / Triangle    turtle mode on / off
 
@@ -119,9 +135,10 @@ RADIO AND GAMEPAD
   "Ignored (radio only)" by default: once a radio has been connected since the game started,
   the drone listens only to the radio, and the gamepad's sticks and buttons do nothing to it.
   If the radio drops out mid-flight, the drone failsafes and the gamepad does not take over.
-  With no radio connected, the gamepad flies as before. Pick "Flies if no radio is set up"
-  (or radio_only_flying=0 under [settings] in Larp\mods\LeonidaFPV\leonidafpv.ini) for the old
-  behaviour.
+  With no radio connected, the gamepad flies as before. Turn Radio-only off (or set
+  radio_only_flying=0 under [settings] in Larp\mods\LeonidaFPV\leonidafpv.ini) and the gamepad
+  can also fly once the radio is unplugged. While a radio is connected, the gamepad does nothing
+  to the drone.
 
 FPV SPOTS
   Good places to fly, as named markers on the game's map with the drone race icon. They show
@@ -131,6 +148,23 @@ FPV SPOTS
   Larp\mods\LeonidaFPV\spots.txt, one per line (x y z name); edits there show within a few
   seconds. The spots aren't listed in the map legend; pick Drone Races there to hide most
   other markers and see your spots easily. spots = false in leonida_fpv.toml hides them.
+
+DRONE RACES
+  Sit in the drone of one of the game's races and LeonidaFPV flies it with your quad and radio.
+  The game keeps its own gates, timer and results. The line on screen shows your time and the
+  medal it still earns: bronze is the game's time to beat, silver 5% faster, gold 10% faster.
+  R or 5 goes back about 3 seconds along your line; hold F2 or 1 for the start. Tap F2 or 1 to
+  give the drone back to the game. To always fly the game's own drone, turn off "Fly drone
+  races" in the FLY tab of the mod menu. Wings can't fly races.
+
+LED LIGHTS
+  The drone's LEDs light the world around it. "LED lights" in the FLY tab picks the colors set
+  up in Betaflight, one color, or Off.
+
+WINGS
+  TBS Chupito and TBS Mojito GT fly on INAV. Arm at idle, then raise the throttle past 30% to
+  launch. Flight mode offers Acro, Manual, Loiter and Home. R circles the launch point; it
+  doesn't land and can't see buildings.
 
 WIND
   Wind simulation starts off on new installs and upgrades from v0.11.0 or

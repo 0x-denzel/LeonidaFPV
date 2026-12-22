@@ -1,0 +1,89 @@
+diff --git a/src/server/sim/flight.cpp b/src/server/sim/flight.cpp
+index 3caa7ca..4de54c1 100644
+--- a/src/server/sim/flight.cpp
++++ b/src/server/sim/flight.cpp
+@@ -282,6 +282,13 @@ void Flight::despawn() {
+     teleport({0, 0, 0}, Quat{});
+ }
+ 
++void Flight::level() {
++    Vec3 f = rotate(m_rot, {0, 0, 1});
++    if (f.x * f.x + f.z * f.z < 1e-4f) f = rotate(m_rot, {0, 1, 0});  // nose straight up or down
++    m_rot = axisAngle({0, 1, 0}, std::atan2(f.x, f.z));
++    m_angVel = {};
++}
++
+ void Flight::movePos(Vec3 d) {
+     d += m_posCarry;
+     Vec3 next = m_pos + d;
+diff --git a/src/server/sim/flight.h b/src/server/sim/flight.h
+index 97b9195..e9510ca 100644
+--- a/src/server/sim/flight.h
++++ b/src/server/sim/flight.h
+@@ -72,6 +72,7 @@ public:
+     void resetFlightTime();
+     void applyPreset(const DronePreset &preset);
+     const DronePreset &preset() const { return m_preset; }
++    void level();  // upright on its heading, no spin; keeps its place and speed
+ 
+     // One simulation step of dt seconds with Betaflight channel values
+     // (AETR + AUX1..6, -1..1). `radioLost` puts Betaflight into failsafe.
+diff --git a/src/server/sim/sim_server.cpp b/src/server/sim/sim_server.cpp
+index c655e7f..e1419d5 100644
+--- a/src/server/sim/sim_server.cpp
++++ b/src/server/sim/sim_server.cpp
+@@ -587,8 +587,33 @@ void SimServer::setDefaultDiff(const std::string &diff) {
+     m_runner.call([&] { m_cfg.defaultDiff = diff; });
+ }
+ 
++// LeonidaFPV: a quad switched while it flies stays armed. Its new flight
++// controller boots with the drone held where it is (Flight::step's
++// controllerWarmup); it is levelled and armed again, throttle low, before the
++// simulation goes on. The caller flies it from there.
++void SimServer::rearmInPlace() {
++    const float dt = 1.0f / std::max(200.0f, m_cfg.simRateHz);
++    float ch[kChannelCount];
++    setIdleChannels(ch);
++    if (!m_flight.snapshot().onGround) m_flight.level();
++    // Betaflight takes an arm switch only once it has seen it off
++    for (int i = 0; i * dt < 0.1f; i++) m_flight.step(dt, ch, false, true);
++    ch[kAux1] = 1.0f;
++    int steps = 0;
++    while (!bfb_is_armed() && steps * dt < 2.0f) {
++        m_flight.step(dt, ch, false, true);
++        steps++;
++    }
++    if (bfb_is_armed()) FPV_LOGI("switched in flight: armed again after %.2f s", steps * dt);
++    else FPV_LOGW("switched in flight: Betaflight did not arm (flags 0x%x)", (unsigned)bfb_arming_disable_flags());
++}
++
+ void SimServer::selectPreset(const DronePreset &p) {
+     m_runner.call([&] {
++        const bool flying = m_flight.active() && bfb_is_armed() && !bfb_crash_flip_active() &&
++                            !m_flight.preset().isWing() && !p.isWing();
++        const bool logo = m_bootLogoOnSpawn;
++        if (flying) m_bootLogoOnSpawn = false;  // not over the pilot's picture
+         activateEepromFor(p);
+         // the same quad with another camera
+         if (syncVideoSystem(p)) {
+@@ -596,6 +621,8 @@ void SimServer::selectPreset(const DronePreset &p) {
+             warmUpBetaflight();
+         }
+         m_flight.applyPreset(p);
++        m_bootLogoOnSpawn = logo;
++        if (flying && !bfb_is_armed()) rearmInPlace();
+     });
+ }
+ 
+diff --git a/src/server/sim/sim_server.h b/src/server/sim/sim_server.h
+index 20522b5..2ae0882 100644
+--- a/src/server/sim/sim_server.h
++++ b/src/server/sim/sim_server.h
+@@ -111,6 +111,7 @@ private:
+     void exportDiffIfStale();
+     bool exportStaleDiffs();  // true: switched EEPROMs, Betaflight must reboot
+     void warmUpBetaflight();
++    void rearmInPlace();
+     std::string cliRun(const std::string &script);  // the output; simulation thread
+ 
+     ChannelSource &m_input;

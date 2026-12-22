@@ -8,7 +8,7 @@ use core::sync::atomic::{AtomicI32, AtomicI64, Ordering};
 use zrox::{Error, Result, Vec3};
 
 const MAGIC: u32 = 0x5650_4C46;
-const VERSION: u32 = 20;
+const VERSION: u32 = 23;
 pub const MAX_SIGNAL_LINES: usize = 320;
 pub const SIGNAL_BYTES: usize = 5;
 pub const MAX_OPTIONS: usize = 20;
@@ -205,6 +205,71 @@ pub struct Bridge {
     hazard_seq: AtomicI32,
     track_seq: AtomicI32,
     track: Track,
+    // Bridge v21
+    camera_mode: u32,
+    camera_speed: u32,
+    /// mod -> host: the camera tilt key held, -1 down, 1 up.
+    tilt_input: i32,
+    rec_state: u32,
+    rec_seconds: u32,
+    rec_available: u32,
+    rec_aux_kind: i32,
+    rec_aux_index: i32,
+    rec_aux_flags: u32,
+    rec_message: [u8; 68],
+    // Bridge v22
+    /// Belly touches on walls and ceilings: a count << 2, with the last one's kind (1 wall, 2 ceiling).
+    tap: u32,
+    /// 0 when it is not a wing, else 1 Acro, 2 Manual, 3 Loiter, 4 Return home.
+    wing_mode: u32,
+    /// The LED colour chosen: 0 off, 1 Betaflight's, then one colour (LED_NAMES).
+    led_color: u32,
+    led_count: u32,
+    led_at: [[f32; 3]; 4],
+    led_rgb: [u32; 4],
+    /// Mod to host: 1 the player sits in the race's drone, 2 libfpv flies it.
+    race_in: u32,
+    race_state: i32,
+    race_route: i32,
+    race_time_ms: i32,
+    race_target_ms: i32,
+    race_pad: u32,
+    race_takeover: u32,
+    race_image: u64,
+    // Bridge v23
+    /// 0: the OSD is hidden while a video records.
+    rec_osd: u32,
+    rec_spare: u32,
+    /// 0: the game's own.
+    rec_height: u32,
+    rec_fps: u32,
+    rec_mbps: u32,
+    /// 2: the folder window is open.
+    rec_ready: u32,
+    rec_folder: [u8; 232],
+}
+
+pub const LED_NAMES: [&str; 9] = ["Off", "Betaflight", "Pink", "Cyan", "Blue", "Orange", "Green", "Red", "Purple"];
+
+pub const REC_ON: u32 = 1;
+pub const REC_SAVING: u32 = 2;
+pub const REC_FAILED: u32 = 3;
+
+/// What host command 32 sets.
+#[derive(Clone, Copy)]
+pub enum RecSet {
+    Osd,
+    Height,
+    Fps,
+    Mbps,
+}
+
+pub struct RecSettings {
+    pub osd: bool,
+    pub height: u32,
+    pub fps: u32,
+    pub mbps: u32,
+    pub folder: alloc::string::String,
 }
 
 #[derive(Clone, Default)]
@@ -217,6 +282,12 @@ pub struct RawRadio {
     pub deadzone: f32,
     pub radio_only: bool,
     pub airmode: bool,
+    /// The gamepad flies, not a radio: these are its buttons.
+    pub pad: bool,
+    /// A radio is connected, but the gamepad has the drone armed and keeps it until it disarms.
+    pub pad_holds: bool,
+    /// After a swap in the air: 1 raise the throttle to take over, 2 lower it, 0 nothing held.
+    pub swap_hold: usize,
     pub wheel_seq: i16,
     pub stick_axes: [i32; 4],
     pub aux_kind: [i32; 6],
@@ -262,6 +333,10 @@ pub struct DjiTelemetry {
     pub position: [f32; 3],
     pub velocity: [f32; 3],
     pub rotation: [f32; 4],
+    /// Camera mode's speed while it is on: 0 Cine, 1 Normal, 2 Sport.
+    pub camera_mode: Option<u32>,
+    /// The length of the video being recorded.
+    pub rec_seconds: Option<u32>,
 }
 
 /// One coherent snapshot for the recorded aircraft. No member participates
@@ -331,13 +406,33 @@ pub struct Props {
     pub axes: [f32; 9],
     pub center: [f32; 3],
     /// Per motor: hub x, y, z and rpm (+ turns from right toward forward).
+    /// On wings, the pusher occupies 0..4 and elements 4 and 5 are
+    /// actual left and right servo travel, from -1 (down) to +1 (up).
     pub hubs: [f32; 16],
     pub broken: u32,
 }
 
 impl Props {
+    /// v16 extension. Bit 31 marks a wing, bit 30 selects the GT, bit 29 disables LEDs. Bits 0..3
+    /// keep their original damaged-prop meaning.
+    pub fn wing(&self) -> bool {
+        self.broken & (1 << 31) != 0
+    }
+
+    pub fn mojito(&self) -> bool {
+        self.wing() && self.broken & (1 << 30) != 0
+    }
+
+    pub fn leds_off(&self) -> bool {
+        self.wing() && self.broken & (1 << 29) != 0
+    }
+
+    fn matches_count(&self, count: u32) -> bool {
+        if self.wing() { count == 1 } else { count == 4 }
+    }
+
     pub fn five_inch_or_larger(&self) -> bool {
-        !self.ducted && self.radius.is_finite() && self.radius >= 0.060
+        !self.wing() && !self.ducted && self.radius.is_finite() && self.radius >= 0.060
     }
 
     /// Live prop radius in metres. Includes 5.1-inch racers and excludes ducted whoops.
@@ -442,7 +537,14 @@ const _: () = {
     assert!(core::mem::offset_of!(Bridge, hazard_seq) == 9668);
     assert!(core::mem::offset_of!(Bridge, track) == 9676);
     assert!(core::mem::size_of::<Track>() == 200);
-    assert!(core::mem::size_of::<Bridge>() == 9880);
+    assert!(core::mem::offset_of!(Bridge, camera_mode) == 9876);
+    assert!(core::mem::offset_of!(Bridge, rec_message) == 9912);
+    assert!(core::mem::offset_of!(Bridge, tap) == 9980);
+    assert!(core::mem::offset_of!(Bridge, led_color) == 9988);
+    assert!(core::mem::offset_of!(Bridge, race_in) == 10060);
+    assert!(core::mem::offset_of!(Bridge, race_image) == 10088);
+    assert!(core::mem::offset_of!(Bridge, rec_osd) == 10096);
+    assert!(core::mem::size_of::<Bridge>() == 10352);
 };
 
 static mut BRIDGE: usize = 0;
@@ -784,7 +886,7 @@ impl Bridge {
             if self.props_seq.load(Ordering::Acquire) != s1 {
                 continue;
             }
-            return if count == 4 { Some(p) } else { None };
+            return p.matches_count(count).then_some(p);
         }
         None
     }
@@ -836,6 +938,8 @@ impl Bridge {
                 position: read_volatile(addr_of!(self.position)),
                 velocity: read_volatile(addr_of!(self.velocity)),
                 rotation: read_volatile(addr_of!(self.rotation)),
+                camera_mode: self.camera_mode(),
+                rec_seconds: (self.rec_state() == REC_ON).then(|| read_volatile(addr_of!(self.rec_seconds))),
             }
         }
     }
@@ -845,7 +949,8 @@ impl Bridge {
             let dev = read_volatile(addr_of!(self.rc_device));
             (
                 read_volatile(addr_of!(self.rc_source)),
-                read_volatile(addr_of!(self.rc_needs_setup)) != 0,
+                // A gamepad (source 2) needs no calibration, whatever radio was set up before.
+                read_volatile(addr_of!(self.rc_needs_setup)) != 0 && read_volatile(addr_of!(self.rc_source)) != 2,
                 read_volatile(addr_of!(self.rc_axes)),
                 read_volatile(addr_of!(self.rc_buttons)),
                 text(&dev),
@@ -951,6 +1056,9 @@ impl Bridge {
                 deadzone: read_volatile(addr_of!(self.stick_deadzone)),
                 radio_only: (ro & 1) != 0,
                 airmode: (ro & 2) != 0,
+                pad: (ro & 4) != 0,
+                pad_holds: (ro & 8) != 0,
+                swap_hold: ((ro >> 4) & 3) as usize,
                 wheel_seq: (ro >> 16) as u16 as i16,
                 stick_axes: read_volatile(addr_of!(self.stick_axes)),
                 aux_kind: read_volatile(addr_of!(self.aux_kind)),
@@ -988,6 +1096,19 @@ impl Bridge {
         unsafe { read_volatile(addr_of!(self.impact_count)) }
     }
 
+    pub fn tap(&self) -> u32 {
+        unsafe { read_volatile(addr_of!(self.tap)) }
+    }
+
+    pub fn throttle_stick(&self) -> f32 {
+        unsafe { read_volatile(addr_of!(self.rc_axes))[2] }
+    }
+
+    /// The camera's live tilt on the frame, degrees.
+    pub fn uptilt(&self) -> f32 {
+        unsafe { read_volatile(addr_of!(self.gimbal_live_deg)) }
+    }
+
     pub fn rth_state(&self) -> u32 {
         unsafe { read_volatile(addr_of!(self.rth_state)) }
     }
@@ -1004,6 +1125,155 @@ impl Bridge {
 
     pub fn toggle_rth(&self) {
         self.send_host_cmd(19);
+    }
+
+    /// Camera mode's speed (0 Cine, 1 Normal, 2 Sport) while it is on.
+    pub fn camera_mode(&self) -> Option<u32> {
+        unsafe { (read_volatile(addr_of!(self.camera_mode)) != 0).then(|| read_volatile(addr_of!(self.camera_speed)).min(2)) }
+    }
+
+    /// On an INAV wing: 0 Acro, 1 Manual, 2 Loiter, 3 Return home.
+    pub fn wing_mode(&self) -> Option<i32> {
+        match unsafe { read_volatile(addr_of!(self.wing_mode)) } {
+            n @ 1..=4 => Some(n as i32 - 1),
+            _ => None,
+        }
+    }
+
+    /// How many of the lights to draw, where on the drone and in what colour.
+    pub fn led_lights(&self) -> (usize, [[f32; 3]; 4], [u32; 4]) {
+        unsafe {
+            (
+                read_volatile(addr_of!(self.led_count)).min(4) as usize,
+                read_volatile(addr_of!(self.led_at)),
+                read_volatile(addr_of!(self.led_rgb)),
+            )
+        }
+    }
+
+    pub fn led_color(&self) -> usize {
+        (unsafe { read_volatile(addr_of!(self.led_color)) } as usize).min(LED_NAMES.len() - 1)
+    }
+
+    pub fn set_led_color(&self, choice: i32) {
+        self.send_host_cmd_args(29, choice, 0, 0, 0, [0.0; 4]);
+    }
+
+    /// Whether the player sits in the race's drone, and whether libfpv flies it.
+    pub fn set_race_in(&self, seated: bool, flown: bool) {
+        let p = self.raw();
+        unsafe {
+            write_volatile(addr_of_mut!((*p).race_image), zrox::hooks::game_base() as u64);
+            write_volatile(addr_of_mut!((*p).race_in), seated as u32 | (flown as u32) << 1);
+        }
+    }
+
+    /// The game's race state, -1 while it isn't known (race_run.rs).
+    pub fn race_state(&self) -> i32 {
+        unsafe { read_volatile(addr_of!(self.race_state)) }
+    }
+
+    /// The route (0 free flight), the game's final time and its time to beat (ms).
+    pub fn race_times(&self) -> (i32, i32, i32) {
+        unsafe {
+            (
+                read_volatile(addr_of!(self.race_route)),
+                read_volatile(addr_of!(self.race_time_ms)),
+                read_volatile(addr_of!(self.race_target_ms)),
+            )
+        }
+    }
+
+    pub fn race_takeover(&self) -> bool {
+        unsafe { read_volatile(addr_of!(self.race_takeover)) != 0 }
+    }
+
+    pub fn set_race_takeover(&self, on: bool) {
+        self.send_host_cmd_args(31, on as i32, 0, 0, 0, [0.0; 4]);
+    }
+
+    pub fn race_go_to(&self, at: Vec3, heading: f32) {
+        self.send_host_cmd_args(30, 0, 0, 0, 0, [at.x, at.y, at.z, heading]);
+    }
+
+    /// The last host command is done, so another won't replace it.
+    pub fn host_idle(&self) -> bool {
+        self.host_cmd_done.load(Ordering::Acquire) == self.host_cmd_seq.load(Ordering::Acquire)
+    }
+
+    /// 0 Angle, 1 Acro, 2 Camera; a wing takes its own modes (wing_mode).
+    pub fn set_flight_mode(&self, mode: i32) {
+        self.send_host_cmd_args(24, mode, 0, 0, 0, [0.0; 4]);
+    }
+
+    pub fn set_camera_speed(&self, speed: i32) {
+        self.send_host_cmd_args(25, speed, 0, 0, 0, [0.0; 4]);
+    }
+
+    pub fn step_camera_tilt(&self, degrees: i32) {
+        self.send_host_cmd_args(26, degrees, 0, 0, 0, [0.0; 4]);
+    }
+
+    /// The camera tilt keys, while held: -1 down, 1 up.
+    pub fn set_tilt_input(&self, way: i32) {
+        unsafe { write_volatile(addr_of!(self.tilt_input).cast_mut(), way) };
+    }
+
+    pub fn rec_state(&self) -> u32 {
+        unsafe { read_volatile(addr_of!(self.rec_state)) }
+    }
+
+    /// The last video's file name, or why there is none.
+    pub fn rec_message(&self) -> alloc::string::String {
+        text(&unsafe { read_volatile(addr_of!(self.rec_message)) })
+    }
+
+    pub fn rec_settings(&self) -> RecSettings {
+        unsafe {
+            RecSettings {
+                osd: read_volatile(addr_of!(self.rec_osd)) != 0,
+                height: read_volatile(addr_of!(self.rec_height)),
+                fps: read_volatile(addr_of!(self.rec_fps)),
+                mbps: read_volatile(addr_of!(self.rec_mbps)),
+                folder: text(&read_volatile(addr_of!(self.rec_folder))),
+            }
+        }
+    }
+
+    pub fn set_recording(&self, what: RecSet, value: i32) {
+        self.send_host_cmd_args(32, what as i32, value, 0, 0, [0.0; 4]);
+    }
+
+    /// 0 choose a folder, 1 open it, 2 back to the Videos folder.
+    pub fn recording_folder(&self, action: i32) {
+        self.send_host_cmd_args(33, action, 0, 0, 0, [0.0; 4]);
+    }
+
+    /// Windows' folder window is open. It belongs to the game's process, so its keys look like the game's.
+    pub fn choosing_folder(&self) -> bool {
+        unsafe { read_volatile(addr_of!(self.rec_ready)) & 2 != 0 }
+    }
+
+    /// A video without the OSD is being recorded: nothing of ours may be on the screen.
+    pub fn recording_clean(&self) -> bool {
+        self.rec_state() == REC_ON && unsafe { read_volatile(addr_of!(self.rec_osd)) } == 0
+    }
+
+    pub fn toggle_recording(&self) {
+        self.send_host_cmd(27);
+    }
+
+    pub fn rec_binding(&self) -> (i32, i32) {
+        unsafe { (read_volatile(addr_of!(self.rec_aux_kind)), read_volatile(addr_of!(self.rec_aux_index))) }
+    }
+
+    pub fn bind_recording(&self, kind: i32, index: i32, flags: u32) {
+        self.send_host_cmd_args(28, 0, kind, index, flags, [0.0; 4]);
+    }
+
+    /// The gamepad button that flips upright, or -1, so that it does nothing else in flight.
+    pub fn set_pad_flip(&self, button: i32) {
+        self.send_host_cmd_args(34, button, 0, 0, 0, [0.0; 4]);
     }
 
     pub fn bind_rth(&self, kind: i32, index: i32, flags: u32) {

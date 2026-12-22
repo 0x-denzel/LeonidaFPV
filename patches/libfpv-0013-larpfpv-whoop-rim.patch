@@ -1,7 +1,8 @@
 diff --git a/src/client/frame.cpp b/src/client/frame.cpp
+index 1b0c93093422413fea833a7d5893de377d1099f1..0dbb96a35537cca917449dd276281cd29e9c6132 100644
 --- a/src/client/frame.cpp
 +++ b/src/client/frame.cpp
-@@ -219,6 +219,33 @@
+@@ -239,6 +239,33 @@ void refreshRaycastProxies(const FlightSnapshot &s) {
                      sweep(hub + along * std::copysign(span, dot(hub, along)));
              }
          }
@@ -36,9 +37,10 @@ diff --git a/src/client/frame.cpp b/src/client/frame.cpp
          buildDroneShape(preset, shape);
          float extent = 0;
 diff --git a/src/shared/world/drone_shape.cpp b/src/shared/world/drone_shape.cpp
+index 72e561cf8b204d04a7721ef7bdb0e67e6998b418..62dbd7a121a48cba7bbb2180203f5c8be610f38e 100644
 --- a/src/shared/world/drone_shape.cpp
 +++ b/src/shared/world/drone_shape.cpp
-@@ -73,6 +73,10 @@
+@@ -73,6 +73,10 @@ void buildDroneShape(const DronePreset &p, std::vector<ShapeSphere> &out) {
          }
      }
      out.push_back({c.canopyOffset, c.canopyRadius, -1});
@@ -47,12 +49,13 @@ diff --git a/src/shared/world/drone_shape.cpp b/src/shared/world/drone_shape.cpp
 +    if (whoopRim(p) && c.canopyRadius > 0.008f)
 +        out.push_back({c.canopyOffset + Vec3{0, c.canopyRadius - 0.008f, 0}, 0.007f, -1, true});
  }
-
+ 
  }  // namespace fpv
 diff --git a/src/shared/world/drone_shape.h b/src/shared/world/drone_shape.h
+index 5a2c9d3a6f12ec27451a2ced5c21b9a78cfe49cd..0c17bd28470fdeec97fc9a5d61d6e50c4a52de74 100644
 --- a/src/shared/world/drone_shape.h
 +++ b/src/shared/world/drone_shape.h
-@@ -31,6 +31,11 @@
+@@ -31,6 +31,11 @@ constexpr int kPropTipSpheres = 12;
  inline bool fiveInchRim(const DronePreset &p) {
      return p.physics.ductThrustGain <= 0 && p.collision.propRadius >= 0.060f && p.collision.propRadius <= 0.0675f;
  }

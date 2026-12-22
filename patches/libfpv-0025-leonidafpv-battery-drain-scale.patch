@@ -1,8 +1,8 @@
 diff --git a/src/server/sim/flight.cpp b/src/server/sim/flight.cpp
-index b0a9067..f4ba1ae 100644
+index 023d18ee0cd3fb777481cad8cbd237f2d7961061..ec247750a196c8418c89e8d63526819c338f782b 100644
 --- a/src/server/sim/flight.cpp
 +++ b/src/server/sim/flight.cpp
-@@ -1157,7 +1157,15 @@ void Flight::step(float dt, const float channels[kChannelCount], bool radioLost,
+@@ -1218,7 +1218,15 @@ void Flight::step(float dt, const float channels[kChannelCount], bool radioLost,
      if (!m_damage) keepMotors();
      simitl_update(m_input);
      pushRcLinkStats();

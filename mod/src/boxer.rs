@@ -18,7 +18,7 @@ use zrox_rt::{
 static CHOICE: AtomicU64 = AtomicU64::new(1);
 static HELD: AtomicUsize = AtomicUsize::new(0);
 static WORN: AtomicUsize = AtomicUsize::new(0);
-static WRIST_FIT: AtomicU64 = AtomicU64::new(0);
+static WRIST_FIT: AtomicU64 = AtomicU64::new(1);
 static CUSTOM_VISOR: AtomicU64 = AtomicU64::new(1);
 const VISOR: u64 = spin_files::FILES[spin_files::VISOR_INDEX].1;
 fn owner(key: u64) -> &'static AtomicUsize {
@@ -38,9 +38,16 @@ pub(crate) fn native_visor(me: &Player<'_>) -> bool {
             .is_ok_and(|m| matches!(m.hash(), pose::JASON | pose::LUCIA))
 }
 const RADIO: u64 = spin_files::FILES[spin_files::BOXER_INDEX].1;
+const SMALL_RADIO: u64 = spin_files::FILES[spin_files::SMALL_BOXER_INDEX].1;
+/// Lucia's own hold closes around less than half of the full-size radio.
+fn radio_for(model: u64, choice: u64) -> u64 {
+    if model == pose::LUCIA && choice == 1 { SMALL_RADIO } else { RADIO }
+}
 pub fn configure(module: &mut zrox::Mod) {
+    // Not boxer_wrist_fit: settings files from before the full-size radio have that at 0, and
+    // without the fit the hands go through its grips.
     WRIST_FIT.store(
-        module.setting_u64("boxer_wrist_fit").unwrap_or(0),
+        module.setting_u64("boxer_hand_fit").unwrap_or(1),
         Ordering::Relaxed,
     );
     CUSTOM_VISOR.store(
@@ -197,7 +204,7 @@ impl Stream {
             zrox::log!("Boxer: stale parked object, requesting another");
         }
         if self.prop.is_none() {
-            if !native_quad::gear_ready(key) {
+            if !native_quad::model_ready(key) {
                 return Ok(false);
             }
             if self.request == 0 {
@@ -259,6 +266,7 @@ struct Session {
     ped: ScriptHandle,
     addr: usize,
     model: u64,
+    radio: u64,
     clip: pose::Clip,
     since: u32,
     stream: Stream,
@@ -304,6 +312,7 @@ impl Session {
             ped,
             addr: me.address(),
             model,
+            radio: radio_for(model, choice),
             clip,
             since: now,
             stream: Stream::default(),
@@ -337,7 +346,7 @@ impl Session {
     fn update(&mut self, game: &Game<'_>, me: &Player<'_>, now: u32) -> Step {
         let elapsed = now.wrapping_sub(self.since);
         if self.started.is_none() {
-            if !self.stream.ready(game, me, elapsed, RADIO)?
+            if !self.stream.ready(game, me, elapsed, self.radio)?
                 || game.is_asset_loaded(Asset::anim_dict_hash(self.clip.dict)) != Ok(true)
             {
                 return Ok(());
@@ -353,6 +362,9 @@ impl Session {
             self.last_seen = now;
             zrox::log!("Boxer: requested hold after {elapsed} ms");
             return Ok(());
+        }
+        if !self.stream.prop.as_ref().is_some_and(Prop::live) {
+            return Err("lost radio ownership");
         }
         let hold_age = now.wrapping_sub(self.started.unwrap_or(now));
         let p = me.position().map_err(|_| "lost pilot position")?;
@@ -404,6 +416,7 @@ impl Session {
         // SAFETY: this session still owns the live radio, with a finite measured pose.
         unsafe { model::place_prop(prop.obj, grip.at, grip.basis) }
         prop.show(game, true)?;
+        self.hands.drive(game, self.ped, prop)?;
         // Renew just before a finite hold ends, never repeatedly force a
         // task which the game or another mod has interrupted.
         if hold_age >= pose::LENGTH_MS - 350 {
@@ -498,7 +511,7 @@ impl Kit {
         let outcome = match self.active.as_mut() {
             Some(s) => s.update(game, me, now),
             None => Session::begin(game, me, ped, now).map(|mut s| {
-                if let Some(prop) = self.parked.take().filter(|p| p.live()) {
+                if let Some(prop) = self.parked.take().filter(|p| p.key == s.radio && p.live()) {
                     zrox::log!("Boxer: reusing parked radio slot={}", prop.slot);
                     s.stream.prop = Some(prop);
                 }

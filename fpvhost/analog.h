@@ -15,3 +15,21 @@ typedef struct AnalogFeed {
 } AnalogFeed;
 typedef int (*AnalogPublish)(const AnalogFeed *);
 typedef AnalogPublish (*AnalogStart)(void (*log_line)(const char *, ...), int mode);
+// Video recording (recorder.h). Start and stop return at once; the file is
+// finished in the background, and poll says how it went.
+typedef struct RecorderStatus {
+    int state;              // 0 off (text: the last file), 1 recording, 2 finishing the file, 3 failed (text: why)
+    int available;          // the game's picture has been seen
+    unsigned seconds, dropped;
+    char text[68];
+} RecorderStatus;
+typedef struct RecorderSettings {
+    const wchar_t *path;
+    unsigned height;        // 0: the game's own
+    unsigned fps, mbps;
+    int same_card;          // encode on the card that draws the game, even if another one can
+} RecorderSettings;
+typedef int (*RecorderStart)(const RecorderSettings *);
+typedef void (*RecorderPause)(int on); // time stands still in the file while on
+typedef void (*RecorderStop)(void);
+typedef void (*RecorderPoll)(RecorderStatus *);

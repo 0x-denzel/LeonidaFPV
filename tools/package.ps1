@@ -1,6 +1,6 @@
 # Builds the release zip (dist\LeonidaFPV-v<version>.zip) and self-contained GUI installer
-# (dist\LeonidaFPV-v<version>-Setup.exe) from the last builds of the five DLLs.
-# Run after building libfpv, fpvhost, the analog receiver, the loader and the mod (see BUILDING.md).
+# (dist\LeonidaFPV-v<version>-Setup.exe) from the last builds of the DLLs.
+# Run after building libfpv, the wings (fpvhost\wing\build.ps1 -BuildDir build\wing), fpvhost, the analog receiver, the loader and the mod (see BUILDING.md).
 # Optional signing: set LEONIDA_SIGNTOOL (path to signtool.exe) and LEONIDA_SIGN_CERT_SHA1 (certificate
 # thumbprint in the Windows store or on a token). Never commit certificates or keys.
 # -Version must be the version the DLLs were built as: loader\Cargo.toml, mod\Cargo.toml,
@@ -27,6 +27,7 @@ $built = 'loader\target\release\LeonidaFPV.dll', 'build\fpvhost\fpvhost.dll', 'b
 foreach ($dll in $built) {
     $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Resolve-Path $dll)))
     if (-not $text.Contains($Version)) { throw "$dll has no '$Version' in it: rebuild it after the version change" }
+    if ($text.Contains('splash test: ')) { throw "$dll was built with the splash-test feature; rebuild it without" }
 }
 $hostText = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Resolve-Path 'build\fpvhost\fpvhost.dll')))
 if ($hostText.Contains('LEONIDA_PERSONAL_MACROS_BUILD')) {
@@ -46,16 +47,20 @@ function Invoke-Sign([string[]]$Files) {
 $root = "dist\LeonidaFPV-v$Version"
 if (Test-Path $root) { Remove-Item $root -Recurse -Force -Confirm:$false }
 $m = "$root\Larp\mods"
-New-Item -ItemType Directory -Force "$m\LeonidaFPV\mods", "$root\licenses" | Out-Null
+New-Item -ItemType Directory -Force "$m\LeonidaFPV\mods", "$m\LeonidaFPV\wing", "$root\licenses" | Out-Null
 Copy-Item loader\target\release\LeonidaFPV.dll $m\
 Copy-Item build\fpvhost\fpvhost.dll, build\fpvhost\analog.dll, build\libfpv\libfpv.dll "$m\LeonidaFPV\"
 Copy-Item mod\target\x86_64-pc-windows-msvc\release\leonida_fpv.dll, mod\leonida_fpv.toml "$m\LeonidaFPV\mods\"
+$wing = 'build\wing\build\wing'
+Copy-Item "$wing\chupito.dll", "$wing\chupito.xml", "$wing\mojito.dll", "$wing\mojito.xml" "$m\LeonidaFPV\wing\"
+Copy-Item "$wing\licenses\*.txt" "$root\licenses\"
 Copy-Item LICENSE "$root\licenses\GPL-3.0.txt"
 Copy-Item tools\zdr\LICENSE.vicerpf "$root\licenses\vicerpf-MIT.txt"
 Copy-Item tools\quad\NOTICE.txt "$root\licenses\quad-dependencies.txt"
 Copy-Item tools\zdr\LICENSE.third-party "$root\licenses\vise-skate-MIT.txt"
 Copy-Item tools\quad\README.md "$root\licenses\quad-CC0.md"
-$expected = @('LeonidaFPV.dll','LeonidaFPV\analog.dll','LeonidaFPV\fpvhost.dll','LeonidaFPV\libfpv.dll','LeonidaFPV\mods\leonida_fpv.dll','LeonidaFPV\mods\leonida_fpv.toml')
+$expected = @('LeonidaFPV.dll','LeonidaFPV\analog.dll','LeonidaFPV\fpvhost.dll','LeonidaFPV\libfpv.dll','LeonidaFPV\mods\leonida_fpv.dll','LeonidaFPV\mods\leonida_fpv.toml',
+    'LeonidaFPV\wing\chupito.dll','LeonidaFPV\wing\chupito.xml','LeonidaFPV\wing\mojito.dll','LeonidaFPV\wing\mojito.xml')
 $base = (Resolve-Path $m).Path
 $actual = Get-ChildItem $base -File -Recurse -Force | ForEach-Object { $_.FullName.Substring($base.Length + 1) }
 if (Compare-Object $expected $actual) { throw "Unexpected files in the mod package" }

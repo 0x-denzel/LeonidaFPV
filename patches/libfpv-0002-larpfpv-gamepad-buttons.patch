@@ -1,8 +1,8 @@
 diff --git a/src/client/input/input.cpp b/src/client/input/input.cpp
-index 1a0021e..0d9b447 100644
+index cae408441a3b286b4492f4dc6ac2642cf134f1a8..797bc45d40a485d12fd832732b6ed32da45839b6 100644
 --- a/src/client/input/input.cpp
 +++ b/src/client/input/input.cpp
-@@ -360,6 +360,8 @@ static float deadband(float v, float db) {
+@@ -361,6 +361,8 @@ static float deadband(float v, float db) {
  
  // Gamepad (degraded): mode 2 sticks, throttle from the left stick where the
  // centre is idle, A toggles arm, Y toggles turtle, ANGLE mode on (AUX2 high).
@@ -11,7 +11,7 @@ index 1a0021e..0d9b447 100644
  void InputManager::mapGamepad(const RawDevice &d, float dt, float out[kChannelCount]) {
      (void)dt;
      const float db = 0.08f;
-@@ -374,9 +376,14 @@ void InputManager::mapGamepad(const RawDevice &d, float dt, float out[kChannelCo
+@@ -375,9 +377,14 @@ void InputManager::mapGamepad(const RawDevice &d, float dt, float out[kChannelCo
      bool turtleBtn = (d.padButtons & 8u) != 0;  // SDL_GAMEPAD_BUTTON_NORTH
      if (turtleBtn && !m_padTurtlePrev) m_padTurtle = !m_padTurtle;
      m_padTurtlePrev = turtleBtn;
@@ -29,10 +29,10 @@ index 1a0021e..0d9b447 100644
  #if defined(LIBFPV_KAMIKAZE)
      // WEST (X / Square) toggles the bomb arm switch, right shoulder explodes
 diff --git a/src/client/input/input.h b/src/client/input/input.h
-index ee1881a..11615d0 100644
+index 06ededa3031a244b8c9974755e93028e8b94d2fd..f82a1a0e8455bd648bb5174a5d92c3b84aeed6b9 100644
 --- a/src/client/input/input.h
 +++ b/src/client/input/input.h
-@@ -314,6 +314,7 @@ private:
+@@ -326,6 +326,7 @@ private:
      bool m_kbTurtle = false, m_kbTurtleKeyPrev = false;
      bool m_padArmed = false, m_padArmPrev = false;
      bool m_padTurtle = false, m_padTurtlePrev = false;

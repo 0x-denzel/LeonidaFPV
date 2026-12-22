@@ -30,7 +30,7 @@ use zrox_rt::layout::game as g;
 pub const HASH: u64 = 0x755e_adb3_8914_2843;
 
 fn complete_hash(kind: Airframe) -> u64 {
-    kind.base().map_or(HASH, |base| crate::spin_files::FILES[base + 3].1)
+    kind.meshes().map_or(HASH, |files| crate::spin_files::FILES[files.end - 1].1)
 }
 
 include!("spin.rs");
@@ -38,6 +38,9 @@ include!("spin.rs");
 pub struct Model {
     pub kind: Airframe,
     spin: Spin,
+    // Parking suppresses radio input. Preserve the last live LED position.
+    leds_off: bool,
+    unlit: UnlitBody,
     obj: usize,
     slot: u32,
     /// The alpha state last set (None: set it at the next place).
@@ -73,6 +76,8 @@ impl Model {
         let hash = complete_hash(kind);
         let origin = at - rows[2] * drop_m;
         if !origin.is_finite() || !rows.iter().all(|v| v.is_finite()) { return None; }
+        // The single complete wing must work independently of the animated parts.
+        if kind.wing() && !crate::native_quad::model_ready(hash) { return None; }
         let known = engine::lookup_model(hash).is_some();
         let obj = engine::create_object(hash, origin, 0.0);
         let Some(slot) = Pool::Objects.slot_of(obj).filter(|_| obj != 0) else {
@@ -90,12 +95,12 @@ impl Model {
         zrox::log!("leonidafpv: drone model created, kind={kind:?}, lookup={known}, slot={slot}");
         // Apply the full attitude immediately, including on a resumed flight.
         unsafe { set_rows(obj, rows) };
-        Some(Model { kind, spin: Spin::default(), obj, slot, drop_m, samples: 0, last_gap: 0.0, hidden: None, guard: Default::default(), drawn: false, glass_mode: "", glass_report: 0 })
+        Some(Model { kind, spin: Spin::default(), leds_off: false, unlit: UnlitBody::default(), obj, slot, drop_m, samples: 0, last_gap: 0.0, hidden: None, guard: Default::default(), drawn: false, glass_mode: "", glass_report: 0 })
     }
 
     // Reuse the straight-down contact. Do not follow changing terrain in flight.
     pub fn calibrate(&mut self, at: Vec3, up: Vec3, still: bool, planes: &[crate::bridge::Plane]) {
-        if self.samples == 6 || self.kind == Airframe::Stock { return; }
+        if self.samples == 6 || self.kind == Airframe::Stock || self.kind.wing() { return; }
         let gap = planes.iter().find_map(|p| {
             let [x,y,z] = p.point;
             let h = at.z - z;
@@ -130,7 +135,8 @@ impl Model {
     /// Leave the real drone parked at the live pose while the pilot watches
     /// another flight. Keep its objects so Stop can resume without streaming.
     pub fn suspend(&mut self, game: &Game<'_>) {
-        if self.spin.parts[0].is_some() && !self.spin.park(game) { self.stop_spin(); }
+        if self.spin.parts[0].is_some() && !self.spin.park(game, self.kind) { self.stop_spin(); }
+        self.unlit.hide(game);
         self.set_hidden(game, true);
     }
 
@@ -141,10 +147,11 @@ impl Model {
         track: &crate::bridge::Track, paused: bool, draw: bool,
     ) -> bool {
         if !self.alive() { return false; }
-        PARTS[10].store(self.obj, Ordering::Relaxed);
+        PARTS[RECORDED_MODEL].store(self.obj, Ordering::Relaxed);
         self.spin.replay_rate = Some(track.rate);
         let shown = if let Some(props) = track.props().filter(|_| self.kind != Airframe::Stock) {
             let origin = at - rows[2] * self.drop_m;
+            self.leds_off = props.leds_off();
             self.spin.update(game, self.kind, origin, rows, &props, paused, draw)
         } else {
             if self.spin.parts[0].is_some() { self.stop_spin(); }
@@ -160,7 +167,7 @@ impl Model {
     }
 
     pub fn park(&mut self, game: &Game<'_>) {
-        if self.reflective_whoop() && self.alive() && self.spin.park(game) {
+        if self.reflective_whoop() && self.alive() && self.spin.park(game, self.kind) {
             zrox::log!("native spin: {:?} parked frame and rotors", self.kind);
         } else {
             self.stop_spin();
@@ -186,23 +193,34 @@ impl Model {
         b: &crate::bridge::Bridge, outside: bool, paused: bool,
     ) -> bool {
         if !self.alive() { return false; }
-        let glass = self.kind.base().is_some() && REFLECTIONS.load(Ordering::Relaxed);
+        // Camera mode turns the lens apart from the drone, which would swing into the picture.
+        // A wing spans both sides of the lens. Always hide the native objects
+        // in the goggles and keep the real CG for outside and parked poses.
+        let level = !outside && b.camera_mode().is_some();
+        let glass = !level && self.kind != Airframe::Stock && !self.kind.wing()
+            && REFLECTIONS.load(Ordering::Relaxed);
+        let live = if self.kind.wing() || glass || (outside && self.kind != Airframe::Stock) { b.props() } else { None };
+        if self.kind.wing() {
+            if let Some(p) = live.filter(|p| Airframe::candidate(p) == self.kind) {
+                self.leds_off = p.leds_off();
+            }
+        }
         if self.kind != Airframe::Stock && (outside || glass) {
             let now = game.now_ms();
-            if let Some(p) = self.spin.sample(self.kind, b.props(), now) {
+            if let Some(p) = self.spin.sample(self.kind, live, now) {
                 let setback = if outside {
                     self.guard = Default::default();
                     Some(0.0)
                 } else {
                     fpv.and_then(|cam| cam.view().ok()).and_then(|view| {
-                        let margin = if self.kind == Airframe::Five {
+                        let margin = if self.kind.open_five() {
                             self.guard.clearance(now, b.hazards(), rows, at, b.velocity(), &p)?
                         } else { 0.0 };
                         crate::reflection::setback(&p, rows, at, view.position, b.velocity(), self.drop_m, margin)
                     })
                 };
                 // Keep the parts together even when lens clearance requires temporarily
-                // hiding them. A quick reversal must not delete and recreate five objects.
+                // hiding them. A quick reversal must not delete and recreate the assembly.
                 let draw = setback.is_some();
                 let pos = at - rows[1] * setback.unwrap_or(0.0);
                 let origin = pos - rows[2] * self.drop_m;
@@ -243,7 +261,7 @@ impl Model {
             let handle = ScriptHandle(unsafe { engine::script_handle(obj) });
             game.entity_from_handle(handle).ok().and_then(|e| e.alpha().ok())
         };
-        let mut parts = [None; 5];
+        let mut parts = [None; MAX_PARTS];
         for (v, part) in parts.iter_mut().zip(self.spin.parts.iter()) {
             if let Some(part) = part.as_ref().filter(|part| part.valid()) {
                 *v = alpha(part.obj);
@@ -273,7 +291,12 @@ impl Model {
                 self.hidden = None;
             }
         }
-        self.set_hidden(game, hide);
+        let unlit = self.unlit.place(
+            game, self.kind, true, self.spin.replay_rate.is_some(),
+            at - rows[2] * self.drop_m, rows, !hide && self.leds_off,
+        );
+        self.set_hidden(game, hide || unlit);
+        if unlit && self.hidden != Some(true) { self.unlit.hide(game); }
         true
     }
 
@@ -295,7 +318,7 @@ impl Model {
     }
 
     pub fn remove(self) {
-        let _ = PARTS[10].compare_exchange(self.obj, 0, Ordering::Relaxed, Ordering::Relaxed);
+        let _ = PARTS[RECORDED_MODEL].compare_exchange(self.obj, 0, Ordering::Relaxed, Ordering::Relaxed);
         if self.alive() {
             // SAFETY: still our live object.
             unsafe { engine::delete_object(self.obj) };

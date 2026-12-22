@@ -3,14 +3,15 @@
 #include <d3dcompiler.h>
 #include <cstdio>
 int main() {
-    const char *entry[] = {"vertex","sensor","receiver","display"};
-    for (unsigned i=0; i<4; i++) {
+    const char *entry[] = {"vertex","sensor","receiver","display","vertex","luma","chroma"};
+    for (unsigned i=0; i<7; i++) {
+        const bool rec=i>=4;
         ID3DBlob *code=nullptr,*errors=nullptr;
-        HRESULT hr=D3DCompileFromFile(L"analog.hlsl",nullptr,nullptr,entry[i],i?"ps_5_0":"vs_5_0",
+        HRESULT hr=D3DCompileFromFile(rec?L"recorder.hlsl":L"analog.hlsl",nullptr,nullptr,entry[i],i%4?"ps_5_0":"vs_5_0",
               D3DCOMPILE_OPTIMIZATION_LEVEL3|D3DCOMPILE_WARNINGS_ARE_ERRORS,0,&code,&errors);
         if(errors) { fprintf(stderr,"%s\n",(char*)errors->GetBufferPointer()); errors->Release(); }
         if(FAILED(hr)) return 1;
-        printf("static const unsigned char fx_%s[] = {\n",entry[i]);
+        printf("static const unsigned char %s_%s[] = {\n",rec?"rec":"fx",entry[i]);
         for(size_t j=0;j<code->GetBufferSize();j++)
             printf("%u,%s",((unsigned char*)code->GetBufferPointer())[j],j%32==31?"\n":"");
         printf("};\n");

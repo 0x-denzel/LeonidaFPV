@@ -1,5 +1,5 @@
 diff --git a/src/client/api.cpp b/src/client/api.cpp
-index 16ffed9..b1f471e 100644
+index 6c5e01339d3c79bcfd3878c207fbfea5b2c0d2b8..b0ab7e63b37255dc20d4ee789b82a50299239b29 100644
 --- a/src/client/api.cpp
 +++ b/src/client/api.cpp
 @@ -68,7 +68,10 @@ void loadSettings() {
@@ -11,22 +11,22 @@ index 16ffed9..b1f471e 100644
 +                     : hear == "pilot" ? HearFrom::Pilot
 +                     : hear == "off"   ? HearFrom::Off
 +                                       : HearFrom::Auto;
-         s.osdStyle = j.value("osdStyle", s.osdStyle);
          s.cameraUptilt = j.value("cameraUptilt", s.cameraUptilt);
          s.cameraFov = j.value("cameraFov", s.cameraFov);
+         s.cameraFisheye = std::clamp(j.value("cameraFisheye", s.cameraFisheye), 0.0f, 1.0f);
 @@ -161,6 +164,7 @@ void saveSettings() {
                {"windNoiseVolume", s.windNoiseVolume},
                {"hearFrom", s.hearFrom == HearFrom::Drone   ? "drone"
                             : s.hearFrom == HearFrom::Pilot ? "pilot"
 +                           : s.hearFrom == HearFrom::Off   ? "off"
                                                             : "auto"},
-               {"osdStyle", s.osdStyle},
                {"cameraUptilt", s.cameraUptilt},
+               {"cameraFov", s.cameraFov},
 diff --git a/src/client/api_present.cpp b/src/client/api_present.cpp
-index 27895d8..f48819a 100644
+index 108ecfba17fe1c87a395d6ad34c22a74d8c80049..19c8c956a22aaafb9a72e45baa3a6e42fae036e7 100644
 --- a/src/client/api_present.cpp
 +++ b/src/client/api_present.cpp
-@@ -83,11 +83,18 @@ OsdRenderer &osdRenderer() {
+@@ -84,11 +84,18 @@ OsdRenderer &osdRenderer() {
      return *L.osd;
  }
  
@@ -45,7 +45,7 @@ index 27895d8..f48819a 100644
      default: return L.view == FPV_VIEW_LOS || L.view == FPV_VIEW_PILOT;
      }
  }
-@@ -220,7 +227,7 @@ void updatePresentation(const fpv_frame &f, Vec3 dronePos, Vec3 droneVel, Vec3 w
+@@ -221,7 +228,7 @@ void updatePresentation(const fpv_frame &f, Vec3 dronePos, Vec3 droneVel, Vec3 w
      ap.hearing = hearing(dronePos, droneVel, frameDt);
      audioSynth().setParams(ap);
      if (out) *out = ap;  // for the recorder
@@ -54,7 +54,7 @@ index 27895d8..f48819a 100644
  }
  
  }  // namespace fpv
-@@ -304,21 +311,21 @@ FPV_API void fpv_audio_set_volume(float v) {
+@@ -340,21 +347,21 @@ FPV_API void fpv_audio_set_volume(float v) {
      Lib &L = lib();
      std::lock_guard<std::recursive_mutex> lock(L.mutex);
      L.settings.audioVolume = std::clamp(std::isfinite(v) ? v : 0.1f, 0.0f, 2.0f);
@@ -80,7 +80,7 @@ index 27895d8..f48819a 100644
  
  FPV_API void fpv_audio_set_listener(const float position[3], const float rotation[4]) {
 diff --git a/src/client/lib.h b/src/client/lib.h
-index 91a8b72..2b26b32 100644
+index c56c41ca274cc10ccd17a840cb47921ee9728489..6331b289f069f0664cc4f7d189cb012b5c9ba875 100644
 --- a/src/client/lib.h
 +++ b/src/client/lib.h
 @@ -35,7 +35,8 @@ class AudioSynth;
@@ -91,13 +91,13 @@ index 91a8b72..2b26b32 100644
 +// Off (LarpFPV): no drone sound at all, and the game hears its own sounds from the pilot.
 +enum class HearFrom { Auto = 0, Drone = 1, Pilot = 2, Off = 3 };
  
- struct Settings {
-     std::string preset;          // file name of the selected preset
+ // Settings::gravityScale's range (the overlay slider's, loadSettings clamps to it)
+ constexpr float kGravityScaleMin = 0.5f, kGravityScaleMax = 2.0f;
 diff --git a/src/client/overlay/overlay.cpp b/src/client/overlay/overlay.cpp
-index b176d99..da95060 100644
+index 4be7a6424829340a594e6682bc66100e4e41b68e..0d9c90d42c2c8a9d5c7fe5e4a174e0b9a1905e24 100644
 --- a/src/client/overlay/overlay.cpp
 +++ b/src/client/overlay/overlay.cpp
-@@ -1843,10 +1843,11 @@ void Overlay::tabCamera() {
+@@ -2027,10 +2027,11 @@ void Overlay::tabCamera() {
          fpv_audio_set_wind_noise_volume(L.settings.windNoiseVolume);
      if (ImGui::IsItemDeactivatedAfterEdit()) saveSettings();
      ImGui::TextDisabled("The air over the camera's microphone, heard onboard: louder with airspeed and throttle.");

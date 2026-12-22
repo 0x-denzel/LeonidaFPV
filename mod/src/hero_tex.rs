@@ -14,6 +14,17 @@ static AVATA2_RLE: &[u8] = include_bytes!("hero_assets/hero_avata2.rle");
 static FIVE_RLE: &[u8] = include_bytes!("hero_assets/hero_five.rle");
 static WHOOP75_RLE: &[u8] = include_bytes!("hero_assets/hero_whoop75.rle");
 static WHOOP65_RLE: &[u8] = include_bytes!("hero_assets/hero_whoop65.rle");
+static ERA_RLE: &[u8] = include_bytes!("hero_assets/hero_era.rle");
+static ERA_NANO_RLE: &[u8] = include_bytes!("hero_assets/hero_era_nano.rle");
+static CHUPITO_RLE: &[u8] = include_bytes!("hero_assets/hero_chupito.rle");
+static MOJITO_RLE: &[u8] = include_bytes!("hero_assets/hero_mojito.rle");
+static MAVIC3_RLE: &[u8] = include_bytes!("hero_assets/hero_mavic3.rle");
+/// The game's own drone (model.rs HASH), which flies for the SkyDart350.
+static GTA_RLE: &[u8] = include_bytes!("hero_assets/hero_gta.rle");
+/// More of the game's drones, as loader/src/game_drones.rs refits them.
+static FLUID75_RLE: &[u8] = include_bytes!("hero_assets/hero_fluid75.rle");
+static SLAYER_RLE: &[u8] = include_bytes!("hero_assets/hero_slayer.rle");
+static NOMADE_RLE: &[u8] = include_bytes!("hero_assets/hero_nomade.rle");
 static RADIO_BOXER_RLE: &[u8] = include_bytes!("hero_assets/radio_boxer.rle");
 /// The combo HUD art (tools/bake_combo_sheet.py), shown by Osd.hx.
 static COMBO_SHEET_RLE: &[u8] = include_bytes!("hero_assets/combo_sheet.rle");
@@ -27,7 +38,7 @@ static OSD_OV_TRICKS_RLE: &[u8] = include_bytes!("hero_assets/osd_ov_tricks.rle"
 static OSD_OV_A1_RLE: &[u8] = include_bytes!("hero_assets/osd_ov_a1.rle");
 static ABOUT_SOCIALS_RLE: &[u8] = include_bytes!("hero_assets/about_socials.rle");
 
-const NAMES: [&str; 15] = [
+const NAMES: [&str; 24] = [
     "lfpv_hero_avata2",
     "lfpv_hero_five",
     "lfpv_hero_whoop75",
@@ -43,6 +54,15 @@ const NAMES: [&str; 15] = [
     "lfpv_about_socials",
     "lfpv_osd_ov_tricks",
     "lfpv_osd_a1",
+    "lfpv_hero_era",
+    "lfpv_hero_era_nano",
+    "lfpv_hero_chupito",
+    "lfpv_hero_mojito",
+    "lfpv_hero_mavic3",
+    "lfpv_hero_gta",
+    "lfpv_hero_fluid75",
+    "lfpv_hero_slayer",
+    "lfpv_hero_nomade",
 ];
 
 enum Entry {
@@ -53,7 +73,11 @@ enum Entry {
 }
 
 struct Bank {
-    entries: [Entry; 15],
+    entries: [Entry; 24],
+    /// How often each was freed: part of its name, so the movie never meets a freed one again.
+    freed: [u32; 24],
+    /// When the menu closed (`u64::MAX`: it is open, 0: nothing left to free).
+    closed_ms: u64,
 }
 
 struct Slot(UnsafeCell<Bank>);
@@ -64,9 +88,61 @@ static BANK: Slot = Slot(UnsafeCell::new(Bank {
         Entry::Idle, Entry::Idle, Entry::Idle, Entry::Idle,
         Entry::Idle, Entry::Idle, Entry::Idle, Entry::Idle,
         Entry::Idle, Entry::Idle, Entry::Idle, Entry::Idle,
-        Entry::Idle, Entry::Idle, Entry::Idle,
+        Entry::Idle, Entry::Idle, Entry::Idle, Entry::Idle,
+        Entry::Idle, Entry::Idle, Entry::Idle, Entry::Idle,
+        Entry::Idle, Entry::Idle, Entry::Idle, Entry::Idle,
     ],
+    freed: [0; 24],
+    closed_ms: 0,
 }));
+
+/// The drone turntables: 17 MB each on the graphics card, and the same in memory.
+fn is_turntable(idx: usize) -> bool {
+    matches!(idx, 0..=3 | 15..=23)
+}
+
+fn name_of(b: &Bank, idx: usize) -> String {
+    match b.freed[idx] {
+        0 => String::from(NAMES[idx]),
+        n => alloc::format!("{}_{n}", NAMES[idx]),
+    }
+}
+
+/// Every frame. Frees the turntables 2 s after the menu closed: MenuPanel.hx lets go of its one
+/// when it closes, and the game may still be drawing the last frames with it.
+pub fn tick(game: &Game<'_>, menu_open: bool) {
+    let b = bank();
+    if menu_open {
+        b.closed_ms = u64::MAX;
+        return;
+    }
+    let now = game.now_ms();
+    if b.closed_ms == u64::MAX {
+        b.closed_ms = now.max(1);
+    }
+    if b.closed_ms == 0 || now < b.closed_ms + 2000 {
+        return;
+    }
+    let mut waiting = false;
+    for idx in (0..NAMES.len()).filter(|&i| is_turntable(i)) {
+        match &b.entries[idx] {
+            Entry::Ready(tex, _) => {
+                tex.release(game);
+                b.entries[idx] = Entry::Idle;
+                b.freed[idx] += 1;
+            }
+            // Still on its way: url_for_idx makes it Ready, or Failed.
+            Entry::Pending(_) => {
+                url_for_idx(game, idx);
+                waiting |= matches!(b.entries[idx], Entry::Ready(..) | Entry::Pending(_));
+            }
+            _ => {}
+        }
+    }
+    if !waiting {
+        b.closed_ms = 0;
+    }
+}
 
 fn bank() -> &'static mut Bank {
     // SAFETY: home thread only.
@@ -78,6 +154,15 @@ fn kind_index(kind: &str) -> usize {
         "avata2" => 0,
         "whoop75" => 2,
         "whoop65" => 3,
+        "era" => 15,
+        "era_nano" => 16,
+        "chupito" => 17,
+        "mojito" => 18,
+        "mavic3" => 19,
+        "gta" => 20,
+        "fluid75" => 21,
+        "slayer" => 22,
+        "nomade" => 23,
         _ => 1,
     }
 }
@@ -181,8 +266,9 @@ fn url_for_idx(game: &Game<'_>, idx: usize) -> String {
     if let Some(tex) = pending {
         if tex.is_ready(game) {
             if let Some(dict) = tex.dict(game) {
-                let path = textures::image_path(dict, textures::hash(NAMES[idx]));
-                zrox::log!("leonidafpv: hero texture ready ({}) -> {}", NAMES[idx], path);
+                let name = name_of(b, idx);
+                let path = textures::image_path(dict, textures::hash(&name));
+                zrox::log!("leonidafpv: hero texture ready ({name}) -> {path}");
                 b.entries[idx] = Entry::Ready(tex, path.clone());
                 return path;
             }
@@ -208,13 +294,22 @@ fn url_for_idx(game: &Game<'_>, idx: usize) -> String {
         12 => ABOUT_SOCIALS_RLE,
         13 => OSD_OV_TRICKS_RLE,
         14 => OSD_OV_A1_RLE,
+        15 => ERA_RLE,
+        16 => ERA_NANO_RLE,
+        17 => CHUPITO_RLE,
+        18 => MOJITO_RLE,
+        19 => MAVIC3_RLE,
+        20 => GTA_RLE,
+        21 => FLUID75_RLE,
+        22 => SLAYER_RLE,
+        23 => NOMADE_RLE,
         _ => FIVE_RLE,
     };
     let Some((w, h, rgba)) = decode_rle(raw) else {
         b.entries[idx] = Entry::Failed;
         return String::new();
     };
-    match game.create_texture(NAMES[idx], w, h, &rgba) {
+    match game.create_texture(&name_of(b, idx), w, h, &rgba) {
         Ok(tex) => {
             b.entries[idx] = Entry::Pending(tex);
         }

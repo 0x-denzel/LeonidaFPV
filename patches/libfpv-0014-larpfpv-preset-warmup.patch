@@ -1,11 +1,11 @@
 diff --git a/src/server/sim/flight.cpp b/src/server/sim/flight.cpp
-index 3ef5fa1..5d25a43 100644
+index 67920cb9e92386b83183fb1cc71d1c597ef48d5a..a94a1208160063c9723b920b622271d3b568a5c2 100644
 --- a/src/server/sim/flight.cpp
 +++ b/src/server/sim/flight.cpp
 @@ -1067,7 +1067,7 @@ Vec3 Flight::updateWind(float dt) {
      return com;
  }
-
+ 
 -void Flight::step(float dt, const float channels[kChannelCount], bool radioLost) {
 +void Flight::step(float dt, const float channels[kChannelCount], bool radioLost, bool controllerWarmup) {
      using ProfClock = std::chrono::steady_clock;
@@ -14,7 +14,7 @@ index 3ef5fa1..5d25a43 100644
 @@ -1084,7 +1084,11 @@ void Flight::step(float dt, const float channels[kChannelCount], bool radioLost)
          m_prof.objects += m_world->objectCount();
      }
-
+ 
 -    m_simTime += dt;
 +    // Switching EEPROMs runs many idle controller steps inside one host call.
 +    // The host cannot refresh contacts until it returns. Keep the active body's
@@ -26,7 +26,7 @@ index 3ef5fa1..5d25a43 100644
          if (m_portalsChanged) {
 @@ -1118,8 +1122,8 @@ void Flight::step(float dt, const float channels[kChannelCount], bool radioLost)
      if ((m_videoTick & 63) == 0) syncPropDirection();  // follows Configurator edits
-
+ 
      float ge[4] = {0, 0, 0, 0};
 -    if (m_active) updateGroundEffect(ge);
 -    Vec3 wind = updateWind(dt);
@@ -38,7 +38,7 @@ index 3ef5fa1..5d25a43 100644
 @@ -1148,13 +1152,14 @@ void Flight::step(float dt, const float channels[kChannelCount], bool radioLost)
      bfb_gps_update(m_pos.x, m_pos.z, m_pos.y, m_vel.x, m_vel.z, m_vel.y);
      bfb_baro_update(m_pos.y);
-
+ 
 -    const bool drain = m_batteryDrain;
 +    const bool drain = m_batteryDrain && !hold;
      const double charge = SimITL::Sim::getInstance().mSimState.batteryState.batCapacity;
@@ -52,24 +52,24 @@ index 3ef5fa1..5d25a43 100644
      {
          std::lock_guard<std::mutex> lock(m_homeMutex);
 diff --git a/src/server/sim/flight.h b/src/server/sim/flight.h
-index 4ce8185..5434738 100644
+index 4ce8185a9eccc9373b609004fffedfde0af8d512..5434738b9fe2fb7b26a423ee8553180f5fbd3852 100644
 --- a/src/server/sim/flight.h
 +++ b/src/server/sim/flight.h
 @@ -74,7 +74,8 @@ public:
-
+ 
      // One simulation step of dt seconds with Betaflight channel values
      // (AETR + AUX1..6, -1..1). `radioLost` puts Betaflight into failsafe.
 -    void step(float dt, const float channels[kChannelCount], bool radioLost);
 +    // A controller warm-up clocks Betaflight while an existing drone stays in place.
 +    void step(float dt, const float channels[kChannelCount], bool radioLost, bool controllerWarmup = false);
-
+ 
      const FlightSnapshot &snapshot() const { return m_snap; }
      // Impacts accumulated since the last call.
 diff --git a/src/server/sim/sim_server.cpp b/src/server/sim/sim_server.cpp
-index 87457a0..5c26845 100644
+index 1132518d32d49b1d66f41ef3407aac0c2ac60951..c655e7fdc119d308d1ad7e07b50a228099eb2d12 100644
 --- a/src/server/sim/sim_server.cpp
 +++ b/src/server/sim/sim_server.cpp
-@@ -457,7 +457,7 @@ void SimServer::warmUpBetaflight() {
+@@ -487,7 +487,7 @@ void SimServer::warmUpBetaflight() {
      int steps = 0;
      // the flag only appears once the scheduler ran, so always run 0.5 s first
      while ((steps * dt < 0.5f || bfb_settling()) && steps * dt < 10.0f) {

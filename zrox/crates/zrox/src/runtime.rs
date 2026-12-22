@@ -40,10 +40,18 @@ const HOME_MOVES_LOGGED: u32 = 5;
 /// If the home thread hasn't called for this long, the next thread to call becomes home.
 #[cfg(not(feature = "short-camera-handoff"))]
 pub const HOME_STALE_MS: u64 = 500;
-/// The FPV camera module benefits from more frequent callbacks. Keep the same serialized handoff
-/// and leave the trainer on the default interval.
+/// The FPV camera module needs every callback: lights drawn for one frame go dark when a call is
+/// skipped. The game's frames are sometimes under 16 ms apart, so anything near that loses some.
+/// `BUSY` already keeps the calls one at a time; this only ignores a second call in the same frame.
 #[cfg(feature = "short-camera-handoff")]
-pub const HOME_STALE_MS: u64 = 20;
+pub const HOME_STALE_MS: u64 = 2;
+/// Calls that did nothing: another thread was inside, or the home thread had just called.
+static SKIPPED: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+/// How many of the game's calls the mod has skipped so far.
+pub fn skipped_calls() -> u32 {
+    SKIPPED.load(Ordering::Relaxed)
+}
 /// How many distinct foreign thread ids get a log line.
 const FOREIGN_THREADS_LOGGED: usize = 8;
 
@@ -331,6 +339,7 @@ pub(crate) fn set_host_step(f: fn()) {
 /// `link` must be the mod's exported link block; call only from the hook entry.
 pub unsafe fn dispatch(link: *const Link, register: fn(&mut Mod), name: &str, version: &str) {
     if BUSY.swap(true, Ordering::Acquire) {
+        SKIPPED.fetch_add(1, Ordering::Relaxed);
         return; // another thread is inside, or re-entered from inside an action
     }
     let phase = &mut *PHASE.0.get();
@@ -581,6 +590,7 @@ impl Runtime {
         }
         let run = match admit {
             Admit::Defer { new_thread } => {
+                SKIPPED.fetch_add(1, Ordering::Relaxed);
                 if new_thread {
                     crate::log!("the cheat-input handler also ran on thread {thread}; presses seen there are queued for the home thread");
                 }

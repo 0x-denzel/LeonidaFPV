@@ -1,0 +1,33 @@
+diff --git a/include/libfpv.h b/include/libfpv.h
+index 232b6964c9d84741c5199dab0c98ac5ab4842580..3ef21860f6e6ce95f40c7c1388e4a85e31f53c87 100644
+--- a/include/libfpv.h
++++ b/include/libfpv.h
+@@ -1958,6 +1958,11 @@ FPV_API fpv_result fpv_camera_set_uptilt(float degrees);
+  * moves this tilt (-90..+35 deg from the horizon) and leaves the uptilt alone. */
+ FPV_API void fpv_camera_set_level_tilt(int on, float degrees);
+ FPV_API float fpv_camera_get_level_tilt(void);
++/* LeonidaFPV: the INAV wing's flight mode, 0 Acro, 1 Manual, 2 Loiter, 3 Return
++ * home. Setting picks it as the Fly page does: Loiter and Return need a launched
++ * wing, and a switch the pilot assigned still wins. Any thread. */
++FPV_API int fpv_wing_get_mode(void);
++FPV_API void fpv_wing_set_mode(int mode);
+ FPV_API float fpv_camera_get_gimbal_step(void);
+ FPV_API fpv_result fpv_camera_set_gimbal_step(float degrees);
+ FPV_API int fpv_input_get_gimbal_info(int *out_axis, int *out_inverted, int *out_analog);
+diff --git a/src/client/api_present.cpp b/src/client/api_present.cpp
+index 080014958d9cd869317a323047c43d118e644f97..7a0e9255542b42eae578b410d3e936955da25e40 100644
+--- a/src/client/api_present.cpp
++++ b/src/client/api_present.cpp
+@@ -341,6 +341,12 @@ FPV_API void fpv_camera_set_level_tilt(int on, float degrees) {
+     if (std::isfinite(degrees)) L.levelTilt = std::clamp(degrees, kLevelTiltMinDeg, kLevelTiltMaxDeg);
+ }
+ 
++FPV_API int fpv_wing_get_mode(void) {
++    return fpv::wingPanel.actual.load();
++}
++FPV_API void fpv_wing_set_mode(int mode) {
++    if (mode >= 0 && mode <= 3) fpv::wingPanel.selected = mode;
++}
+ FPV_API float fpv_camera_get_level_tilt(void) {
+     Lib &L = lib();
+     std::lock_guard<std::recursive_mutex> lock(L.mutex);

@@ -8,6 +8,18 @@
 #include <cmath>
 #include <atomic>
 #include <new>
+#include <cstdio>
+#include <cstdint>
+#include <mfapi.h>
+#include <mfidl.h>
+#include <mfreadwrite.h>
+#include <mferror.h>
+#include <mmdeviceapi.h>
+#include <audioclient.h>
+#include <vector>
+#include <d3d10.h>
+#include <d3d11.h>
+#include <mftransform.h>
 #include "analog.h"
 #include "analog_shader.h"
 using Microsoft::WRL::ComPtr;
@@ -228,6 +240,7 @@ struct Renderer {
 // No retained swap-chain buffers. The compositor can resize or replace the chain.
 // A new target waits for old private textures to retire by bypassing, never blocking.
 Renderer *renderer;
+#include "recorder.h"
 void process(ID3D12CommandQueue *q, ID3D12Resource *back, const AnalogFeed &v) {
     auto d=back->GetDesc();
     if (d.Dimension!=D3D12_RESOURCE_DIMENSION_TEXTURE2D || d.SampleDesc.Count!=1 ||
@@ -255,8 +268,10 @@ const GUID queueKey={0x6936a37f,0xc44a,0x4331,{0xa9,0x84,0xee,0xb5,0xf3,0xd9,0x8
 using Make=HRESULT(STDMETHODCALLTYPE*)(IDXGIFactory2*,IUnknown*,HWND,const DXGI_SWAP_CHAIN_DESC1*,
         const DXGI_SWAP_CHAIN_FULLSCREEN_DESC*,IDXGIOutput*,IDXGISwapChain1**);
 using Show=HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*,UINT,UINT);
+using Space=HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain3*,DXGI_COLOR_SPACE_TYPE);
 std::atomic<Make> makeOriginal{nullptr};
 std::atomic<Show> showOriginal{nullptr};
+std::atomic<Space> spaceOriginal{nullptr};
 SRWLOCK installLock=SRWLOCK_INIT;
 template<class T> bool observe(void *obj,unsigned index,T replacement,std::atomic<T> &saved) {
     void **entry=(*static_cast<void***>(obj))+index;
@@ -280,14 +295,26 @@ void renderChain(IDXGISwapChain *chain) {
     if(FAILED(chain->GetPrivateData(queueKey,&n,q.GetAddressOf())) || !q) return;
     const unsigned count=++presents;
     if(count==1) trace("analog: native Present observed, mode=%d",mode);
-    if(mode!=2) return;
     AnalogFeed v{};
-    if(!readFeed(v)) return;
+    const bool receive=mode==2 && readFeed(v);
+    Recorder *take=recording.load();
+    if(!receive && !take) return;
     ComPtr<IDXGISwapChain3> sc;
     if(FAILED(chain->QueryInterface(IID_PPV_ARGS(&sc)))) return;
     ComPtr<ID3D12Resource> buffer;
     if(FAILED(sc->GetBuffer(sc->GetCurrentBackBufferIndex(),IID_PPV_ARGS(&buffer)))) return;
-    process(q.Get(),buffer.Get(),v);
+    if(receive) process(q.Get(),buffer.Get(),v);
+    // Last, so the video has the analog picture and the OSD as the player sees them.
+    if(take) take->capture(q.Get(),buffer.Get(),colourSpace==DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020);
+}
+// DXGI can't be asked which colour space is in use, only told: remember what the game says.
+HRESULT STDMETHODCALLTYPE space(IDXGISwapChain3 *chain,DXGI_COLOR_SPACE_TYPE type) {
+    HRESULT hr=spaceOriginal.load()(chain,type);
+    ComPtr<ID3D12CommandQueue> q;
+    UINT n=sizeof(ID3D12CommandQueue*);
+    if(SUCCEEDED(hr) && SUCCEEDED(chain->GetPrivateData(queueKey,&n,q.GetAddressOf())) && q &&
+       colourSpace.exchange((int)type)!=(int)type) trace("recorder: output colour space %d",(int)type);
+    return hr;
 }
 HRESULT STDMETHODCALLTYPE show(IDXGISwapChain *chain,UINT interval,UINT flags) {
     if(!(flags&(DXGI_PRESENT_TEST|DXGI_PRESENT_DO_NOT_WAIT)) && TryAcquireSRWLockExclusive(&renderLock)) {
@@ -315,6 +342,9 @@ HRESULT STDMETHODCALLTYPE make(IDXGIFactory2 *factory,IUnknown *device,HWND hwnd
     AcquireSRWLockExclusive(&installLock);
     // IDXGISwapChain::Present (8), IDXGIFactory2::CreateSwapChainForHwnd (15).
     bool ok=observe(chain.Get(),8,&show,showOriginal);
+    // IDXGISwapChain3::SetColorSpace1. Only recording an HDR picture needs it.
+    if(ok && !observe(chain.Get(),38,&space,spaceOriginal)) trace("recorder: colour space not observable, assuming SDR");
+    colourSpace=0; // a new chain starts in SDR
     ReleaseSRWLockExclusive(&installLock);
     if(!ok || FAILED(chain->SetPrivateDataInterface(queueKey,q.Get())))
         trace("analog: unsupported presentation interface, bypass");
@@ -332,4 +362,55 @@ extern "C" __declspec(dllexport) AnalogPublish analog_start_v2(Log log,int reque
     }
     trace("analog: watching for translator output, mode=%d receiver=" ANALOG_VERSION "",mode);
     return publish;
+}
+extern "C" __declspec(dllexport) int recorder_start_v3(const RecorderSettings *want) {
+    if(!trace || !want || !want->path || lstrlenW(want->path)>=MAX_PATH*2 || !presents.load()) {
+        recorderSay(REC_FAILED,"The game's picture was not found");
+        return trace!=nullptr;
+    }
+    int state=recState.load();
+    if(state==REC_ON || state==REC_SAVING) return 0;
+    auto *r=new(std::nothrow) Recorder;
+    if(!r) return 0;
+    lstrcpynW(r->path,want->path,MAX_PATH*2);
+    r->wantHeight=want->height; r->fps=want->fps; r->mbps=want->mbps;
+    r->sameCard=want->same_card!=0;
+    recorderSay(REC_ON,"");
+    AcquireSRWLockExclusive(&renderLock);
+    recording=r;
+    ReleaseSRWLockExclusive(&renderLock);
+    HANDLE t=CreateThread(nullptr,0,recorderEntry,r,0,nullptr);
+    if(!t) {
+        AcquireSRWLockExclusive(&renderLock);
+        recording=nullptr;
+        ReleaseSRWLockExclusive(&renderLock);
+        delete r;
+        recorderSay(REC_FAILED,"Windows is out of resources");
+        return 1;
+    }
+    CloseHandle(t);
+    return 1;
+}
+extern "C" __declspec(dllexport) void recorder_stop() {
+    // The lock keeps the recorder alive: its thread clears `recording` under it before leaving.
+    AcquireSRWLockShared(&renderLock);
+    if(Recorder *r=recording.load()) { r->stop=true; SetEvent(r->wake); }
+    ReleaseSRWLockShared(&renderLock);
+}
+extern "C" __declspec(dllexport) void recorder_pause(int on) {
+    AcquireSRWLockExclusive(&renderLock); // never in the middle of a picture
+    if(Recorder *r=recording.load()) r->pause(on!=0);
+    ReleaseSRWLockExclusive(&renderLock);
+}
+extern "C" __declspec(dllexport) void recorder_poll(RecorderStatus *out) {
+    *out=RecorderStatus{};
+    out->available=presents.load()!=0;
+    AcquireSRWLockShared(&recorderLock);
+    out->state=recState;
+    memcpy(out->text,recText,sizeof(recText));
+    ReleaseSRWLockShared(&recorderLock);
+    if(TryAcquireSRWLockShared(&renderLock)) {
+        if(Recorder *r=recording.load()) { out->seconds=r->seconds; out->dropped=r->dropped; }
+        ReleaseSRWLockShared(&renderLock);
+    }
 }

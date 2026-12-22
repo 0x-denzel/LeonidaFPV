@@ -1,8 +1,8 @@
 diff --git a/include/libfpv.h b/include/libfpv.h
-index a0263e2..a3756b6 100644
+index 7393cf2e3a69c8bd83d8f03ab2221bb5ebafe77e..6ad8fa71cdd22dbc4ac8818e5769425e8c01bc1f 100644
 --- a/include/libfpv.h
 +++ b/include/libfpv.h
-@@ -1907,6 +1907,70 @@ FPV_API fpv_result fpv_osd_render_rgba(const fpv_frame *frame, uint8_t *rgba, ui
+@@ -1951,6 +1951,70 @@ FPV_API fpv_result fpv_osd_render_rgba(const fpv_frame *frame, uint8_t *rgba, ui
  FPV_API float fpv_camera_get_fov(void);
  FPV_API fpv_result fpv_camera_set_fov(float degrees);
  
@@ -74,14 +74,21 @@ index a0263e2..a3756b6 100644
   * Audio
   * ======================================================================== */
 diff --git a/src/client/api.cpp b/src/client/api.cpp
-index 42e6d02..c72ab50 100644
+index 7eb09c2b4dab46187c5fcca347a530bf43fec346..48d817fe71edde08749e37b62ec9d38b1bf7ac05 100644
 --- a/src/client/api.cpp
 +++ b/src/client/api.cpp
-@@ -73,7 +73,11 @@ void loadSettings() {
+@@ -120,7 +120,6 @@ void loadSettings() {
+                      : hear == "pilot" ? HearFrom::Pilot
                       : hear == "off"   ? HearFrom::Off
                                         : HearFrom::Auto;
-         s.osdStyle = j.value("osdStyle", s.osdStyle);
 -        s.cameraUptilt = j.value("cameraUptilt", s.cameraUptilt);
+         s.wingUptilt = std::clamp(j.value("wingUptilt", 0.f), -30.f, 30.f);
+         auto loadWing = [&](const char *model, WingRates &rates, bool shared) {
+             if (!j.contains(model) || !j[model].is_object()) return;
+@@ -173,6 +172,11 @@ void loadSettings() {
+         // Keep the original shared settings in place for existing profiles.
+         loadWing("chupito", s.wing.chupitoRates, true);
+         loadWing("mojitoGT", s.wing.mojitoRates, false);
 +        bool hasStep = j.contains("gimbalStepDeg");
 +        s.gimbalStepDeg = std::clamp(j.value("gimbalStepDeg", s.gimbalStepDeg), 1.0f, 15.0f);
 +        float rawTilt = j.value("cameraUptilt", kCameraTiltPreset);
@@ -90,15 +97,15 @@ index 42e6d02..c72ab50 100644
          s.cameraFov = j.value("cameraFov", s.cameraFov);
          s.cameraFisheye = std::clamp(j.value("cameraFisheye", s.cameraFisheye), 0.0f, 1.0f);
          s.chaseSmoothing = j.value("chaseSmoothing", s.chaseSmoothing);
-@@ -168,6 +172,7 @@ void saveSettings() {
+@@ -268,6 +272,7 @@ void saveSettings() {
                                                             : "auto"},
-               {"osdStyle", s.osdStyle},
                {"cameraUptilt", s.cameraUptilt},
+               {"wingUptilt", s.wingUptilt},
 +              {"gimbalStepDeg", s.gimbalStepDeg},
                {"cameraFov", s.cameraFov},
                {"cameraFisheye", s.cameraFisheye},
                {"chaseSmoothing", s.chaseSmoothing},
-@@ -271,13 +276,27 @@ float osdAspect() {
+@@ -388,6 +393,20 @@ float osdAspect() {
      return a > 0.5f ? a : 4.0f / 3.0f;
  }
  
@@ -119,19 +126,20 @@ index 42e6d02..c72ab50 100644
  // Betaflight's FPV camera angle (fpv_mix_degrees, the Configurator's "FPV
  // Camera Angle", 0-90, used by FPV ANGLE MIX mode) follows libfpv's camera
  // uptilt, whose slider goes to 70. Saved only when it differs.
- void syncBetaflightCameraAngle() {
+@@ -395,7 +414,7 @@ void syncBetaflightCameraAngle() {
      Lib &L = lib();
      const DronePreset &p = currentPreset();
+     if (p.isWing()) return;
 -    float tilt = L.settings.cameraUptilt >= 0 ? L.settings.cameraUptilt : p.camera.uptiltDeg;
 +    float tilt = L.settings.cameraUptilt > -900.0f ? L.settings.cameraUptilt : p.camera.uptiltDeg;
      int deg = std::clamp((int)std::lround(tilt), 0, 90);
      std::string out;
      if (L.server->cli("get fpv_mix_degrees\n", out) != CliResult::Ok) return;
 diff --git a/src/client/api_present.cpp b/src/client/api_present.cpp
-index f48819a..f28836e 100644
+index 237bb519c2368db76a0443587af0ae1922773520..787cc6012e65101424d76ad0c7e7994fcb003782 100644
 --- a/src/client/api_present.cpp
 +++ b/src/client/api_present.cpp
-@@ -9,6 +9,7 @@
+@@ -10,6 +10,7 @@
  #include "audio/synth.h"
  #include "lib.h"
  #include "osd/osd.h"
@@ -139,8 +147,8 @@ index f48819a..f28836e 100644
  #include "overlay/overlay.h"
  
  using namespace fpv;
-@@ -270,6 +271,250 @@ FPV_API fpv_result fpv_camera_set_fov(float degrees) {
-     return FPV_OK;
+@@ -308,6 +309,250 @@ static OsdCanvas frameCanvas(const fpv_frame *frame) {
+     return c;
  }
  
 +FPV_API float fpv_camera_get_uptilt(void) {
@@ -389,8 +397,8 @@ index f48819a..f28836e 100644
 +
  FPV_API const fpv_draw_data *fpv_osd_draw_data(const fpv_frame *frame, float width, float height,
                                                fpv_osd_style style) {
-     Lib &L = lib();
-@@ -471,4 +716,9 @@ FPV_API void fpv_overlay_show_notice(int notice) {
+     (void)style;  // the canvas sets the look
+@@ -508,4 +753,9 @@ FPV_API void fpv_overlay_show_notice(int notice) {
      overlay().showNotice(notice);
  }
  
@@ -401,10 +409,10 @@ index f48819a..f28836e 100644
 +
  }  // extern "C"
 diff --git a/src/client/api_replay.cpp b/src/client/api_replay.cpp
-index 05baff9..82716e1 100644
+index 0ad90b5960ace6ca9b6b26d21c616d05055a2dba..938bcd0aea13c6628589435976f1add4a0afeb07 100644
 --- a/src/client/api_replay.cpp
 +++ b/src/client/api_replay.cpp
-@@ -495,6 +495,11 @@ void ghostTick(float frameDt, fpv_frame &f) {
+@@ -517,6 +517,11 @@ void ghostTick(float frameDt, fpv_frame &f) {
      }
  }
  
@@ -416,7 +424,7 @@ index 05baff9..82716e1 100644
  static void startReplay(std::shared_ptr<Recording> rec, bool ghost) {
      Lib &L = lib();
      Lib::Replay &R = L.replay;
-@@ -513,7 +518,7 @@ static void startReplay(std::shared_ptr<Recording> rec, bool ghost) {
+@@ -535,7 +540,7 @@ static void startReplay(std::shared_ptr<Recording> rec, bool ghost) {
      // The recorder keeps up to two seconds from before arming. A change
      // of spawn point can be in that lead-in. Keep it seekable, but start
      // at the first arm, always in the recorded world coordinates.
@@ -425,16 +433,16 @@ index 05baff9..82716e1 100644
          for (const auto &k : R.rec->meta().markers) {
              if (k.kind != FPV_MARKER_ARM) continue;
              const double t = k.simTime - R.rec->meta().start;
-@@ -650,7 +655,7 @@ std::string renameRecording(const std::string &path, const std::string &title, s
+@@ -672,7 +677,7 @@ std::string renameRecording(const std::string &path, const std::string &title, s
  bool replayLockedByCheats() {
      Lib &L = lib();
      if (L.replay.playing && !L.replay.ghost) return false;
 -    if (L.hostName != "larp-fpv" && !cheatsLocked()) return false;
 +    if (!pausedPlaybackHost(L) && !cheatsLocked()) return false;
-     return L.lastFrameValid && !(L.lastFrame.flags & FPV_DRONE_REPLAY) && (L.lastFrame.flags & FPV_DRONE_ARMED);
+     return L.lastFrameValid && !(L.lastFrame.flags & FPV_DRONE_REPLAY) &&
+            (L.lastFrame.flags & (FPV_DRONE_ARMED | FPV_DRONE_WING_AIRBORNE));
  }
- 
-@@ -920,8 +925,8 @@ FPV_API fpv_result fpv_replay_play(const char *path) {
+@@ -943,8 +948,8 @@ FPV_API fpv_result fpv_replay_play(const char *path) {
  
  FPV_API fpv_result fpv_replay_ghost(const char *path) {
      REPLAY_INIT();
@@ -446,24 +454,24 @@ index 05baff9..82716e1 100644
          return setError(FPV_ERROR_BUSY, "Start or resume a drone before playback.");
      if (!L.droneExists) return setError(FPV_ERROR_NOT_FOUND, "a ghost flies with the drone: create one first");
 diff --git a/src/client/frame.cpp b/src/client/frame.cpp
-index a830f26..df276b8 100644
+index 12fe34e093b9e227d91fd4369d28cfc2e7d442ab..28fe370e7c2dbe02e2f37b40dfbaf07850f83d3a 100644
 --- a/src/client/frame.cpp
 +++ b/src/client/frame.cpp
-@@ -699,7 +699,8 @@ extern "C" FPV_API fpv_result fpv_drone_tick(fpv_drone *d, float frameDt, fpv_fr
+@@ -751,7 +751,8 @@ extern "C" FPV_API fpv_result fpv_drone_tick(fpv_drone *d, float frameDt, fpv_fr
  
      // --- cameras ---------------------------------------------------------------
      const DronePreset &p = currentPreset();
--    float tilt = (L.settings.cameraUptilt >= 0 ? L.settings.cameraUptilt : p.camera.uptiltDeg) * kPi / 180.0f;
-+    applyGimbalInput();
-+    float tilt = (L.settings.cameraUptilt > -900.0f ? L.settings.cameraUptilt : p.camera.uptiltDeg) * kPi / 180.0f;
+-    float tilt = (p.isWing() ? L.settings.wingUptilt : L.settings.cameraUptilt >= 0 ? L.settings.cameraUptilt : p.camera.uptiltDeg) * kPi / 180.0f;
++    if (!p.isWing()) applyGimbalInput();
++    float tilt = (p.isWing() ? L.settings.wingUptilt : L.settings.cameraUptilt > -900.0f ? L.settings.cameraUptilt : p.camera.uptiltDeg) * kPi / 180.0f;
      float fov = L.settings.cameraFov > 0 ? L.settings.cameraFov : p.camera.fovYDeg;
      Vec3 camPos = pos + rotate(rot, p.camera.offset);
      Vec3 camFwd = rotate(rot, {0, std::sin(tilt), std::cos(tilt)});
 diff --git a/src/client/input/input.cpp b/src/client/input/input.cpp
-index 3cc5c53..c4f2bfc 100644
+index 992cde961fcd5ecb30460eead8612d546c940c7d..35a22cc74e322dedc507c82fc1a36e29084e2a83 100644
 --- a/src/client/input/input.cpp
 +++ b/src/client/input/input.cpp
-@@ -106,12 +106,14 @@ void InputManager::loadMappings() {
+@@ -108,12 +108,14 @@ void InputManager::loadMappings() {
              m.guid = jm.value("guid", "");
              m.name = jm.value("name", "");
              m.complete = jm.value("complete", false);
@@ -478,7 +486,7 @@ index 3cc5c53..c4f2bfc 100644
                  b.isSwitch = jb.value("switch", false);
                  b.analog = jb.value("analog", false);
                  b.min = jb.value("min", -1.0f);
-@@ -121,6 +123,8 @@ void InputManager::loadMappings() {
+@@ -123,6 +125,8 @@ void InputManager::loadMappings() {
              };
              auto &chs = jm.at("channels");
              for (size_t i = 0; i < (size_t)kChannelCount && i < chs.size(); i++) m.channels[i] = readBinding(chs[i]);
@@ -487,16 +495,17 @@ index 3cc5c53..c4f2bfc 100644
              auto ctl = jm.find("controls");
              if (ctl != jm.end() && ctl->is_object())
                  for (auto it = ctl->begin(); it != ctl->end(); ++it) m.controls[it.key()] = readBinding(it.value());
-@@ -145,12 +149,15 @@ void InputManager::saveMappings() {
+@@ -147,12 +151,15 @@ void InputManager::saveMappings() {
          jm["guid"] = m.guid;
          jm["name"] = m.name;
          jm["complete"] = m.complete;
 +        if (m.deadzone > 1e-4f) jm["deadzone"] = m.deadzone;
          auto binding = [](const ChannelBinding &b) {
--            return json{{"axis", b.axis},     {"button", b.button}, {"inverted", b.inverted}, {"toggle", b.toggle}, {"switch", b.isSwitch},
+-            return json{{"axis", b.axis},     {"button", b.button}, {"inverted", b.inverted}, {"toggle", b.toggle}, {"switch", b.isSwitch}, {"analog", b.analog},
+-                        {"min", b.min},       {"center", b.center}, {"max", b.max}};
 +            return json{{"axis", b.axis},     {"button", b.button}, {"inverted", b.inverted}, {"toggle", b.toggle},
 +                        {"hold", b.hold},     {"switch", b.isSwitch},
-                         {"analog", b.analog}, {"min", b.min},       {"center", b.center}, {"max", b.max}};
++                        {"analog", b.analog}, {"min", b.min},       {"center", b.center}, {"max", b.max}};
          };
          jm["channels"] = json::array();
          for (auto &b : m.channels) jm["channels"].push_back(binding(b));
@@ -504,7 +513,7 @@ index 3cc5c53..c4f2bfc 100644
          if (!m.controls.empty()) {
              jm["controls"] = json::object();
              for (auto &kv : m.controls) jm["controls"][kv.first] = binding(kv.second);
-@@ -327,22 +334,46 @@ static float applyCalibration(const ChannelBinding &b, float raw) {
+@@ -329,22 +336,46 @@ static float applyCalibration(const ChannelBinding &b, float raw) {
      return b.inverted ? -v : v;
  }
  
@@ -554,7 +563,7 @@ index 3cc5c53..c4f2bfc 100644
              // a press (not the release) flips the switch
              bool pressed = v > 0;
              if (pressed && !m_togglePressed[c]) m_toggleOn[c] = !m_toggleOn[c];
-@@ -354,11 +385,6 @@ bool InputManager::mapRadio(const RawDevice &d, const DeviceMapping &m, float ou
+@@ -356,11 +387,6 @@ bool InputManager::mapRadio(const RawDevice &d, const DeviceMapping &m, float ou
      return true;
  }
  
@@ -566,7 +575,7 @@ index 3cc5c53..c4f2bfc 100644
  // Gamepad (degraded): mode 2 sticks, throttle from the left stick where the
  // centre is idle, A toggles arm, Y toggles turtle, ANGLE mode on (AUX2 high).
  // LarpFPV: X / Square switches between ANGLE and ACRO; B / Circle is left to
-@@ -494,7 +520,7 @@ static const DeviceMapping *sameNameMapping(const std::vector<DeviceMapping> &ma
+@@ -496,7 +522,7 @@ static const DeviceMapping *sameNameMapping(const std::vector<DeviceMapping> &ma
          if (!mm.complete || d.name.empty() || mm.name != d.name) continue;
          bool fits = std::all_of(mm.channels.begin(), mm.channels.end(), [&](const ChannelBinding &b) {
              return b.axis < (int)d.axes.size() && b.button < (int)d.buttons.size();
@@ -575,7 +584,7 @@ index 3cc5c53..c4f2bfc 100644
          if (!fits) continue;
          static std::string logged;  // once per new GUID
          if (logged != d.guid) {
-@@ -606,7 +632,7 @@ void InputManager::update(double wallTime, float dt, float out[kChannelCount], b
+@@ -609,7 +635,7 @@ void InputManager::update(double wallTime, float dt, float out[kChannelCount], b
          if (radio) {
              controlRadio = radio;
              controlMap = radioMap;
@@ -584,9 +593,9 @@ index 3cc5c53..c4f2bfc 100644
              st.source = InputSource::Radio;
              st.deviceName = radio->name;
  #if defined(LIBFPV_KAMIKAZE)
-@@ -653,12 +679,330 @@ void InputManager::update(double wallTime, float dt, float out[kChannelCount], b
-         m_toggleGuid.clear();
-     }
+@@ -670,12 +696,330 @@ void InputManager::update(double wallTime, float dt, float out[kChannelCount], b
+     wingPanel.radio = !m_wizardActive && (st.source==InputSource::Radio || st.source==InputSource::Host);
+     wingPanel.buttons = m_wizardActive ? 0 : wingButtons;
      // the wizard's presses are not the game's
 -    if (!m_wizardActive) updateControls(controlRadio, controlMap, dt, m_padsOut);
 +    if (!m_wizardActive) {
@@ -917,7 +926,7 @@ index 3cc5c53..c4f2bfc 100644
      std::lock_guard<std::mutex> lock(m_mutex);
      m_radioWasActive = false;
 diff --git a/src/client/input/input.h b/src/client/input/input.h
-index 30a1a8f..59c957c 100644
+index 9bccddbcf35a93959437c5881fc12956f4ef4d4b..6d8b0e43afad3550f45ebc35777ae83f48880605 100644
 --- a/src/client/input/input.h
 +++ b/src/client/input/input.h
 @@ -32,6 +32,9 @@ struct ChannelBinding {
@@ -930,7 +939,7 @@ index 30a1a8f..59c957c 100644
      // A game control's radio switch, not a button (the setup's "It's a
      // button" box unticked): an instant control acts on each flip of it,
      // to ON and back to OFF.
-@@ -49,12 +52,47 @@ struct DeviceMapping {
+@@ -50,12 +53,47 @@ struct DeviceMapping {
      std::string guid;
      std::string name;
      std::array<ChannelBinding, kChannelCount> channels{};
@@ -978,7 +987,7 @@ index 30a1a8f..59c957c 100644
  // A switch binding `b` of mapping `m` (an AUX channel or a game control)
  // for the raw axis value: +1 when the switch is nearer its "on" position
  // than half the way to any other known position of that axis (rest, or
-@@ -299,13 +337,27 @@ public:
+@@ -302,13 +340,27 @@ public:
      bool pollControl(uint32_t id, uint32_t &presses);
      bool controlOn(uint32_t id);
  
@@ -1007,7 +1016,7 @@ index 30a1a8f..59c957c 100644
  
      std::mutex m_mutex;
      std::string m_dataDir;
-@@ -340,8 +392,9 @@ private:
+@@ -344,8 +396,9 @@ private:
      bool m_padBomb = false, m_padBombPrev = false;
  #endif
      float m_lastOut[kChannelCount];
@@ -1019,7 +1028,7 @@ index 30a1a8f..59c957c 100644
      std::string m_toggleGuid;
  
      std::vector<ControlDesc> m_controls;
-@@ -354,6 +407,13 @@ private:
+@@ -358,6 +411,13 @@ private:
      std::string m_preferredGuid, m_preferredName;
      bool m_preferredWasMissing = false;
      bool m_radioWasActive = false;
@@ -1034,7 +1043,7 @@ index 30a1a8f..59c957c 100644
  
  }  // namespace fpv
 diff --git a/src/client/input/sdl_backend.cpp b/src/client/input/sdl_backend.cpp
-index 4aaa6fb..59a7e31 100644
+index 4aaa6fb7a430328df1a26da75d31a0c435b74112..59a7e315af1e050e4fe5af7890ddc77a0908768b 100644
 --- a/src/client/input/sdl_backend.cpp
 +++ b/src/client/input/sdl_backend.cpp
 @@ -34,6 +34,11 @@ public:
@@ -1050,45 +1059,44 @@ index 4aaa6fb..59a7e31 100644
              error = SDL_GetError();
              return false;
 diff --git a/src/client/lib.h b/src/client/lib.h
-index 8895acb..73d50d2 100644
+index f84e802387ade4a134c33f75ed655586ad458ae6..007b09b4ee52e2c3b2b0dc0bb444e640b5babb15 100644
 --- a/src/client/lib.h
 +++ b/src/client/lib.h
-@@ -38,6 +38,10 @@ class AudioSynth;
- // Off (LarpFPV): no drone sound at all, and the game hears its own sounds from the pilot.
- enum class HearFrom { Auto = 0, Drone = 1, Pilot = 2, Off = 3 };
+@@ -41,6 +41,9 @@ enum class HearFrom { Auto = 0, Drone = 1, Pilot = 2, Off = 3 };
  
+ // Settings::gravityScale's range (the overlay slider's, loadSettings clamps to it)
+ constexpr float kGravityScaleMin = 0.5f, kGravityScaleMax = 2.0f;
 +constexpr float kCameraTiltPreset = -999.0f;
 +constexpr float kGimbalMinDeg = -85.0f;
 +constexpr float kGimbalMaxDeg = 75.0f;
-+
+ 
  struct Settings {
      std::string preset;          // file name of the selected preset
-     int overlayToggleKey = FPV_KEY_F8;
-@@ -46,8 +50,9 @@ struct Settings {
+@@ -49,8 +52,9 @@ struct Settings {
+     float beepVolume = 0.1f;   // Betaflight's other beeps
      float windNoiseVolume = 0.1f;  // the air over the onboard camera's mic
      HearFrom hearFrom = HearFrom::Auto;
-     int osdStyle = FPV_OSD_STYLE_ANALOG;
 -    // camera overrides (< 0 = use the preset's value)
 -    float cameraUptilt = -1, cameraFov = -1;
 +    // camera overrides (cameraUptilt <= -900 = use the preset's value)
 +    float cameraUptilt = kCameraTiltPreset, cameraFov = -1;
 +    float gimbalStepDeg = 5.0f;  // degrees per notch on scroll-wheel gimbal dial
+     float wingUptilt = 0;
+     WingSettings wing;
      float cameraFisheye = 0.5f;  // lens strength 0..1, 0 = off (the preset's own k1/k2)
-     bool chaseSmoothing = true;
-     // the video feed post-process (frame.video_feed), on by default in games that draw it
-@@ -370,6 +375,7 @@ const DronePreset &currentPreset();
+@@ -379,6 +383,7 @@ const DronePreset &currentPreset();
  // Betaflight's fpv_mix_degrees from the camera uptilt setting (the CLI
  // through the server). Saving suspends RX briefly: disarm first.
  void syncBetaflightCameraAngle();
 +void applyGimbalInput();
  // The OSD rows the current quad's video shows (13 when its camera preset asks
- // for NTSC's 13 rows, else FPV_OSD_ROWS).
+ // for NTSC's 13 rows, an HD canvas's rows, else FPV_OSD_ROWS).
  int osdVisibleRows();
 diff --git a/src/client/overlay/overlay.cpp b/src/client/overlay/overlay.cpp
-index ee25c8d..33921e1 100644
+index d152767adba7373abeae0f4c814711d591ebb482..274daa02fecda232f3346e74180a7ec2c081ff92 100644
 --- a/src/client/overlay/overlay.cpp
 +++ b/src/client/overlay/overlay.cpp
-@@ -721,6 +721,14 @@ void Overlay::wizardUi(const std::vector<RawDevice> &devs) {
+@@ -819,6 +819,14 @@ void Overlay::wizardUi(const std::vector<RawDevice> &devs) {
              ImGui::SetTooltip("Bind it here and unbind it from what used it (Back undoes it).");
          ImGui::TextDisabled("Or use another switch.");
      }
@@ -1103,7 +1111,7 @@ index ee25c8d..33921e1 100644
  #if defined(LIBFPV_KAMIKAZE)
      if (m_wizard.step() == RadioWizard::Step::ExplodeSwitch)
          ImGui::TextDisabled("A push button or a spring-loaded switch: press it once and let go. It explodes while "
-@@ -762,7 +770,13 @@ void Overlay::wizardUi(const std::vector<RawDevice> &devs) {
+@@ -860,7 +868,13 @@ void Overlay::wizardUi(const std::vector<RawDevice> &devs) {
          if (!m_wizardSaved) {
              // persisted once; flight input switches to the mapped radio
              DeviceMapping m = m_wizard.mapping();
@@ -1118,7 +1126,7 @@ index ee25c8d..33921e1 100644
                  // only the controls set up here change, whatever else is set up now
                  DeviceMapping cur;
                  if (L.input.getMapping(m.guid, cur)) {
-@@ -780,7 +794,7 @@ void Overlay::wizardUi(const std::vector<RawDevice> &devs) {
+@@ -878,7 +892,7 @@ void Overlay::wizardUi(const std::vector<RawDevice> &devs) {
                                                 true);
              }
  #if defined(LIBFPV_KAMIKAZE)
@@ -1127,7 +1135,7 @@ index ee25c8d..33921e1 100644
              } else if (m_wizard.bombSwitchesOnly()) {
                  // only AUX7 / AUX8 change, whatever else is set up now
                  DeviceMapping cur;
-@@ -800,12 +814,21 @@ void Overlay::wizardUi(const std::vector<RawDevice> &devs) {
+@@ -898,12 +912,21 @@ void Overlay::wizardUi(const std::vector<RawDevice> &devs) {
              L.input.setWizardActive(false);
              m_wizardSaved = true;
          }
@@ -1151,10 +1159,10 @@ index ee25c8d..33921e1 100644
                  DeviceMapping cur;
                  L.input.getMapping(dev->guid, cur);
                  std::vector<ControlDesc> controls = m_wizard.controlsBeingSetUp();
-@@ -950,6 +973,22 @@ void Overlay::tabRadio() {
-                     ImGui::SetTooltip("Put this game's own controls on switches or buttons of your radio. The sticks "
+@@ -1188,6 +1211,22 @@ void Overlay::tabRadio() {
                                        "and flight modes stay as they are.");
              }
+             if (ui::collapsingHeader("Edit channels")) channelEditor(L.input, d, m);
 +            ImGui::SameLine();
 +            if (ImGui::Button("Set up gimbal dial")) {
 +                m_wizard.startGimbalDial(d, m);
@@ -1174,7 +1182,7 @@ index ee25c8d..33921e1 100644
          }
          ImGui::PopID();
          ImGui::Separator();
-@@ -973,6 +1012,29 @@ void Overlay::startControlSetup(const RawDevice &dev, const std::vector<ControlD
+@@ -1211,6 +1250,29 @@ void Overlay::startControlSetup(const RawDevice &dev, const std::vector<ControlD
      m_requestTab = &Overlay::tabRadio;
  }
  
@@ -1204,36 +1212,36 @@ index ee25c8d..33921e1 100644
  namespace {
  
  const char *padButtonName(int b) {
-@@ -1784,12 +1846,14 @@ void Overlay::tabImport() {
+@@ -2061,12 +2123,14 @@ void Overlay::tabImport() {
  void Overlay::tabCamera() {
      Lib &L = lib();
      const DronePreset &p = currentPreset();
--    float tilt = L.settings.cameraUptilt >= 0 ? L.settings.cameraUptilt : p.camera.uptiltDeg;
-+    float tilt = L.settings.cameraUptilt > -900.0f ? L.settings.cameraUptilt : p.camera.uptiltDeg;
+-    float tilt = p.isWing() ? L.settings.wingUptilt : (L.settings.cameraUptilt >= 0 ? L.settings.cameraUptilt : p.camera.uptiltDeg);
++    float tilt = p.isWing() ? L.settings.wingUptilt : (L.settings.cameraUptilt > -900.0f ? L.settings.cameraUptilt : p.camera.uptiltDeg);
      float fov = L.settings.cameraFov > 0 ? L.settings.cameraFov : p.camera.fovYDeg;
--    bool changed = ui::sliderFloat("Camera uptilt (deg)", &tilt, 0, 70, "%.0f");
-+    bool changed = ui::sliderFloat("Camera uptilt (deg)", &tilt, kGimbalMinDeg, kGimbalMaxDeg, "%.0f");
+-    bool changed = ui::sliderFloat(p.isWing() ? "Wing tilt (deg)" : "Camera uptilt (deg)", &tilt, p.isWing() ? -30 : 0, p.isWing() ? 30 : 70, "%.0f");
++    bool changed = ui::sliderFloat(p.isWing() ? "Wing tilt (deg)" : "Camera uptilt (deg)", &tilt, p.isWing() ? -30 : kGimbalMinDeg, p.isWing() ? 30 : kGimbalMaxDeg, "%.0f");
      bool done = ImGui::IsItemDeactivatedAfterEdit();
      changed |= ui::sliderFloat("Field of view (vertical, deg)", &fov, 60, 150, "%.0f");
      done |= ImGui::IsItemDeactivatedAfterEdit();
 +    ui::sliderFloat("Gimbal dial step (deg)", &L.settings.gimbalStepDeg, 1.0f, 15.0f, "%.0f");
 +    done |= ImGui::IsItemDeactivatedAfterEdit();
      if (changed) {
-         L.settings.cameraUptilt = tilt;
-         L.settings.cameraFov = fov;
-@@ -1802,8 +1866,9 @@ void Overlay::tabCamera() {
-     }
+         if (p.isWing()) L.settings.wingUptilt = tilt;
+         else L.settings.cameraUptilt = tilt;
+@@ -2081,8 +2145,9 @@ void Overlay::tabCamera() {
      if (done) saveSettings();
      if (ImGui::Button("Use the drone's defaults")) {
--        L.settings.cameraUptilt = -1;
-+        L.settings.cameraUptilt = kCameraTiltPreset;
+         if (p.isWing()) L.settings.wingUptilt = 0;
+-        else L.settings.cameraUptilt = -1;
++        else L.settings.cameraUptilt = kCameraTiltPreset;
          L.settings.cameraFov = -1;
 +        L.settings.gimbalStepDeg = 5.0f;
          L.settings.cameraFisheye = Settings{}.cameraFisheye;
          saveSettings();
          done = true;
 diff --git a/src/client/overlay/overlay.h b/src/client/overlay/overlay.h
-index 7189564..11a2546 100644
+index ee48462489b558cb68a158915486301b08ca6955..b0019f36edc3bdbe44439e1c513794ffb1cb1115 100644
 --- a/src/client/overlay/overlay.h
 +++ b/src/client/overlay/overlay.h
 @@ -48,6 +48,8 @@ public:
@@ -1246,7 +1254,7 @@ index 7189564..11a2546 100644
      // Shows one of the notices now (FPV_OVERLAY_NOTICE_*), seen before or not.
      void previewNotice(int notice);
 diff --git a/src/client/overlay/radio_wizard.cpp b/src/client/overlay/radio_wizard.cpp
-index 611645a..a37f318 100644
+index 611645ad5344f5946fb5d1f44400b732c3204b2a..a37f318fa472edb4ade7a0958682d90b8fc83342 100644
 --- a/src/client/overlay/radio_wizard.cpp
 +++ b/src/client/overlay/radio_wizard.cpp
 @@ -14,6 +14,8 @@ constexpr float kMoveThreshold = 0.35f;  // raw units (-1..1) a stick must move
@@ -1452,7 +1460,7 @@ index 611645a..a37f318 100644
      if (m_bombOnly) return m_step == Step::Rest ? 0.0f : m_step == Step::BombArmSwitch ? 1 / 3.0f : 2 / 3.0f;
  #endif
 diff --git a/src/client/overlay/radio_wizard.h b/src/client/overlay/radio_wizard.h
-index cbc51b0..6c1a918 100644
+index cbc51b0c024a64122535b30d2bbdc4f0bad10382..6c1a918c77b65fa6a169a69d28554846047215ef 100644
 --- a/src/client/overlay/radio_wizard.h
 +++ b/src/client/overlay/radio_wizard.h
 @@ -27,6 +27,7 @@ public:
@@ -1503,10 +1511,10 @@ index cbc51b0..6c1a918 100644
      DeviceMapping m_mapping;
      std::vector<float> m_rest;
 diff --git a/tests/test_input.cpp b/tests/test_input.cpp
-index a59cec3..0a77d9a 100644
+index e801aa31b44aa27c9745a29155a6e64c0aaf073c..7af5777bc4faf2bf01083d67f000bf78205ed9c6 100644
 --- a/tests/test_input.cpp
 +++ b/tests/test_input.cpp
-@@ -250,6 +250,89 @@ int main() {
+@@ -292,6 +292,89 @@ int main() {
          absent.update(6.2, 0.01f, out, lost);
          CHECK(lost, "chosen radio gone: failsafe as before");
      }
@@ -1597,7 +1605,7 @@ index a59cec3..0a77d9a 100644
      std::printf("%d checks, %d failures\n", g_checks, g_failures);
      return g_failures ? 1 : 0;
 diff --git a/tests/test_wizard.cpp b/tests/test_wizard.cpp
-index 5ad0067..15b59a4 100644
+index 5ad0067c9a9a0c41317ea34c5cd87ec1dfd6d599..15b59a404d1d7198049af3d4eece88cbe8da17f7 100644
 --- a/tests/test_wizard.cpp
 +++ b/tests/test_wizard.cpp
 @@ -94,8 +94,10 @@ void testSharedThreePositionSwitch() {

@@ -100,7 +100,19 @@ struct DroneMeta {
     video: &'static str,
 }
 
-const DRONES: [DroneMeta; 11] = [
+const MAVIC: &str = "DJI Mavic 3";
+
+const DRONES: [DroneMeta; 16] = [
+    DroneMeta {
+        name: MAVIC,
+        hero: "mavic3",
+        weight: "899 g",
+        battery: "4S 5000mAh",
+        motor: "800kV",
+        props: "9.4x5.3x2",
+        cam: "Hasselblad 4/3",
+        video: "Digital",
+    },
     DroneMeta {
         name: "DJI Avata 2",
         hero: "avata2",
@@ -120,6 +132,26 @@ const DRONES: [DroneMeta; 11] = [
         props: "5.1x4.3x3",
         cam: "HDZero Nano 90",
         video: "Digital / Analog",
+    },
+    DroneMeta {
+        name: "itsFPV ERA 5-inch",
+        hero: "era",
+        weight: "600 g",
+        battery: "6S 1100mAh",
+        motor: "2306.5 1750kV",
+        props: "5.1x3x3",
+        cam: "Caddx Ratel 2",
+        video: "Analog",
+    },
+    DroneMeta {
+        name: "itsFPV ERA 5-inch with Osmo Nano",
+        hero: "era_nano",
+        weight: "680 g",
+        battery: "6S 1100mAh",
+        motor: "2306.5 1750kV",
+        props: "5.1x3x3",
+        cam: "Ratel 2 + Osmo Nano",
+        video: "Analog",
     },
     DroneMeta {
         name: "PropEater(5\" Racer)",
@@ -143,7 +175,7 @@ const DRONES: [DroneMeta; 11] = [
     },
     DroneMeta {
         name: "SkyDart350(3.5\")",
-        hero: "five",
+        hero: "gta",
         weight: "265 g",
         battery: "4S 850mAh",
         motor: "1404 3800kV",
@@ -153,7 +185,7 @@ const DRONES: [DroneMeta; 11] = [
     },
     DroneMeta {
         name: "vtx-slayer-one(4\")",
-        hero: "five",
+        hero: "slayer",
         weight: "310 g",
         battery: "4S 850mAh",
         motor: "1804 3450kV",
@@ -163,7 +195,7 @@ const DRONES: [DroneMeta; 11] = [
     },
     DroneMeta {
         name: "vtx-slayer-one(3\")",
-        hero: "whoop75",
+        hero: "slayer",
         weight: "225 g",
         battery: "4S 650mAh",
         motor: "1404 4500kV",
@@ -183,7 +215,7 @@ const DRONES: [DroneMeta; 11] = [
     },
     DroneMeta {
         name: "Fluid75 II",
-        hero: "whoop75",
+        hero: "fluid75",
         weight: "38 g",
         battery: "1S 450mAh",
         motor: "0802 19500kV",
@@ -203,13 +235,33 @@ const DRONES: [DroneMeta; 11] = [
     },
     DroneMeta {
         name: "Nomade (7\" long range)",
-        hero: "seven",
+        hero: "nomade",
         weight: "940 g",
         battery: "6S 4000mAh",
         motor: "2806.5 1300kV",
         props: "7x3.5x3",
         cam: "Caddx Polar",
         video: "Digital / Analog",
+    },
+    DroneMeta {
+        name: "TBS Chupito (INAV)",
+        hero: "chupito",
+        weight: "650 g",
+        battery: "6S",
+        motor: "One pusher",
+        props: "5x3x3",
+        cam: "800 mm span",
+        video: "Analog",
+    },
+    DroneMeta {
+        name: "TBS Mojito GT (INAV)",
+        hero: "mojito",
+        weight: "2.5 kg",
+        battery: "6S",
+        motor: "One pusher",
+        props: "3-blade",
+        cam: "1300 mm span",
+        video: "Analog",
     },
 ];
 
@@ -269,6 +321,13 @@ impl RepeatKey {
     fn reset(&mut self) {
         self.down = false;
     }
+
+    /// Repeats quickly from here on, for a value that should glide while held.
+    fn hurry(&mut self, now: u64) {
+        if now >= self.since + HOLD_DELAY_MS {
+            self.next = now + 30;
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -279,6 +338,20 @@ enum RowKind {
     Slider,
     Segment,
     Value,
+}
+
+impl RowKind {
+    /// What the movie calls it.
+    fn name(self) -> &'static str {
+        match self {
+            RowKind::Action => "act",
+            RowKind::Toggle => "tog",
+            RowKind::Check => "chk",
+            RowKind::Slider => "sld",
+            RowKind::Segment => "seg",
+            RowKind::Value => "val",
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -322,6 +395,15 @@ enum RowTarget {
     AuxBind(usize),
     RthBind,
     FlipBind,
+    RecordBind,
+    CameraSpeed,
+    CameraTilt,
+    LedColor,
+    RaceTakeover,
+    Record,
+    RecOpen,
+    RecSetting(bridge::RecSet),
+    RecFolder(i32),
     StickModeSelect,
     DeadzoneStep,
     RadioStatusInfo,
@@ -333,6 +415,105 @@ enum RowTarget {
     AboutNoop,
     AboutOpenUrl(i32),
     AboutBack,
+}
+
+const OSD_HIDDEN: &str = "The OSD is hidden while you record, because OSD in video is off. It returns when the recording stops";
+/// The recording panel: at most this many rows, each this far below the last from REC_TOP.
+const REC_ROWS: usize = 7;
+const REC_TOP: f32 = 410.0;
+const REC_PITCH: f32 = 56.0;
+const REC_HEIGHTS: [u32; 4] = [720, 1080, 1440, 0];
+const REC_FPS: [u32; 2] = [30, 60];
+const REC_MBPS: [u32; 3] = [20, 40, 80];
+
+/// The chip to light for a value; past the last one (none lit) for a value set by hand in the ini.
+fn chip(list: &[u32], now: u32) -> usize {
+    list.iter().position(|&v| v == now).unwrap_or(list.len())
+}
+
+/// The end of a long path, from a folder's name on.
+fn short_path(path: &str) -> String {
+    const MOST: usize = 28;
+    let n = path.chars().count();
+    if n <= MOST {
+        return path.into();
+    }
+    let tail: String = path.chars().skip(n - MOST + 3).collect();
+    let from = tail.find('\\').unwrap_or(0);
+    format!("...{}", &tail[from..])
+}
+
+/// How far from the lit chip of "lit|a,b,c" a click at `x` is; the chips end at `right`.
+fn clicked_chip(val: &str, x: f32, right: f32) -> i32 {
+    let Some((lit, opts)) = val.split_once('|') else { return 1 };
+    let lit: i32 = lit.parse().unwrap_or(0);
+    let opts: Vec<&str> = opts.split(',').collect();
+    let per_letter: f32 = if opts.len() > 4 { 10.5 } else { 11.2 };
+    let mut end = right;
+    for (j, o) in opts.iter().enumerate().rev() {
+        let w = ((o.len() as f32) * per_letter + 28.0).max(44.0);
+        if x >= end - w && x <= end {
+            return j as i32 - lit;
+        }
+        end -= w + 6.0;
+    }
+    1
+}
+
+/// What the pilot knows a bound button or axis as. Gamepads have libfpv's (SDL's) order.
+fn bound_name(rr: &bridge::RawRadio, kind: i32, index: i32) -> String {
+    const PS: [&str; 15] = [
+        "Cross", "Circle", "Square", "Triangle", "Create", "PS", "Options", "L3", "R3", "L1", "R1",
+        "D-pad up", "D-pad down", "D-pad left", "D-pad right",
+    ];
+    const XBOX: [&str; 15] = [
+        "A", "B", "X", "Y", "View", "Xbox", "Menu", "LS", "RS", "LB", "RB",
+        "D-pad up", "D-pad down", "D-pad left", "D-pad right",
+    ];
+    if rr.pad {
+        let ps = crate::pad_block::pad_family() == "ps";
+        let name = match (kind, index) {
+            (1, 4) => Some(if ps { "L2" } else { "LT" }),
+            (1, 5) => Some(if ps { "R2" } else { "RT" }),
+            (2, 20) if ps => Some("Touchpad"),
+            (2, i) => (if ps { PS } else { XBOX }).get(i as usize).copied(),
+            _ => None,
+        };
+        if let Some(name) = name {
+            return name.into();
+        }
+    }
+    format!("{} {}", if kind == 2 { "Button" } else { "Axis" }, index + 1)
+}
+
+/// By their number in `aux_wait`.
+const BIND_NAMES: [&str; 9] = [
+    "Arm / Disarm", "Angle / Acro / Camera", "Beeper", "Turtle mode", "AUX5", "Toggle OSD", "Return to home", "Flip upright", "Record video",
+];
+
+/// Both on the same button or switch, and both on a press or both on a hold.
+fn same_press(a: (i32, i32, u32), b: (i32, i32, u32)) -> bool {
+    a.0 != 0 && a.1 >= 0 && a.0 == b.0 && a.1 == b.1 && (a.2 & 4) == (b.2 & 4)
+}
+
+/// A gamepad's everyday name in place of its full one, which the panel would cut off.
+fn short_device(name: &str) -> String {
+    const SHORT: [(&str, &str); 7] = [
+        ("dualsense edge", "DualSense Edge"),
+        ("dualsense", "DualSense"),
+        ("ps5 controller", "DualSense"),
+        ("dualshock", "DualShock 4"),
+        ("ps4 controller", "DualShock 4"),
+        ("xbox", "Xbox controller"),
+        ("xinput", "Xbox controller"),
+    ];
+    let lower = name.to_ascii_lowercase();
+    SHORT.iter().find(|(part, _)| lower.contains(part)).map_or_else(|| name.into(), |(_, short)| (*short).into())
+}
+
+/// 0 Angle, 1 Acro, 2 Camera.
+fn flight_mode(b: &Bridge) -> i32 {
+    if b.camera_mode().is_some() { 2 } else { ((b.flags() & bridge::FLAG_MODE_ANGLE) == 0) as i32 }
 }
 
 struct RowDef {
@@ -451,6 +632,8 @@ struct AuxListen {
     base_axes: [f32; 8],
     base_btns: u32,
     started_ms: u64,
+    /// A button that another action has is down since then.
+    refused_ms: Option<u64>,
 }
 
 #[derive(Clone)]
@@ -1359,9 +1542,11 @@ impl LiftoffCal {
 pub struct Menu {
     open: bool,
     about_open: bool,
+    /// The recording page of the FLY tab.
+    rec_open: bool,
     lang: usize,
     tab: usize,
-    sel: [usize; 6],
+    sel: [usize; 7],
     radio_sub: usize,
     radio_sel: [usize; 4],
     scroll_top: usize,
@@ -1393,6 +1578,10 @@ pub struct Menu {
     stick_mode: u8,
     cal: LiftoffCal,
     aux_wait: Option<AuxListen>,
+    /// Why a button was refused, shown at the foot of the page for a while.
+    bind_note: String,
+    bind_note_until: u64,
+    flip_since: u64,
     sounds: SoundBank,
     pending_action: Option<MenuAction>,
     spot_edit: Option<(usize, String)>,
@@ -1402,9 +1591,8 @@ pub struct Menu {
     spot_click_id: i32,
     spot_click_until: u64,
     flip_bind_loaded: bool,
-    flip_aux_kind: i32,
-    flip_aux_index: i32,
-    flip_aux_flags: u32,
+    /// Kind, index and flags: the radio's, then the gamepad's.
+    flip_bind: [(i32, i32, u32); 2],
     flip_btn_was: bool,
     chev_hover_slot: i32,
     chev_hover_dir: i32,
@@ -1442,9 +1630,10 @@ impl Menu {
         Self {
             open: false,
             about_open: false,
+            rec_open: false,
             lang: 0,
             tab: 0,
-            sel: [0; 6],
+            sel: [0; 7],
             radio_sub: 0,
             radio_sel: [0; 4],
             scroll_top: 0,
@@ -1476,6 +1665,9 @@ impl Menu {
             stick_mode: 2,
             cal: LiftoffCal::new(),
             aux_wait: None,
+            bind_note: String::new(),
+            bind_note_until: 0,
+            flip_since: 0,
             sounds: SoundBank::new(),
             pending_action: None,
             spot_edit: None,
@@ -1485,9 +1677,7 @@ impl Menu {
             spot_click_id: 0,
             spot_click_until: 0,
             flip_bind_loaded: false,
-            flip_aux_kind: 0,
-            flip_aux_index: -1,
-            flip_aux_flags: 0,
+            flip_bind: [(0, -1, 0); 2],
             flip_btn_was: false,
             chev_hover_slot: -1,
             chev_hover_dir: 0,
@@ -1523,7 +1713,11 @@ impl Menu {
 
     #[inline]
     fn st(&self) -> usize {
-        if self.about_open { 5 } else { self.tab.min(4) }
+        if self.about_open {
+            5
+        } else {
+            self.tab.min(4)
+        }
     }
 
     fn discard_hotkeys_draft(&mut self) {
@@ -1563,6 +1757,7 @@ impl Menu {
 
     fn set_tab(&mut self, new_tab: usize, bridge: Option<&Bridge>) {
         self.about_open = false;
+        self.rec_open = false;
         self.discard_hotkeys_draft();
         let nt = new_tab.min(4);
         if self.tab != nt {
@@ -1571,6 +1766,17 @@ impl Menu {
             }
             self.tab = nt;
             self.scroll_top = 0;
+        }
+    }
+
+    /// The recording panel on the right keeps the focus while its row is there to belong to.
+    fn follow_recording(&mut self, rows: &[RowDef]) {
+        if !self.rec_open {
+            return;
+        }
+        match rows.iter().position(|r| matches!(r.target, RowTarget::RecOpen)) {
+            Some(i) if self.tab == 0 && !self.about_open => self.sel[0] = i,
+            _ => self.rec_open = false,
         }
     }
 
@@ -1656,37 +1862,99 @@ impl Menu {
         let Ok(text) = core::str::from_utf8(&bytes) else {
             return;
         };
-        let parts: Vec<&str> = text.trim().split(',').collect();
-        if parts.len() >= 2 {
-            self.flip_aux_kind = parts[0].trim().parse().unwrap_or(0);
-            self.flip_aux_index = parts[1].trim().parse().unwrap_or(-1);
-            self.flip_aux_flags = parts.get(2).and_then(|s| s.trim().parse().ok()).unwrap_or(0);
+        for (slot, line) in self.flip_bind.iter_mut().zip(text.lines()) {
+            let mut parts = line.trim().split(',');
+            let mut next = |or: i32| parts.next().and_then(|p| p.trim().parse::<i32>().ok()).unwrap_or(or);
+            *slot = (next(0), next(-1), next(0) as u32);
         }
     }
 
-    fn save_flip_bind(&self) {
+    fn set_flip_bind(&mut self, b: &Bridge, pad: bool, bind: (i32, i32, u32)) {
+        self.ensure_flip_loaded();
+        self.flip_bind[pad as usize] = bind;
+        self.flip_btn_was = true;
+        if pad {
+            b.set_pad_flip(if bind.0 == 2 { bind.1 } else { -1 });
+        }
         let path = zrox_rt::sys::WidePath::join(&[&zrox_rt::sys::exe_dir()], FLIP_BIND_FILE);
-        let body = format!("{},{},{}\n", self.flip_aux_kind, self.flip_aux_index, self.flip_aux_flags);
+        let mut body = String::new();
+        for (kind, index, flags) in self.flip_bind {
+            body.push_str(&format!("{kind},{index},{flags}\n"));
+        }
         let _ = zrox_rt::sys::write_file_atomic(&path, body.as_bytes());
+    }
+
+    /// Every binding of the device that flies, by its number in `aux_wait`: the six switches, then
+    /// return home, flip upright and record.
+    fn bindings(&self, b: &Bridge, rr: &bridge::RawRadio) -> [(i32, i32, u32); 9] {
+        let (rec_kind, rec_index) = b.rec_binding();
+        core::array::from_fn(|i| match i {
+            6 => b.rth_binding(),
+            7 => self.flip_bind[rr.pad as usize],
+            8 => (rec_kind, rec_index, 2),
+            _ => (rr.aux_kind[i], rr.aux_index[i], rr.aux_flags[i]),
+        })
+    }
+
+    /// The line at the foot of the page while a button was just refused, or on a row that shares
+    /// its button with another one (bound before that was refused).
+    fn bind_help(&self, b: &Bridge, target: Option<RowTarget>, now: u64) -> Option<String> {
+        if now < self.bind_note_until {
+            return Some(self.bind_note.clone());
+        }
+        let slot = match target? {
+            RowTarget::AuxBind(i) => i,
+            RowTarget::RthBind => 6,
+            RowTarget::FlipBind => 7,
+            RowTarget::RecordBind => 8,
+            _ => return None,
+        };
+        let rr = b.raw_radio();
+        let binds = self.bindings(b, &rr);
+        let own = *binds.get(slot)?;
+        let other = (0..9).find(|&i| i != slot && same_press(own, binds[i]))?;
+        Some(format!("{} is also used for {}. Unbind one of them (Del or Right-click)", bound_name(&rr, own.0, own.1), BIND_NAMES[other]))
+    }
+
+    /// The menu or the player has the controls: a button held now does not flip when they come back.
+    pub fn hold_flip_radio(&mut self) {
+        self.flip_btn_was = true;
     }
 
     pub fn poll_flip_radio(&mut self, rr: &bridge::RawRadio) -> bool {
         self.ensure_flip_loaded();
-        if self.flip_aux_kind == 0 || self.flip_aux_index < 0 || rr.axis_count <= 0 {
-            self.flip_btn_was = false;
+        let (kind, index, flags) = self.flip_bind[rr.pad as usize];
+        if kind == 0 || index < 0 || rr.axis_count <= 0 {
+            self.flip_btn_was = true;
             return false;
         }
-        let inv = (self.flip_aux_flags & 1) != 0;
-        let pressed = if self.flip_aux_kind == 2 && self.flip_aux_index < rr.button_count {
-            let raw = ((rr.raw_buttons >> (self.flip_aux_index as u32)) & 1) != 0;
+        let inv = (flags & 1) != 0;
+        let pressed = if kind == 2 && index < rr.button_count {
+            let raw = ((rr.raw_buttons >> (index as u32 & 31)) & 1) != 0;
             inv != raw
-        } else if self.flip_aux_kind == 1 && self.flip_aux_index < rr.axis_count && self.flip_aux_index < 8 {
-            let v = rr.raw_axes[self.flip_aux_index as usize];
+        } else if kind == 1 && index < rr.axis_count && index < 8 {
+            let v = rr.raw_axes[index as usize];
             if inv { v < -0.25 } else { v > 0.25 }
         } else {
             false
         };
-        let fired = pressed && !self.flip_btn_was;
+        // Bound twice before the menu refused that: the switch has it, and nothing flips.
+        if (0..6).any(|i| same_press((kind, index, flags), (rr.aux_kind[i], rr.aux_index[i], rr.aux_flags[i]))) {
+            self.flip_btn_was = true;
+            return false;
+        }
+        // Held for something else too: then it counts once it is let go early (see bind_pressed in the host).
+        let now = zrox_rt::sys::now_ms();
+        let mut fired = pressed && !self.flip_btn_was;
+        if (0..6).any(|i| rr.aux_kind[i] == kind && rr.aux_index[i] == index && rr.aux_flags[i] & 4 != 0) {
+            if fired {
+                self.flip_since = now;
+            }
+            fired = !pressed && self.flip_btn_was && self.flip_since != 0 && now.saturating_sub(self.flip_since) < 800;
+        }
+        if !pressed {
+            self.flip_since = 0;
+        }
         self.flip_btn_was = pressed;
         fired
     }
@@ -2133,9 +2401,16 @@ impl Menu {
                             self.reset_edges();
                         }
                     }
-                    if let Some(wait) = self.aux_wait.as_ref() {
+                    let binds = bridge.map(|b| self.bindings(b, &b.raw_radio())).unwrap_or_default();
+                    if let Some(wait) = self.aux_wait.as_mut() {
                         if let Some(b) = bridge {
                             let rr = b.raw_radio();
+                            // The press that opened this counts again once it is let go.
+                            if now.saturating_sub(wait.started_ms) < 150 {
+                                wait.base_btns |= rr.raw_buttons;
+                            } else {
+                                wait.base_btns &= rr.raw_buttons;
+                            }
                             let pressed_bits = rr.raw_buttons & !wait.base_btns;
                             let mut bound_kind = 0i32;
                             let mut bound_idx = -1i32;
@@ -2148,7 +2423,7 @@ impl Menu {
                                     bound_idx = i as i32;
                                     // Arm / Disarm button defaults to Hold (~0.8 s, like DJI RC3 Start/Stop);
                                     // other push buttons default to tap Toggle.
-                                    bound_flags = if wait.aux_idx == 0 { 4 } else { 2 };
+                                    bound_flags = if wait.aux_idx == 0 && !rr.pad { 4 } else { 2 };
                                     bound_f = [1.0, -1.0, 0.0, 0.0];
                                     break;
                                 }
@@ -2156,7 +2431,8 @@ impl Menu {
                             if bound_kind == 0 {
                                 let max_a = rr.axis_count.clamp(0, 8) as usize;
                                 let mut best_d = 0.0f32;
-                                for i in 0..max_a {
+                                // A gamepad's first four are the sticks, which fly; its triggers can be bound.
+                                for i in if rr.pad { 4 } else { 0 }..max_a {
                                     let d = (rr.raw_axes[i] - wait.base_axes[i]).abs();
                                     if d > 0.45 && d > best_d {
                                         best_d = d;
@@ -2167,9 +2443,44 @@ impl Menu {
                                     }
                                 }
                             }
-                            if bound_kind != 0 {
+                            // A button does one thing, or one on a press and one on a hold. Taken: say by
+                            // what and keep the old binding. Held on, it can still be a switch's hold.
+                            let taken = |flags: u32| {
+                                (0..9).find(|&i| i != wait.aux_idx && same_press((bound_kind, bound_idx, flags), binds[i]))
+                            };
+                            let mut give_up = false;
+                            if let Some(other) = taken(bound_flags).filter(|_| bound_kind != 0) {
+                                let hold_free = bound_kind == 2 && wait.aux_idx < 6 && taken(4).is_none();
+                                let since = *wait.refused_ms.get_or_insert(now);
+                                self.bind_note = format!(
+                                    "{} is already used for {}. Unbind it there first{}",
+                                    bound_name(&rr, bound_kind, bound_idx),
+                                    BIND_NAMES[other],
+                                    if hold_free { ", or keep holding it to use a hold here" } else { " to use it here" },
+                                );
+                                self.bind_note_until = now.saturating_add(8000);
+                                if hold_free && now.saturating_sub(since) >= 800 {
+                                    bound_flags = 4;
+                                    self.bind_note_until = 0;
+                                } else {
+                                    give_up = !hold_free;
+                                    bound_kind = 0;
+                                }
+                            } else if bound_kind == 0 && wait.refused_ms.is_some() {
+                                give_up = true;
+                            }
+                            if give_up {
+                                self.aux_wait = None;
+                                self.hotkey_nav_suppress_until = now.saturating_add(350);
+                                self.reset_edges();
+                                self.toggle_was = true;
+                                self.accept_was = true;
+                                self.cancel_was = true;
+                                self.sounds.play(game, UiSound::Close);
+                            } else if bound_kind != 0 {
                                 let aux_idx = wait.aux_idx;
                                 self.aux_wait = None;
+                                self.bind_note_until = 0;
                                 self.hotkey_nav_suppress_until = now.saturating_add(350);
                                 self.reset_edges();
                                 self.toggle_was = true;
@@ -2177,11 +2488,10 @@ impl Menu {
                                 self.cancel_was = true;
                                 if aux_idx == 6 {
                                     b.bind_rth(bound_kind, bound_idx, bound_flags);
+                                } else if aux_idx == 8 {
+                                    b.bind_recording(bound_kind, bound_idx, bound_flags);
                                 } else if aux_idx == 7 {
-                                    self.flip_aux_kind = bound_kind;
-                                    self.flip_aux_index = bound_idx;
-                                    self.flip_aux_flags = bound_flags;
-                                    self.save_flip_bind();
+                                    self.set_flip_bind(b, rr.pad, (bound_kind, bound_idx, bound_flags));
                                 } else {
                                     b.send_host_cmd_args(12, aux_idx as i32, bound_kind, bound_idx, bound_flags, bound_f);
                                 }
@@ -2192,6 +2502,7 @@ impl Menu {
                 }
                 let rows = self.build_rows(bridge);
                 let cur_sel = if rows.is_empty() { -1 } else { self.sel[self.st()].min(rows.len() - 1) as i32 };
+                let note = (now < self.bind_note_until).then(|| self.bind_note.clone());
                 let caption = if self.aux_wait.is_some() {
                     "Flip a switch or press a button on your controller (Esc or Click cancels)"
                 } else if cur_sel >= 0 {
@@ -2203,7 +2514,7 @@ impl Menu {
                 return Some(View {
                     rows: payload,
                     selected: cur_sel,
-                    footer: caption.to_string(),
+                    footer: note.unwrap_or_else(|| caption.to_string()),
                 });
             }
         }
@@ -2235,6 +2546,9 @@ impl Menu {
         if canceled {
             if self.about_open {
                 self.about_open = false;
+                self.sounds.play(game, UiSound::Tab);
+            } else if self.rec_open {
+                self.rec_open = false;
                 self.sounds.play(game, UiSound::Tab);
             } else {
                 self.sounds.play(game, UiSound::Close);
@@ -2330,8 +2644,13 @@ impl Menu {
 
         // Build current tab rows before applying navigation deltas so bounds are exact.
         let rows = self.build_rows(bridge);
-        if !rows.is_empty() && self.sel[self.st()] >= rows.len() {
-            self.sel[self.st()] = rows.len() - 1;
+        self.follow_recording(&rows);
+        let (rows, nav) = match bridge {
+            Some(b) if self.rec_open => (Self::recording_rows(b), 6),
+            _ => (rows, self.st()),
+        };
+        if !rows.is_empty() && self.sel[nav] >= rows.len() {
+            self.sel[nav] = rows.len() - 1;
         }
 
         let (up_h, up_t) = if nav_kb_ready { vk_edge(VK_UP) } else { (false, false) };
@@ -2351,10 +2670,10 @@ impl Menu {
                 self.input_dev = "kb";
             }
             if !rows.is_empty() {
-                self.sel[self.st()] = if self.sel[self.st()] == 0 {
+                self.sel[nav] = if self.sel[nav] == 0 {
                     rows.len() - 1
                 } else {
-                    self.sel[self.st()] - 1
+                    self.sel[nav] - 1
                 };
                 if !self.about_open && self.tab == 4 && self.radio_sub == 0 && self.cal.stage == 11 && self.sel[4] < 4 {
                     self.cal.mode_preview = (self.sel[4] + 1) as u8;
@@ -2380,7 +2699,7 @@ impl Menu {
                 self.input_dev = "kb";
             }
             if !rows.is_empty() {
-                self.sel[self.st()] = (self.sel[self.st()] + 1) % rows.len();
+                self.sel[nav] = (self.sel[nav] + 1) % rows.len();
                 if !self.about_open && self.tab == 4 && self.radio_sub == 0 && self.cal.stage == 11 && self.sel[4] < 4 {
                     self.cal.mode_preview = (self.sel[4] + 1) as u8;
                 }
@@ -2406,8 +2725,11 @@ impl Menu {
                     self.cal.mode_preview = (self.sel[4] + 1) as u8;
                 }
                 self.sounds.play(game, UiSound::Nav);
-            } else if let Some(r) = rows.get(self.sel[self.st()]) {
+            } else if let Some(r) = rows.get(self.sel[nav]) {
                 self.apply_delta(bridge, r.target, -1);
+                if matches!(r.target, RowTarget::CameraTilt) {
+                    self.left.hurry(now);
+                }
                 self.sounds.play(game, UiSound::Step);
             }
         }
@@ -2430,8 +2752,11 @@ impl Menu {
                     self.cal.mode_preview = (self.sel[4] + 1) as u8;
                 }
                 self.sounds.play(game, UiSound::Nav);
-            } else if let Some(r) = rows.get(self.sel[self.st()]) {
+            } else if let Some(r) = rows.get(self.sel[nav]) {
                 self.apply_delta(bridge, r.target, 1);
+                if matches!(r.target, RowTarget::CameraTilt) {
+                    self.right.hurry(now);
+                }
                 self.sounds.play(game, UiSound::Step);
             }
         }
@@ -2450,7 +2775,7 @@ impl Menu {
         self.accept_was = accept_down;
         if accepted {
             self.input_dev = if pad_accept { crate::pad_block::pad_family() } else { "kb" };
-            if let Some(r) = rows.get(self.sel[self.st()]) {
+            if let Some(r) = rows.get(self.sel[nav]) {
                 self.activate(bridge, r.target, now);
                 self.sounds.play(game, UiSound::Select);
             }
@@ -2459,6 +2784,8 @@ impl Menu {
             }
         }
 
+        let rows = self.build_rows(bridge);
+        self.follow_recording(&rows);
         let (del_h, del_t) = vk_edge(VK_DELETE);
         let del_fire = (del_h && !self.del_was) || (!del_h && !self.del_was && del_t);
         self.del_was = del_h;
@@ -2695,7 +3022,7 @@ impl Menu {
                         self.spot_scroll = next;
                         self.sounds.play(game, UiSound::Nav);
                     }
-                } else if wdelta != 0 && !rows.is_empty() && !self.about_open && !cal_card_mode && !cal_mode_pick && !self.rates_editing {
+                } else if wdelta != 0 && !self.rec_open && !rows.is_empty() && !self.about_open && !cal_card_mode && !cal_mode_pick && !self.rates_editing {
                     let st = self.st();
                     let step = if wdelta > 0 { -1isize } else { 1isize };
                     if rows.len() > max_vis {
@@ -2746,6 +3073,37 @@ impl Menu {
                                 self.sounds.play(game, UiSound::Select);
                             }
                             break;
+                        }
+                    }
+                }
+            }
+            if self.rec_open && (292.0..=872.0).contains(&m.sx) && (m.moved || m.clicked) {
+                self.rec_open = false;
+            }
+            if let (Some(b), true, Some(RowTarget::RecOpen)) =
+                (bridge, !self.about_open && self.tab == 0, rows.get(self.sel[0]).map(|r| r.target))
+            {
+                let panel = Self::recording_rows(b);
+                let at = libm::floorf((m.sy - REC_TOP) / REC_PITCH);
+                let over = (969.0..=1624.0).contains(&m.sx) && at >= 0.0 && m.sy - REC_TOP - at * REC_PITCH <= 50.0;
+                if let Some(r) = panel.get(at.max(0.0) as usize).filter(|_| over && (m.moved || m.clicked)) {
+                    let i = at as usize;
+                    if !self.rec_open || self.sel[6] != i {
+                        self.rec_open = true;
+                        self.sel[6] = i;
+                        self.sounds.play(game, UiSound::Nav);
+                    }
+                    if m.clicked {
+                        self.input_dev = "kb";
+                        if matches!(r.kind, RowKind::Segment) {
+                            let delta = clicked_chip(&r.val, m.sx, 1602.0);
+                            if delta != 0 {
+                                self.apply_delta(bridge, r.target, delta);
+                                self.sounds.play(game, UiSound::Step);
+                            }
+                        } else {
+                            self.activate(bridge, r.target, now);
+                            self.sounds.play(game, UiSound::Select);
                         }
                     }
                 }
@@ -2952,21 +3310,7 @@ impl Menu {
                                         }
                                     }
                                     RowKind::Segment => {
-                                        let mut delta = 1i32;
-                                        if let Some((act_s, opts_s)) = r.val.split_once('|') {
-                                            let active_idx: i32 = act_s.parse().unwrap_or(0);
-                                            let opts: Vec<&str> = opts_s.split(',').collect();
-                                            let mut cx = 850.0f32;
-                                            let cpx: f32 = if opts.len() > 4 { 10.5 } else { 11.2 };
-                                            for (j, o) in opts.iter().enumerate().rev() {
-                                                let cw = ((o.len() as f32) * cpx + 28.0).max(44.0);
-                                                if m.sx >= cx - cw && m.sx <= cx {
-                                                    delta = (j as i32) - active_idx;
-                                                    break;
-                                                }
-                                                cx -= cw + 6.0;
-                                            }
-                                        }
+                                        let delta = clicked_chip(&r.val, m.sx, 850.0);
                                         if delta != 0 {
                                             self.apply_delta(bridge, r.target, delta);
                                             self.sounds.play(game, UiSound::Step);
@@ -3006,6 +3350,7 @@ impl Menu {
 
         // Refresh rows & telemetry header after any option/action update.
         let rows = self.build_rows(bridge);
+        self.follow_recording(&rows);
         if !rows.is_empty() && self.sel[self.st()] >= rows.len() {
             self.sel[self.st()] = rows.len() - 1;
         }
@@ -3041,7 +3386,15 @@ impl Menu {
             }
             cs as i32
         };
-        let caption = if cur_sel >= 0 {
+        let note = match bridge {
+            Some(b) if self.tab == 4 && self.radio_sub == 2 && cur_sel >= 0 => self.bind_help(b, Some(rows[cur_sel as usize].target), game.now_ms()),
+            _ => None,
+        };
+        let caption = if let (Some(b), true) = (bridge, self.rec_open) {
+            let panel = Self::recording_rows(b);
+            self.sel[6] = self.sel[6].min(panel.len() - 1);
+            panel[self.sel[6]].caption
+        } else if cur_sel >= 0 {
             rows[cur_sel as usize].caption
         } else {
             ""
@@ -3050,7 +3403,7 @@ impl Menu {
         Some(View {
             rows: payload,
             selected: cur_sel,
-            footer: caption.to_string(),
+            footer: note.unwrap_or_else(|| caption.to_string()),
         })
     }
 
@@ -3198,11 +3551,17 @@ impl Menu {
             }
             RowTarget::FlipBind => {
                 self.aux_wait = None;
-                self.flip_aux_kind = 0;
-                self.flip_aux_index = -1;
-                self.flip_aux_flags = 0;
-                self.save_flip_bind();
-                self.sounds.play(game, UiSound::Step);
+                if let Some(b) = bridge {
+                    self.set_flip_bind(b, b.raw_radio().pad, (0, -1, 0));
+                    self.sounds.play(game, UiSound::Step);
+                }
+            }
+            RowTarget::RecordBind => {
+                self.aux_wait = None;
+                if let Some(b) = bridge {
+                    b.bind_recording(0, -1, 0);
+                    self.sounds.play(game, UiSound::Step);
+                }
             }
             RowTarget::HotkeyBind(slot) if slot < 5 => {
                 self.hotkey_wait = None;
@@ -3226,16 +3585,44 @@ impl Menu {
             RowTarget::LangStep => {
                 self.lang = (self.lang as i32 + delta).rem_euclid(7) as usize;
             }
+            RowTarget::FlightMode if b.wing_mode().is_some() => {
+                let mode = b.wing_mode().unwrap_or(0);
+                b.set_flight_mode((mode + if delta == 0 { 1 } else { delta }).rem_euclid(4));
+            }
             RowTarget::FlightMode => {
-                let is_angle = (b.flags() & bridge::FLAG_MODE_ANGLE) != 0;
-                let want_angle = if delta != 0 {
-                    if delta < 0 { 1 } else { 0 }
-                } else if is_angle {
-                    0
-                } else {
-                    1
+                b.set_flight_mode((flight_mode(b) + if delta == 0 { 1 } else { delta }).rem_euclid(3));
+            }
+            RowTarget::CameraSpeed => {
+                let speed = b.camera_mode().unwrap_or(1) as i32;
+                b.set_camera_speed((speed + if delta == 0 { 1 } else { delta }).rem_euclid(3));
+            }
+            RowTarget::CameraTilt => {
+                b.step_camera_tilt(delta);
+            }
+            RowTarget::LedColor => {
+                let step = if delta == 0 { 1 } else { delta };
+                b.set_led_color((b.led_color() as i32 + step).rem_euclid(bridge::LED_NAMES.len() as i32));
+            }
+            RowTarget::RaceTakeover => {
+                b.set_race_takeover(!b.race_takeover());
+            }
+            RowTarget::Record => {
+                b.toggle_recording();
+            }
+            RowTarget::RecOpen => self.rec_open |= delta > 0,
+            RowTarget::RecSetting(what) => {
+                let r = b.rec_settings();
+                let step = if delta == 0 { 1 } else { delta };
+                let next = |list: &[u32], now: u32| {
+                    let at = list.iter().position(|&v| v == now).unwrap_or(0) as i32;
+                    list[(at + step).rem_euclid(list.len() as i32) as usize] as i32
                 };
-                b.send_host_cmd_args(23, want_angle, 0, 0, 0, [0.0; 4]);
+                b.set_recording(what, match what {
+                    bridge::RecSet::Osd => !r.osd as i32,
+                    bridge::RecSet::Height => next(&REC_HEIGHTS, r.height),
+                    bridge::RecSet::Fps => next(&REC_FPS, r.fps),
+                    bridge::RecSet::Mbps => next(&REC_MBPS, r.mbps),
+                });
             }
             RowTarget::HostCmd(cmd) => {
                 b.send_host_cmd(cmd);
@@ -3332,7 +3719,19 @@ impl Menu {
                     } else {
                         0i32
                     };
-                    let next_mode = (cur_mode + delta).rem_euclid(3);
+                    // Past the ones that another action has on this same button.
+                    let binds = self.bindings(b, &rr);
+                    let free = |mode: i32| {
+                        let own = (rr.aux_kind[idx], rr.aux_index[idx], if mode == 2 { 4 } else { 0 });
+                        (0..9).all(|i| i == idx || !same_press(own, binds[i]))
+                    };
+                    let mut next_mode = (cur_mode + delta).rem_euclid(3);
+                    if !free(next_mode) {
+                        next_mode = (next_mode + delta).rem_euclid(3);
+                    }
+                    if !free(next_mode) {
+                        next_mode = cur_mode;
+                    }
                     let mode_bits = match next_mode {
                         1 => 2u32,
                         2 => 4u32,
@@ -3438,10 +3837,29 @@ impl Menu {
                 self.target_steps = 0;
             }
             RowTarget::FlightMode => {
+                self.apply_delta(bridge, target, 1);
+            }
+            RowTarget::CameraSpeed | RowTarget::LedColor | RowTarget::RaceTakeover | RowTarget::RecSetting(_) => {
+                self.apply_delta(bridge, target, 1);
+            }
+            RowTarget::RecOpen => self.rec_open = true,
+            RowTarget::RecFolder(action) => {
                 if let Some(b) = bridge {
-                    let is_angle = (b.flags() & bridge::FLAG_MODE_ANGLE) != 0;
-                    let want_angle = if is_angle { 0 } else { 1 };
-                    b.send_host_cmd_args(23, want_angle, 0, 0, 0, [0.0; 4]);
+                    b.recording_folder(action);
+                }
+            }
+            RowTarget::CameraTilt => {
+                if let Some(b) = bridge {
+                    if b.camera_mode().is_some() {
+                        b.step_camera_tilt(-libm::roundf(b.gimbal_info().4) as i32);
+                    } else {
+                        b.send_host_cmd(8);
+                    }
+                }
+            }
+            RowTarget::Record => {
+                if let Some(b) = bridge {
+                    b.toggle_recording();
                 }
             }
             RowTarget::CalStart => {
@@ -3576,6 +3994,7 @@ impl Menu {
                             base_axes: rr.raw_axes,
                             base_btns: rr.raw_buttons,
                             started_ms: now,
+                            refused_ms: None,
                         });
                     }
                 }
@@ -3592,6 +4011,24 @@ impl Menu {
                             base_axes: rr.raw_axes,
                             base_btns: rr.raw_buttons,
                             started_ms: now,
+                            refused_ms: None,
+                        });
+                    }
+                }
+            }
+            RowTarget::RecordBind => {
+                if let Some(b) = bridge {
+                    if self.aux_wait.as_ref().is_some_and(|w| w.aux_idx == 8) {
+                        self.aux_wait = None;
+                        b.bind_recording(0, -1, 0);
+                    } else {
+                        let rr = b.raw_radio();
+                        self.aux_wait = Some(AuxListen {
+                            aux_idx: 8,
+                            base_axes: rr.raw_axes,
+                            base_btns: rr.raw_buttons,
+                            started_ms: now,
+                            refused_ms: None,
                         });
                     }
                 }
@@ -3600,10 +4037,7 @@ impl Menu {
                 if let Some(b) = bridge {
                     if self.aux_wait.as_ref().is_some_and(|w| w.aux_idx == 7) {
                         self.aux_wait = None;
-                        self.flip_aux_kind = 0;
-                        self.flip_aux_index = -1;
-                        self.flip_aux_flags = 0;
-                        self.save_flip_bind();
+                        self.set_flip_bind(b, b.raw_radio().pad, (0, -1, 0));
                     } else {
                         let rr = b.raw_radio();
                         self.aux_wait = Some(AuxListen {
@@ -3611,6 +4045,7 @@ impl Menu {
                             base_axes: rr.raw_axes,
                             base_btns: rr.raw_buttons,
                             started_ms: now,
+                            refused_ms: None,
                         });
                     }
                 }
@@ -3646,12 +4081,85 @@ impl Menu {
         }
     }
 
+    fn record_row(rec: u32, clean: bool) -> RowDef {
+        RowDef {
+            kind: RowKind::Toggle,
+            label: "Record video",
+            val: if rec == bridge::REC_ON { "1" } else { "0" }.into(),
+            caption: match rec {
+                bridge::REC_ON if clean => OSD_HIDDEN,
+                bridge::REC_SAVING => "Finishing the last video",
+                bridge::REC_FAILED => "The last recording stopped early. Try again, or see fpvhost.log for the reason",
+                _ => "Save the flight with the game's sound. Press V in flight, or bind a switch in RADIO",
+            },
+            target: RowTarget::Record,
+        }
+    }
+
+    fn recording_rows(b: &Bridge) -> Vec<RowDef> {
+        use bridge::RecSet;
+        let r = b.rec_settings();
+        let mut v = Vec::with_capacity(REC_ROWS);
+        v.push(RowDef {
+            kind: RowKind::Toggle,
+            label: "OSD in video",
+            val: if r.osd { "1" } else { "0" }.into(),
+            caption: "The video shows what your screen shows, so Off also hides the OSD and warnings from you until the recording stops",
+            target: RowTarget::RecSetting(RecSet::Osd),
+        });
+        v.push(RowDef {
+            kind: RowKind::Segment,
+            label: "Resolution",
+            val: format!("{}|720p,1080p,1440p,Game", chip(&REC_HEIGHTS, r.height)),
+            caption: "Game records at the size the game runs at. Changes apply to the next recording",
+            target: RowTarget::RecSetting(RecSet::Height),
+        });
+        v.push(RowDef {
+            kind: RowKind::Segment,
+            label: "Frame rate",
+            val: format!("{}|30,60", chip(&REC_FPS, r.fps)),
+            caption: "Frames per second in the video. Changes apply to the next recording",
+            target: RowTarget::RecSetting(RecSet::Fps),
+        });
+        v.push(RowDef {
+            kind: RowKind::Segment,
+            label: "Bitrate",
+            val: format!("{}|20 Mbps,40 Mbps,80 Mbps", chip(&REC_MBPS, r.mbps)),
+            caption: "Higher keeps more detail and makes bigger files: 40 Mbps is about 300 MB a minute",
+            target: RowTarget::RecSetting(RecSet::Mbps),
+        });
+        let own = !r.folder.ends_with("\\Videos\\LeonidaFPV");
+        v.push(RowDef {
+            kind: RowKind::Action,
+            label: "Folder",
+            val: short_path(&r.folder),
+            caption: "Choose where videos are saved. A Windows folder window opens over the game",
+            target: RowTarget::RecFolder(0),
+        });
+        v.push(RowDef {
+            kind: RowKind::Action,
+            label: "Show videos",
+            val: "Open folder".into(),
+            caption: "Open the folder in File Explorer",
+            target: RowTarget::RecFolder(1),
+        });
+        if own {
+            v.push(RowDef {
+                kind: RowKind::Action,
+                label: "Reset folder",
+                val: "Videos".into(),
+                caption: "Save to LeonidaFPV in your Videos folder again",
+                target: RowTarget::RecFolder(2),
+            });
+        }
+        v
+    }
+
     fn build_rows(&self, bridge: Option<&Bridge>) -> Vec<RowDef> {
         let state = bridge.map_or(bridge::STATE_READY, |b| b.state());
         let flying_or_parked = state == bridge::STATE_FLYING || state == bridge::STATE_PARKED;
         let wind_on = bridge.is_some_and(|b| b.wind_enabled());
         let drain_on = bridge.is_some_and(|b| b.battery_drain());
-        let flags = bridge.map_or(0, |b| b.flags());
         let rc_conn = bridge.is_some_and(|b| {
             let (src, _, _, _, _) = b.rc_live();
             let rr = b.raw_radio();
@@ -3706,8 +4214,10 @@ impl Menu {
 
         match self.tab {
             0 => {
-                let is_angle = (flags & bridge::FLAG_MODE_ANGLE) != 0;
-                alloc::vec![
+                let mode = bridge.map_or(0, flight_mode);
+                let wing = bridge.and_then(|b| b.wing_mode());
+                let rec = bridge.map_or(0, |b| b.rec_state());
+                let mut v = alloc::vec![
                     RowDef {
                         kind: RowKind::Action,
                         label: if state == bridge::STATE_FLYING {
@@ -3728,12 +4238,20 @@ impl Menu {
                     RowDef {
                         kind: RowKind::Segment,
                         label: "Flight mode",
-                        val: format!("{}|Angle,Acro", if is_angle { 0 } else { 1 }),
-                        caption: if is_angle {
-                            "Angle mode: self-levelling horizon stabilized — toggle here or with your Radio switch"
-                        } else {
-                            "Acro mode: full manual freestyle & racing control — toggle here or with your Radio switch"
+                        val: match wing {
+                            Some(m) => format!("{m}|Acro,Manual,Loiter,Home"),
+                            None => format!("{mode}|Angle,Acro,Camera"),
                         },
+                        caption: if let Some(m) = wing { match m {
+                            0 => "Acro: INAV holds the turn rate you ask for. Arm at idle, then raise the throttle past 30% to launch",
+                            1 => "Manual: your sticks move the elevons directly, with no stabilization",
+                            2 => "Loiter: circles where you switched it on, at that height. It can't see buildings",
+                            _ => "Return home: flies back and circles the launch point. It can't see buildings, and it doesn't land",
+                        } } else { match mode {
+                            0 => "Angle mode: self-levelling horizon stabilized — toggle here or with your Radio switch",
+                            1 => "Acro mode: full manual freestyle & racing control — toggle here or with your Radio switch",
+                            _ => "Camera mode: flies the DJI Mavic 3, which brakes and holds its place when you let go of the sticks",
+                        } },
                         target: RowTarget::FlightMode,
                     },
                     RowDef {
@@ -3772,13 +4290,50 @@ impl Menu {
                         target: RowTarget::Option(bridge::OPT_WAR_MODE),
                     },
                     RowDef {
+                        kind: RowKind::Value,
+                        label: "LED lights",
+                        val: bridge::LED_NAMES[bridge.map_or(1, |b| b.led_color())].into(),
+                        caption: "Lights the ground around the drone. Betaflight uses the colors set up on the quad",
+                        target: RowTarget::LedColor,
+                    },
+                    RowDef {
+                        kind: RowKind::Toggle,
+                        label: "Fly drone races",
+                        val: if bridge.is_none_or(|b| b.race_takeover()) { "1" } else { "0" }.into(),
+                        caption: "Use your own drone and radio in the game's drone races. Your Return home key goes back a few seconds",
+                        target: RowTarget::RaceTakeover,
+                    },
+                    RowDef {
                         kind: RowKind::Action,
                         label: "Saved FPV spots",
                         val: format!("{} saved", crate::spots::count()),
                         caption: "Jump to, rename, save, or delete FPV spots on the right (or hold F3 on foot / map)",
                         target: RowTarget::ToggleSpot,
                     },
-                ]
+                ];
+                v.insert(2, RowDef {
+                    kind: RowKind::Action,
+                    label: "Recording settings",
+                    val: bridge.map_or_else(String::new, |b| {
+                        let r = b.rec_settings();
+                        if r.height == 0 { format!("Game size, {} fps", r.fps) } else { format!("{}p, {} fps", r.height, r.fps) }
+                    }),
+                    caption: "Press Enter to change the settings on the right, and Esc to come back",
+                    target: RowTarget::RecOpen,
+                });
+                if state == bridge::STATE_FLYING || rec != 0 {
+                    v.insert(2, Self::record_row(rec, bridge.is_some_and(|b| b.recording_clean())));
+                }
+                if let Some(speed) = bridge.and_then(|b| b.camera_mode()) {
+                    v.insert(2, RowDef {
+                        kind: RowKind::Segment,
+                        label: "Camera speed",
+                        val: format!("{speed}|Cine,Normal,Sport"),
+                        caption: "Top speed with the stick fully over: about 5, 9 or 12 m/s",
+                        target: RowTarget::CameraSpeed,
+                    });
+                }
+                v
             }
             1 => {
                 let active = self.txt(bridge::OPT_PRESET, "Freestyler (5\" 6S)");
@@ -3789,7 +4344,13 @@ impl Menu {
                         kind: RowKind::Check,
                         label: d.name,
                         val: if on { "1" } else { "0" }.into(),
-                        caption: "Select this airframe preset (Avata 2, 5\" freestyle, racers, whoops, 7\")",
+                        caption: if bridge.is_some_and(|b| b.camera_mode().is_some()) {
+                            "Camera mode flies the DJI Mavic 3. Picking another drone turns Camera mode off"
+                        } else if d.name == MAVIC {
+                            "The camera drone. Picking it turns Camera mode on"
+                        } else {
+                            "Select this aircraft: Avata 2, 5\" quads, whoops, 7\" or an INAV wing"
+                        },
                         target: RowTarget::PresetPick(i),
                     });
                 }
@@ -3800,7 +4361,13 @@ impl Menu {
                     kind: RowKind::Value,
                     label: "OSD style",
                     val: self.txt(bridge::OPT_OSD, "DJI Avata 2"),
-                    caption: "Switch live HUD layout: DJI Avata 2, DJI O4, Antigravity A1, Betaflight, Simple, or Off",
+                    caption: if bridge.is_some_and(|b| b.recording_clean()) {
+                        OSD_HIDDEN
+                    } else if bridge.is_some_and(|b| b.wing_mode().is_some()) {
+                        "A wing shows its own OSD. Simple and Off still work, and your layout returns with a quad"
+                    } else {
+                        "Switch live HUD layout: DJI Avata 2, DJI O4, Antigravity A1, Betaflight, Simple, or Off"
+                    },
                     target: RowTarget::Option(bridge::OPT_OSD),
                 },
                 RowDef {
@@ -3875,7 +4442,15 @@ impl Menu {
                 let beep = self.val(bridge::OPT_BEEP_VOL).clamp(0, 10);
                 let wind = self.val(bridge::OPT_WIND_VOL).clamp(0, 10);
                 alloc::vec![
-                    RowDef {
+                    if bridge.is_some_and(|b| b.camera_mode().is_some()) {
+                        RowDef {
+                            kind: RowKind::Value,
+                            label: "Camera tilt",
+                            val: format!("{:.0}°", g_live + 0.0),
+                            caption: "Up and down from the horizon (PgUp / PgDn, D-pad or gimbal dial in flight · Enter to level)",
+                            target: RowTarget::CameraTilt,
+                        }
+                    } else { RowDef {
                         kind: RowKind::Value,
                         label: "Camera uptilt",
                         val: if g_live.is_finite() {
@@ -3883,9 +4458,9 @@ impl Menu {
                         } else {
                             self.txt(bridge::OPT_TILT, "Preset")
                         },
-                        caption: "Base FPV lens tilt (-85 to +75 deg; also adjusted live by gimbal dial)",
-                        target: RowTarget::Option(bridge::OPT_TILT),
-                    },
+                        caption: "Lens tilt from -85 to 75 degrees, also moved by the gimbal dial. Enter goes back to the drone's own",
+                        target: RowTarget::CameraTilt,
+                    } },
                     RowDef {
                         kind: RowKind::Slider,
                         label: "Field of view",
@@ -4101,7 +4676,7 @@ impl Menu {
                     2 => {
                         const AUX_ORDER: [(usize, &str, &str); 5] = [
                             (0, "Arm / Disarm", "Start/stop motors (Left/Right: Switch/Toggle/Hold · Del or Right-click to clear)"),
-                            (1, "Angle / Acro mode", "Switch Angle vs Acro mode (Del or Right-click to clear)"),
+                            (1, "Angle / Acro / Camera", "A button steps through the three modes, a switch picks Angle or Acro (Del or Right-click to clear)"),
                             (3, "Turtle mode", "Flip upside-down drone onto skids (Del or Right-click to clear)"),
                             (2, "Beeper", "Sound lost-model motor beeps (Del or Right-click to clear)"),
                             (5, "Toggle OSD", "Hide or show goggles OSD in flight (Del or Right-click to clear)"),
@@ -4119,7 +4694,7 @@ impl Menu {
                             let val = if waiting {
                                 "Flip switch / press button...".into()
                             } else if rr.aux_kind[i] == 2 && rr.aux_index[i] >= 0 {
-                                format!("Button {}{}", rr.aux_index[i] + 1, mode_sfx)
+                                format!("{}{}", bound_name(&rr, 2, rr.aux_index[i]), mode_sfx)
                             } else if rr.aux_kind[i] == 1 && rr.aux_index[i] >= 0 {
                                 let ax_sfx = if (rr.aux_flags[i] & 4) != 0 {
                                     "Hold"
@@ -4128,7 +4703,7 @@ impl Menu {
                                 } else {
                                     "Switch"
                                 };
-                                format!("Axis {} ({})", rr.aux_index[i] + 1, ax_sfx)
+                                format!("{} ({})", bound_name(&rr, 1, rr.aux_index[i]), ax_sfx)
                             } else {
                                 "None".into()
                             };
@@ -4145,10 +4720,8 @@ impl Menu {
                         let rth_wait = self.aux_wait.as_ref().is_some_and(|w| w.aux_idx == 6);
                         let rth_val = if rth_wait {
                             "Flip switch / press button...".into()
-                        } else if rth_kind == 2 && rth_idx >= 0 {
-                            format!("Button {}", rth_idx + 1)
-                        } else if rth_kind == 1 && rth_idx >= 0 {
-                            format!("Axis {}", rth_idx + 1)
+                        } else if rth_kind != 0 && rth_idx >= 0 {
+                            bound_name(&rr, rth_kind, rth_idx)
                         } else {
                             format!("None (Key {})", vk_name(self.hotkeys.keys[3]))
                         };
@@ -4160,12 +4733,11 @@ impl Menu {
                             target: RowTarget::RthBind,
                         });
                         let flip_wait = self.aux_wait.as_ref().is_some_and(|w| w.aux_idx == 7);
+                        let (flip_kind, flip_idx, _) = self.flip_bind[rr.pad as usize];
                         let flip_val = if flip_wait {
                             "Flip switch / press button...".into()
-                        } else if self.flip_aux_kind == 2 && self.flip_aux_index >= 0 {
-                            format!("Button {}", self.flip_aux_index + 1)
-                        } else if self.flip_aux_kind == 1 && self.flip_aux_index >= 0 {
-                            format!("Axis {}", self.flip_aux_index + 1)
+                        } else if flip_kind != 0 && flip_idx >= 0 {
+                            bound_name(&rr, flip_kind, flip_idx)
                         } else {
                             format!("None (Key {})", vk_name(self.hotkeys.keys[1]))
                         };
@@ -4175,6 +4747,20 @@ impl Menu {
                             val: flip_val,
                             caption: "Flip upside-down drone upright (key F3 · Del/Right-click to clear)",
                             target: RowTarget::FlipBind,
+                        });
+                        let (rec_kind, rec_idx) = bridge.map_or((0, -1), |b| b.rec_binding());
+                        v.push(RowDef {
+                            kind: RowKind::Action,
+                            label: "Record video",
+                            val: if self.aux_wait.as_ref().is_some_and(|w| w.aux_idx == 8) {
+                                "Flip switch / press button...".into()
+                            } else if rec_kind != 0 && rec_idx >= 0 {
+                                bound_name(&rr, rec_kind, rec_idx)
+                            } else {
+                                "None (Key V)".into()
+                            },
+                            caption: "Start and stop recording (key V · Del/Right-click to clear)",
+                            target: RowTarget::RecordBind,
                         });
                         v.push(RowDef {
                             kind: RowKind::Action,
@@ -4195,10 +4781,9 @@ impl Menu {
                     _ => alloc::vec![
                         RowDef { kind: RowKind::Value, label: "Stick mode", val: format!("Mode {}", self.stick_mode), caption: "Mode 2 (standard), 1, 3 or 4 layout used by Calibrate", target: RowTarget::StickModeSelect },
                         RowDef { kind: RowKind::Value, label: "Stick deadzone", val: format!("{}%", (rr.deadzone * 100.0 + 0.5) as i32), caption: "Deadband applied around center on Roll, Pitch and Yaw (0..15%)", target: RowTarget::DeadzoneStep },
-                        RowDef { kind: RowKind::Toggle, label: "Radio-only flying", val: if rr.radio_only { "1" } else { "0" }.into(), caption: "Ignore gamepad in flight whenever your radio is connected", target: RowTarget::HostCmd(14) },
+                        RowDef { kind: RowKind::Toggle, label: "Radio-only flying", val: if rr.radio_only { "1" } else { "0" }.into(), caption: "Off: a gamepad can fly, but only while no radio is connected", target: RowTarget::HostCmd(14) },
                         RowDef { kind: RowKind::Toggle, label: "Air mode", val: if rr.airmode { "1" } else { "0" }.into(), caption: "Keep full PID stabilization at zero throttle (Betaflight AIRMODE)", target: RowTarget::HostCmd(22) },
                         RowDef { kind: RowKind::Toggle, label: "Invert gimbal dial", val: if g_inv { "1" } else { "0" }.into(), caption: "Reverse camera tilt up/down direction on the gimbal dial", target: RowTarget::HostCmd(5) },
-                        RowDef { kind: RowKind::Value, label: "Gimbal step", val: format!("{} deg", g_step as i32), caption: "Degrees tilted per scroll notch (1 / 2 / 5 / 10 deg)", target: RowTarget::HostCmd(7) },
                         RowDef { kind: RowKind::Action, label: "Paste BF CLI rates", val: if self.rates_clip_valid > 0 { format!("{} lines", self.rates_clip_valid) } else { "Board".into() }, caption: "Open the pasteable Betaflight CLI rates board (Ctrl+V -> Apply Rates)", target: RowTarget::PasteRatesFocus },
                         RowDef {
                             kind: RowKind::Action,
@@ -4238,10 +4823,12 @@ impl Menu {
                     "whoop65"
                 } else if active_preset.contains("75") {
                     "whoop75"
+                } else if active_preset.contains("Mavic") {
+                    "mavic3"
                 } else if active_preset.contains("Avata") {
                     "avata2"
-                } else if active_preset.contains("7") || active_preset.contains("Nomade") {
-                    "seven"
+                } else if active_preset.contains("7\"") || active_preset.contains("Nomade") {
+                    "nomade"
                 } else {
                     "five"
                 },
@@ -4261,9 +4848,7 @@ impl Menu {
             _ => "Starting host",
         };
 
-        let flags = bridge.map_or(0, |b| b.flags());
-        let is_angle_live = (flags & bridge::FLAG_MODE_ANGLE) != 0;
-        let mode_label = if is_angle_live { "Angle" } else { "Acro" };
+        let mode_label = ["Angle", "Acro", "Camera"][bridge.map_or(0, flight_mode) as usize];
 
         let osd_idx = self.val(bridge::OPT_OSD).clamp(0, 5);
         let osd_label = self.txt(bridge::OPT_OSD, "DJI Avata 2");
@@ -4300,13 +4885,13 @@ impl Menu {
             rc_src == 1 || rc_src == 2 || (rc_src == 4 && rr_hdr.axis_count > 0)
         };
         let radio_name = if rc_conn && !rc_dev.is_empty() {
-            rc_dev.clone()
+            short_device(&rc_dev)
         } else if rc_conn {
             if rc_needs_setup { "USB Radio (Not Calibrated)".into() } else { "USB Radio".into() }
         } else {
             "No controller".into()
         };
-        let lower_dev = radio_name.to_ascii_lowercase();
+        let lower_dev = rc_dev.to_ascii_lowercase();
         let is_rc3 = lower_dev.contains("dji") || lower_dev.contains("rc3") || lower_dev.contains("fpv");
 
         let r_idx = self.val(bridge::OPT_RATES) as usize;
@@ -4421,15 +5006,13 @@ impl Menu {
         );
 
         for r in rows {
-            let k = match r.kind {
-                RowKind::Action => "act",
-                RowKind::Toggle => "tog",
-                RowKind::Check => "chk",
-                RowKind::Slider => "sld",
-                RowKind::Segment => "seg",
-                RowKind::Value => "val",
-            };
-            out.push_str(&format!("\nROW\t{k}\t{}\t{}", r.label, r.val));
+            out.push_str(&format!("\nROW\t{}\t{}\t{}", r.kind.name(), r.label, r.val));
+        }
+        if let (Some(b), Some(RowTarget::RecOpen)) = (bridge.filter(|_| self.tab == 0), rows.get(self.sel[0]).map(|r| r.target)) {
+            out.push_str(&format!("\nREC\t{}", if self.rec_open { self.sel[6] as i32 } else { -1 }));
+            for r in Self::recording_rows(b) {
+                out.push_str(&format!("\nRECROW\t{}\t{}\t{}", r.kind.name(), r.label, clean_field(&r.val)));
+            }
         }
         out.push_str(&format!("\nCHEV\t{}\t{}", self.chev_hover_slot, self.chev_hover_dir));
         if self.about_open {
@@ -4525,6 +5108,8 @@ impl Menu {
             for i in 0..6 {
                 if self.aux_wait.as_ref().is_some_and(|w| w.aux_idx == i) {
                     bind_tokens.push("WAIT".into());
+                } else if rr.pad && rr.aux_kind[i] != 0 && rr.aux_index[i] >= 0 {
+                    bind_tokens.push(bound_name(&rr, rr.aux_kind[i], rr.aux_index[i]).to_uppercase());
                 } else if rr.aux_kind[i] == 2 && rr.aux_index[i] >= 0 {
                     bind_tokens.push(format!("B{}", rr.aux_index[i] + 1));
                 } else if rr.aux_kind[i] == 1 && rr.aux_index[i] >= 0 {

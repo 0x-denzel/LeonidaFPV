@@ -1590,7 +1590,7 @@ unsafe fn paint_window(hwnd: HWND) {
         };
         let stats: [(&str, &str, COLORREF); 3] = [
             ("VERSION", VERSION, COL_ORANGE),
-            ("PAYLOAD", "6 FILES", COL_PINK),
+            ("PAYLOAD", "10 FILES", COL_PINK),
             ("STATUS", state_label, COL_TEAL),
         ];
         for (i, (lbl, val, accent)) in stats.iter().enumerate() {

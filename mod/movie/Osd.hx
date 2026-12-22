@@ -339,6 +339,8 @@ class Overlay extends Sprite {
 				pillBg = 0x104E2C;
 			} else if (notice.text == "DISARMED") {
 				pillBg = 0xA16207;
+			} else if (~/^(Angle|Acro|Camera) mode/.match(notice.text)) {
+				pillBg = 0x17242C;
 			} else if (notice.text.indexOf("Ready") == 0 || notice.text.indexOf("Bind Arm") == 0) {
 				pillBg = 0x17242C;
 			} else if (notice.text.indexOf("Lower throttle") == 0 || notice.text.indexOf("Toggle arm") == 0) {
@@ -1035,6 +1037,8 @@ class Overlay extends Sprite {
 					menuPanel.setStageSize(w, h);
 					menuPanel.setData(text, sel, foot);
 				}
+			} else if (wasOn && menuPanel != null) {
+				menuPanel.onClose();
 			}
 			apply();
 			return w + "x" + h + (menuPanel != null && menuPanel.lastErr != "" ? " " + menuPanel.lastErr : "");
@@ -1541,6 +1545,22 @@ class Overlay extends Sprite {
 			case "stall": "Stall";
 			case "wall-ride": "Wall Ride";
 			case "building-dive": "Building Dive";
+			case "knife-edge": "Knife Edge";
+			case "snap-roll": "Snap Roll";
+			case "near-miss": "Near Miss";
+			case "rubiks-cube": "Rubik's Cube";
+			case "slide": "Slide";
+			case "orbit": "Orbit";
+			case "barrel-roll": "Barrel Roll";
+			case "immelmann": "Immelmann";
+			case "grind": "Grind";
+			case "backwards-dive": "Backwards Dive";
+			case "trippy-spin": "Trippy Spin";
+			case "vanny-roll": "Vanny Roll";
+			case "blind-loop": "Blind Loop";
+			case "wall-tap": "Wall Tap";
+			case "ceiling-tap": "Ceiling Tap";
+			case "perch": "Perch";
 			default: key;
 		}
 	}

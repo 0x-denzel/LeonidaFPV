@@ -1,10 +1,10 @@
 diff --git a/include/libfpv.h b/include/libfpv.h
-index 2a96813..def730c 100644
+index 39f6a0c13952abecce4a55d195ad2901e10867a3..8eb57ef26badd1f7e50fcc8bb89a58703d678922 100644
 --- a/include/libfpv.h
 +++ b/include/libfpv.h
-@@ -1123,6 +1123,9 @@ typedef struct fpv_wind {
+@@ -1137,6 +1137,9 @@ typedef struct fpv_wind {
  } fpv_wind;
-
+ 
  FPV_API void fpv_wind_defaults(fpv_wind *wind);
 +/* Use a host's Wind checkbox preference for this session. Call after init.
 + * The overlay calls save on a change. NULL restores the shared preference. */
@@ -13,19 +13,19 @@ index 2a96813..def730c 100644
   * changes. NULL = still air (the default). */
  FPV_API fpv_result fpv_wind_set(const fpv_wind *wind);
 diff --git a/src/client/api.cpp b/src/client/api.cpp
-index dbfb6da..42e6d02 100644
+index c9c2dde18c7b30f8125619027e9de533963a17fb..2d61824edd354ae6f45a0068de2def514dacecec 100644
 --- a/src/client/api.cpp
 +++ b/src/client/api.cpp
-@@ -424,7 +424,7 @@ bool cheatsLocked() {
+@@ -426,7 +426,7 @@ bool cheatsLocked() {
  bool effBatteryDrain() { return cheatsLocked() || lib().settings.batteryDrain; }
  bool effDamage() { return cheatsLocked() || lib().settings.damage; }
  bool effRcLink() { return cheatsLocked() || lib().settings.rcLink; }
 -bool effWindEnabled() { return cheatsLocked() || lib().settings.windEnabled; }
 +bool effWindEnabled() { return cheatsLocked() || lib().windEnabled(); }
  float effWindStrength() { return cheatsLocked() ? 1.0f : lib().settings.windStrength; }
- bool effVideoNoise() { return cheatsLocked() || lib().settings.videoNoise; }
- bool effVideoResolution() { return cheatsLocked() || lib().settings.videoResolution; }
-@@ -456,6 +456,10 @@ fpv_result resetEverything() {
+ // cheats off: heavier only (1x or more), never floatier than the game
+ float effGravityScale() {
+@@ -464,6 +464,10 @@ fpv_result resetEverything() {
      // the overlay must stay reachable with the key the game chose
      int toggleKey = L.settings.overlayToggleKey;
      L.settings = Settings{};
@@ -36,7 +36,7 @@ index dbfb6da..42e6d02 100644
      L.settings.overlayToggleKey = toggleKey;
      for (const ControlDesc &c : L.input.controls()) L.input.setControlKey(c.name, -1);  // the game's keys again
      L.input.setKeyboardHover(L.settings.keyboardHover);
-@@ -789,6 +793,7 @@ FPV_API void fpv_global_terminate(void) {
+@@ -797,6 +801,7 @@ FPV_API void fpv_global_terminate(void) {
      L.droneExists = false;
      L.drone.magic = 0;
      saveSettings();
@@ -44,10 +44,10 @@ index dbfb6da..42e6d02 100644
      L.initialized = false;
      FPV_LOGI("libfpv terminated (Betaflight state kept for a later fpv_global_init)");
      logStopThread();  // the simulation's last lines, and no log thread left running
-@@ -1427,6 +1432,13 @@ FPV_API void fpv_wind_defaults(fpv_wind *wind) {
+@@ -1435,6 +1440,13 @@ FPV_API void fpv_wind_defaults(fpv_wind *wind) {
      wind->turbulence = -1.0f;
  }
-
+ 
 +FPV_API void fpv_wind_use_host_switch(int enabled, void (*save)(int)) {
 +    Lib &L = lib();
 +    std::lock_guard<std::recursive_mutex> lock(L.mutex);
@@ -59,10 +59,10 @@ index dbfb6da..42e6d02 100644
      REQUIRE_INIT();
      if (!wind) {
 diff --git a/src/client/lib.h b/src/client/lib.h
-index 2b26b32..733d7bc 100644
+index 6331b289f069f0664cc4f7d189cb012b5c9ba875..b6c7774030e8ab951e9de32d7d5e1828ed45a1df 100644
 --- a/src/client/lib.h
 +++ b/src/client/lib.h
-@@ -196,6 +196,10 @@ struct Lib {
+@@ -199,6 +199,10 @@ struct Lib {
      // wind from the game (fpv_wind_*), internal units; probed and handed to
      // the simulation in fpv_drone_tick
      bool windSet = false;
@@ -74,10 +74,10 @@ index 2b26b32..733d7bc 100644
      std::vector<WindSource> windSources;
      WindProbe windProbe;
 diff --git a/src/client/overlay/overlay.cpp b/src/client/overlay/overlay.cpp
-index da95060..a20a4b0 100644
+index 0d9c90d42c2c8a9d5c7fe5e4a174e0b9a1905e24..ae821e307bd3b711b47f0708bd7ca8db35049c48 100644
 --- a/src/client/overlay/overlay.cpp
 +++ b/src/client/overlay/overlay.cpp
-@@ -639,7 +639,14 @@ void Overlay::windSection() {
+@@ -643,7 +643,14 @@ void Overlay::windSection() {
      bool windOn = effWindEnabled();
      float strength = effWindStrength();
      ImGui::BeginDisabled(locked);
@@ -94,10 +94,10 @@ index da95060..a20a4b0 100644
      ImGui::BeginDisabled(!windOn);
      ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10);
 diff --git a/tests/test_main.cpp b/tests/test_main.cpp
-index bf9363d..53b1a8c 100644
+index 3b6628a1c45e652b8dc80529a895e00bd6a2e219..c2749b608da3038fab48c5fb01285690ad52a327 100644
 --- a/tests/test_main.cpp
 +++ b/tests/test_main.cpp
-@@ -2729,6 +2729,18 @@ void testWindShelter() {
+@@ -2810,6 +2810,18 @@ void testWindShelter() {
      s.spawn(p);
      s.run(1.0f);
      windAtDrone(s, h, 1.0f, open, peak, &openAlong, back);

@@ -1,8 +1,8 @@
 diff --git a/src/client/frame.cpp b/src/client/frame.cpp
-index 4ec8aef..35f4f8b 100644
+index 5970da9ac6dc28f55c090da5689955625afcf230..1b0c93093422413fea833a7d5893de377d1099f1 100644
 --- a/src/client/frame.cpp
 +++ b/src/client/frame.cpp
-@@ -107,7 +107,7 @@ void refreshRaycastProxies(const FlightSnapshot &s) {
+@@ -127,7 +127,7 @@ void refreshRaycastProxies(const FlightSnapshot &s) {
      // One ray of the host's; a hit inside a portal's opening goes on from
      // the linked one, and what it finds there is brought back to this side
      // (where it seems to be, seen through the opening).
@@ -11,7 +11,7 @@ index 4ec8aef..35f4f8b 100644
          d = normalize(d);
          size_t freeAt = free.size();
          free.push_back({from, d, range, -1});
-@@ -124,6 +124,13 @@ void refreshRaycastProxies(const FlightSnapshot &s) {
+@@ -144,6 +144,13 @@ void refreshRaycastProxies(const FlightSnapshot &s) {
              const fpv_raycast_hit &hit = hx.hit;
              float t = cv.lenToInternal(hit.distance);
              if (!(t >= 0) || t > left) return;
@@ -25,7 +25,7 @@ index 4ec8aef..35f4f8b 100644
              Vec3 at = o + d * t;
              // what it saw past a portal is no free space on this side
              if (hop == 0) free[freeAt].len = t;
-@@ -188,6 +195,30 @@ void refreshRaycastProxies(const FlightSnapshot &s) {
+@@ -208,6 +215,30 @@ void refreshRaycastProxies(const FlightSnapshot &s) {
      // centre's planes back to where they are right.
      {
          const DronePreset &preset = currentPreset();
@@ -57,7 +57,7 @@ index 4ec8aef..35f4f8b 100644
          buildDroneShape(preset, shape);
          float extent = 0;
 diff --git a/src/server/sim/flight.cpp b/src/server/sim/flight.cpp
-index 549c11f..3ef5fa1 100644
+index b84bcf2af1cfdc2a58431cd71a0a9f3df864804e..67920cb9e92386b83183fb1cc71d1c597ef48d5a 100644
 --- a/src/server/sim/flight.cpp
 +++ b/src/server/sim/flight.cpp
 @@ -774,8 +774,7 @@ void Flight::propStrikes(float dt) {
@@ -71,13 +71,13 @@ index 549c11f..3ef5fa1 100644
          hi = {std::max(hi.x, hubs[i].x + pr), std::max(hi.y, hubs[i].y + pr), std::max(hi.z, hubs[i].z + pr)};
      }
 diff --git a/src/shared/world/drone_shape.cpp b/src/shared/world/drone_shape.cpp
-index 4e5d474..72e561c 100644
+index 4e5d474556bf23e24043a17b8b11c48aa37b4832..72e561cf8b204d04a7721ef7bdb0e67e6998b418 100644
 --- a/src/shared/world/drone_shape.cpp
 +++ b/src/shared/world/drone_shape.cpp
 @@ -7,6 +7,17 @@
-
+ 
  namespace fpv {
-
+ 
 +Vec3 contactHub(const DronePreset &p, int motor) {
 +    Vec3 h = p.physics.quadMotorPos[motor];
 +    if (fiveInchRim(p)) {
@@ -128,7 +128,7 @@ index 4e5d474..72e561c 100644
      }
      out.push_back({c.canopyOffset, c.canopyRadius, -1});
 diff --git a/src/shared/world/drone_shape.h b/src/shared/world/drone_shape.h
-index 9516793..5a2c9d3 100644
+index 9516793eabbd2a696430b9c3ebfb243a1930ad2b..5a2c9d3a6f12ec27451a2ced5c21b9a78cfe49cd 100644
 --- a/src/shared/world/drone_shape.h
 +++ b/src/shared/world/drone_shape.h
 @@ -26,6 +26,12 @@ constexpr float kPropDiscHalfThickness = 0.012f;

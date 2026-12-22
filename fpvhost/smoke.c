@@ -19,7 +19,7 @@ typedef struct {
     float origin[3], velocity[3], rotation[4], angular[3];
 } WorldPlane;
 
-/* The start of fpvhost.c's FpvBridge through the profile (bridge version 20). */
+/* The start of fpvhost.c's FpvBridge (bridge version 23). */
 typedef struct {
     uint32_t magic, version;
     volatile LONG request, done;
@@ -139,7 +139,7 @@ _Static_assert(offsetof(Bridge, rth_aux_flags) == 9620, "bridge layout");
 _Static_assert(sizeof(Bridge) == 9624, "bridge layout");
 
 enum {
-    MAGIC = 0x56504C46, VERSION = 20,
+    MAGIC = 0x56504C46, VERSION = 23,
     CMD_SPAWN = 1, CMD_DESPAWN = 2,
     STATE_READY = 1, STATE_FLYING = 2,
     O_PRESET_INDEX = 0, O_OSD_INDEX = 3, O_RATES_INDEX = 6, O_NPC_REACTIONS_INDEX = 19
@@ -181,6 +181,21 @@ static int request(uint32_t command, int timeout_ms) {
     LONG want = InterlockedIncrement(&b->request);
     for (int t = 0; t < timeout_ms && b->done != want; t += 5) Sleep(5);
     return b->done == want;
+}
+
+/* The fields after `track`, by offset (bridge.rs asserts the same ones). */
+enum { CAMERA_MODE = 9876, CAMERA_SPEED = 9880, REC_STATE = 9888, REC_KIND = 9900, REC_INDEX = 9904, REC_MESSAGE = 9912, WING_MODE = 9984, LED_COLOR = 9988, LED_COUNT = 9992, LED_RGB = 10044, RACE_IN = 10060, RACE_STATE = 10064, RACE_PAD = 10080, RTH_STATE = 9608, REC_OSD = 10096, REC_HEIGHT = 10104, REC_FPS = 10108, REC_FOLDER = 10120 };
+static uint32_t tail(size_t at) { return *(volatile uint32_t *)((char *)b + at); }
+
+static int host_command(uint32_t cmd, int32_t a, int32_t kind, int32_t index) {
+    b->host_cmd_a = a;
+    b->host_cmd_b = kind;
+    b->host_cmd_c = index;
+    b->host_cmd = cmd;
+    MemoryBarrier();
+    LONG want = InterlockedIncrement(&b->host_cmd_seq);
+    for (int t = 0; t < 3000 && b->host_cmd_done != want; t += 5) Sleep(5);
+    return b->host_cmd_done == want;
 }
 
 static int opt_step(int32_t index, int32_t delta, int timeout_ms) {
@@ -438,6 +453,77 @@ int main(void) {
     float fwd = sqrtf(cam[FORWARD] * cam[FORWARD] + cam[FORWARD + 1] * cam[FORWARD + 1] + cam[FORWARD + 2] * cam[FORWARD + 2]);
     CHECK(fabsf(fwd - 1.0f) < 0.01f, "the forward row has length %.3f, want 1\n", fwd);
 
+    /* Camera mode: the picture is level whatever the drone does, and the tilt is from the horizon. */
+    CHECK(tail(CAMERA_MODE) == 0 && tail(CAMERA_SPEED) == 1, "camera mode did not start off, at Normal\n");
+    char own[64], own_text[64];
+    snprintf(own, sizeof own, "%s", b->active_preset[0] ? b->active_preset : "freestyler-5"); /* a fresh profile names none yet */
+    snprintf(own_text, sizeof own_text, "%s", b->opt_texts[O_PRESET_INDEX]);
+    CHECK(strcmp(own, "dji-mavic3"), "the test should not start on the Mavic\n");
+    CHECK(host_command(24, 2, 0, 0) && tail(CAMERA_MODE) == 1, "camera mode did not switch on\n");
+    Sleep(1500);
+    CHECK(!strcmp(b->active_preset, "dji-mavic3") && !strcmp(b->opt_texts[O_PRESET_INDEX], "DJI Mavic 3"),
+          "camera mode flies \"%s\" (menu \"%s\"), want the Mavic 3\n", b->active_preset, b->opt_texts[O_PRESET_INDEX]);
+    CHECK(host_command(25, 2, 0, 0) && tail(CAMERA_SPEED) == 2, "camera speed did not change\n");
+    CHECK(host_command(26, -30, 0, 0), "the tilt step was not handled\n");
+    Sleep(1000);
+    CHECK(fabsf(cam[RIGHT + 2]) < 0.001f, "the picture is not level (%.4f)\n", cam[RIGHT + 2]);
+    CHECK(fabsf(cam[FORWARD + 2] + 0.5f) < 0.02f, "the lens looks %.3f, want -0.5 (30 degrees down)\n", cam[FORWARD + 2]);
+    CHECK(GetPrivateProfileIntW(L"settings", L"camera_mode", 0, ini_path) == 1 &&
+          GetPrivateProfileIntW(L"settings", L"camera_speed", 9, ini_path) == 2 &&
+          (int)GetPrivateProfileIntW(L"settings", L"camera_tilt", 9, ini_path) == -30, "camera mode was not saved\n");
+    CHECK(host_command(24, 0, 0, 0) && tail(CAMERA_MODE) == 0, "camera mode did not switch off\n");
+    Sleep(1500);
+    CHECK(!strcmp(b->active_preset, own) && !strcmp(b->opt_texts[O_PRESET_INDEX], own_text),
+          "after camera mode the drone is \"%s\" (menu \"%s\"), want \"%s\" (\"%s\")\n", b->active_preset,
+          b->opt_texts[O_PRESET_INDEX], own, own_text);
+    /* Off again with no drone out: the next take-off brings the pilot's own back. */
+    CHECK(host_command(24, 2, 0, 0), "camera mode did not switch on again\n");
+    Sleep(1500);
+    b->camera = 0;
+    MemoryBarrier();
+    CHECK(request(CMD_DESPAWN, 5000) && host_command(24, 0, 0, 0) && request(CMD_SPAWN, 5000), "respawn after camera mode\n");
+    b->camera = (int64_t)(uintptr_t)cam;
+    Sleep(1500);
+    CHECK(!strcmp(b->active_preset, own) && !strcmp(b->opt_texts[O_PRESET_INDEX], own_text),
+          "the take-off after camera mode brought \"%s\" (menu \"%s\")\n", b->active_preset, b->opt_texts[O_PRESET_INDEX]);
+    /* Picking another quad ends camera mode and stays picked. */
+    CHECK(host_command(24, 2, 0, 0), "camera mode did not switch on a third time\n");
+    Sleep(1500);
+    CHECK(opt_step(O_PRESET_INDEX, 1, 1000), "no quad step in camera mode\n");
+    snprintf(own_text, sizeof own_text, "%s", b->opt_texts[O_PRESET_INDEX]);
+    Sleep(3000);
+    CHECK(tail(CAMERA_MODE) == 0 && strcmp(b->active_preset, "dji-mavic3") && !strcmp(b->opt_texts[O_PRESET_INDEX], own_text),
+          "after picking \"%s\" camera mode is %u and the drone \"%s\"\n", own_text, tail(CAMERA_MODE), b->active_preset);
+    /* Picking the Mavic turns camera mode on, and leaving the mode brings the last FPV quad back. */
+    snprintf(own, sizeof own, "%s", b->active_preset);
+    int mavic = 0;
+    for (int step = 0; step < 30 && !(mavic = !strcmp(b->opt_texts[O_PRESET_INDEX], "DJI Mavic 3")); step++)
+        CHECK(opt_step(O_PRESET_INDEX, 1, 1000), "O_PRESET step did not complete\n");
+    CHECK(mavic, "the Mavic is not listed\n");
+    Sleep(3000);
+    CHECK(tail(CAMERA_MODE) == 1 && !strcmp(b->active_preset, "dji-mavic3"), "picking the Mavic gave camera mode %u and \"%s\"\n",
+          tail(CAMERA_MODE), b->active_preset);
+    CHECK(b->prop_count == 4 && !b->prop_ducted && b->prop_blades == 2 && fabsf(b->prop_radius - 0.11938f) < 0.0005f,
+          "Mavic props count=%u ducted=%u blades=%u radius=%.5f\n", b->prop_count, b->prop_ducted, b->prop_blades, b->prop_radius);
+    CHECK(host_command(24, 1, 0, 0), "camera mode did not switch off after the Mavic\n");
+    Sleep(1500);
+    CHECK(tail(CAMERA_MODE) == 0 && !strcmp(b->active_preset, own) && !strcmp(b->opt_texts[O_PRESET_INDEX], own_text),
+          "after the Mavic the drone is \"%s\" (menu \"%s\"), want \"%s\"\n", b->active_preset, b->opt_texts[O_PRESET_INDEX], own);
+    CHECK(host_command(28, 0, 2, 5) && tail(REC_KIND) == 2 && tail(REC_INDEX) == 5, "the record switch was not bound\n");
+    CHECK(host_command(28, 0, 0, -1) && tail(REC_KIND) == 0, "the record switch was not cleared\n");
+    /* The recording settings: kept, and only sensible values. */
+    CHECK(tail(REC_OSD) == 1 && tail(REC_HEIGHT) == 1080 && tail(REC_FPS) == 60, "the recording defaults are %u %u %u\n",
+          tail(REC_OSD), tail(REC_HEIGHT), tail(REC_FPS));
+    CHECK(strstr((char *)b + REC_FOLDER, "\\LeonidaFPV"), "the recording folder is \"%s\"\n", (char *)b + REC_FOLDER);
+    CHECK(host_command(32, 0, 0, 0) && tail(REC_OSD) == 0 && host_command(32, 1, 1440, 0) && tail(REC_HEIGHT) == 1440 &&
+          host_command(32, 2, 5000, 0) && tail(REC_FPS) == 60 && host_command(32, 9, 1, 0), "a recording setting was not taken\n");
+    CHECK(GetPrivateProfileIntW(L"settings", L"record_osd", 9, ini_path) == 0 &&
+          GetPrivateProfileIntW(L"settings", L"record_height", 9, ini_path) == 1440, "a recording setting was not saved\n");
+    /* No game picture here: it must say so, and leave no file. */
+    CHECK(host_command(27, 0, 0, 0), "the record command was not handled\n");
+    Sleep(300);
+    CHECK(tail(REC_STATE) == 3 && *((char *)b + REC_MESSAGE), "recording without a picture gave state %u\n", tail(REC_STATE));
+
     /* Let go of the camera the way the mod does (bridge.rs detach_camera): no write after. */
     b->camera = 0;
     MemoryBarrier();
@@ -448,6 +534,37 @@ int main(void) {
     memcpy(before, cam, sizeof before);
     Sleep(200);
     CHECK(b->writes == w3 && memcmp(before, cam, sizeof before) == 0, "the camera was written after it was let go\n");
+
+    /* The aircraft from LarpFPV: each is listed, selectable from the menu, and named to the mod in
+     * the props' high bits (31 wing, 30 GT, 27 ERA, 26 with the Nano). Wings run INAV, need wing\
+     * beside fpvhost.dll, and must never get the quad's return home. */
+    static const struct { const char *name, *id; uint32_t bits, count; } NEW[] = {
+        {"itsFPV ERA 5-inch", "itsfpv-era-5", 0x08000000u, 4},
+        {"itsFPV ERA 5-inch with Osmo Nano", "itsfpv-era-5-osmo", 0x0C000000u, 4},
+        {"TBS Chupito (INAV)", "tbs-chupito", 0x80000000u, 1},
+        {"TBS Mojito GT (INAV)", "tbs-mojito-gt", 0xC0000000u, 1}};
+    for (int i = 0; i < 4; i++) {
+        int listed = 0;
+        for (int step = 0; step < 24 && !(listed = !strcmp(b->opt_texts[O_PRESET_INDEX], NEW[i].name)); step++)
+            CHECK(opt_step(O_PRESET_INDEX, 1, 1000), "O_PRESET step did not complete\n");
+        CHECK(listed, "%s is not listed\n", NEW[i].name);
+        Sleep(2500);
+        CHECK(!strcmp(b->active_preset, NEW[i].id), "picked %s, flying \"%s\"\n", NEW[i].name, b->active_preset);
+        CHECK((b->prop_broken & 0xDC000000u) == NEW[i].bits && b->prop_count == NEW[i].count,
+              "%s: props %u, bits %08x\n", NEW[i].name, b->prop_count, b->prop_broken);
+        int wing = i >= 2;
+        CHECK(tail(WING_MODE) == (uint32_t)wing, "%s: wing mode %u\n", NEW[i].name, tail(WING_MODE));
+        if (!wing) continue;
+        CHECK(host_command(24, 1, 0, 0), "%s: the mode was not handled\n", NEW[i].name);
+        Sleep(300);
+        CHECK(tail(WING_MODE) == 2 && tail(CAMERA_MODE) == 0, "%s: Manual gave wing mode %u\n", NEW[i].name, tail(WING_MODE));
+        CHECK(host_command(19, 0, 0, 0), "%s: return home was not handled\n", NEW[i].name);
+        Sleep(300);
+        CHECK(tail(RTH_STATE) == 0 && tail(WING_MODE) == 2, "%s on the ground: return home %u, wing mode %u\n", NEW[i].name,
+              tail(RTH_STATE), tail(WING_MODE));
+        CHECK(host_command(24, 0, 0, 0), "%s: the mode was not handled\n", NEW[i].name);
+    }
+    printf("ERA, ERA with Nano, Chupito and Mojito GT: selected, identified, wing modes ok\n");
 
     /* Switch O_PRESET to DJI Avata 2 while flying so apply_option applies it to the live drone,
      * then verify its native props/duct telemetry and persistence across respawn. */
@@ -488,18 +605,6 @@ int main(void) {
     }
     CHECK(b->battery_drain == drain0, "battery_drain did not toggle back (%u vs %u)\n", b->battery_drain, drain0);
 
-    /* Bridge v17 host_cmd 7 cycles gimbal_step_deg (default 5 -> 10 -> 1 -> 2 -> 5). */
-    float step0 = b->gimbal_step_deg;
-    for (int s = 0; s < 4; s++) {
-        b->host_cmd = 7;
-        MemoryBarrier();
-        LONG w = InterlockedIncrement(&b->host_cmd_seq);
-        for (int t = 0; t < 1000 && b->host_cmd_done != w; t += 5) Sleep(5);
-        CHECK(b->host_cmd_done == w, "host_cmd 7 (gimbal step cycle) timed out\n");
-    }
-    CHECK(fabsf(b->gimbal_step_deg - step0) < 0.01f, "gimbal_step_deg did not cycle back (%.1f vs %.1f)\n",
-          b->gimbal_step_deg, step0);
-
     /* Bridge v18 live Betaflight rates & host_cmd 11 round-trip. */
     for (int t = 0; t < 1500 && !b->rates_valid; t += 20) Sleep(20);
     CHECK(b->rates_valid == 1 && b->bf_max_dps[0] > 50.0f,
@@ -529,6 +634,37 @@ int main(void) {
         CHECK(b->host_cmd_done == w, "host_cmd 11 (restore rates_set) timed out\n");
     }
     CHECK(b->bf_rc_rate[0] == old_rc, "bf_rc_rate[0] did not restore (%d vs %d)\n", b->bf_rc_rate[0], old_rc);
+
+    /* LED lights: a colour of the pilot's choice, then off. */
+    CHECK(host_command(29, 3, 0, 0) && tail(LED_COLOR) == 3, "the LED colour is %u\n", tail(LED_COLOR));
+    Sleep(300);
+    CHECK(tail(LED_COUNT) >= 1 && tail(LED_COUNT) <= 4, "%u LED lights\n", tail(LED_COUNT));
+    CHECK((tail(LED_RGB) & 0xFF0000) == 0 && (tail(LED_RGB) & 0xFFFF) != 0, "cyan gave %06x\n", tail(LED_RGB));
+    CHECK(host_command(29, 0, 0, 0), "LEDs off was not handled\n");
+    Sleep(300);
+    CHECK(tail(LED_COUNT) == 0, "off: still %u lights\n", tail(LED_COUNT));
+    CHECK(host_command(29, 1, 0, 0), "Betaflight colours were not handled\n");
+
+    /* A race starts high up with nothing below: the pad holds the drone, also after a restart. */
+    *(volatile uint32_t *)((char *)b + RACE_IN) = 3;
+    b->spawn[2] = 500.0f;
+    b->ground = 499.98f;
+    CHECK(request(CMD_SPAWN, 10000) && b->state == STATE_FLYING, "the race's drone did not spawn: %s\n", b->message);
+    Sleep(1500);
+    CHECK(tail(RACE_PAD) == 1 && fabsf(b->position[2] - 500.0f) < 0.3f, "on the race's pad: %u, height %.2f\n", tail(RACE_PAD), b->position[2]);
+    b->host_cmd_f[0] = b->spawn[0] + 40.0f;
+    b->host_cmd_f[1] = b->spawn[1];
+    b->host_cmd_f[2] = 520.0f;
+    b->host_cmd_f[3] = 1.0f;
+    CHECK(host_command(30, 0, 0, 0), "the race's restart was not handled\n");
+    Sleep(1500);
+    CHECK(tail(RACE_PAD) == 1 && fabsf(b->position[2] - 520.0f) < 0.3f && fabsf(b->position[0] - b->spawn[0] - 40.0f) < 0.3f,
+          "after the restart: pad %u, at %.2f, %.2f\n", tail(RACE_PAD), b->position[0], b->position[2]);
+    CHECK((int32_t)tail(RACE_STATE) == -1, "a race state with no race: %d\n", (int32_t)tail(RACE_STATE));
+    *(volatile uint32_t *)((char *)b + RACE_IN) = 0;
+    Sleep(300);
+    CHECK(tail(RACE_PAD) == 0, "the pad stayed after the race\n");
+    printf("LED lights and the race's pad ok\n");
 
     CHECK(request(CMD_DESPAWN, 5000), "the removal was not handled within 5 s\n");
     CHECK(b->state == STATE_READY, "state %ld after removal, want %d (ready)\n", b->state, STATE_READY);

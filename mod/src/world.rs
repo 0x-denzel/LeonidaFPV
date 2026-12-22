@@ -26,7 +26,7 @@ fn unit(v: Vec3) -> Vec3 {
 /// alone remains sufficient on open five-inch frames, including custom presets.
 pub fn sweep(props: Option<&Props>, confirmed: Airframe, rotation: [f32; 4]) -> Option<(&Props, [Vec3; 3])> {
     let p = props?;
-    if p.five_inch() || (confirmed.preset_key().is_some() && Airframe::candidate(p) == confirmed) {
+    if p.five_inch() || p.wing() || (confirmed.preset_key().is_some() && Airframe::candidate(p) == confirmed) {
         Some((p, crate::model::rows(rotation)))
     } else {
         None
@@ -82,7 +82,7 @@ fn probe(
     let down_ray = fan;
     let mut planes = Vec::with_capacity(MAX_PLANES);
     // Free stretches include their origins: a clear tip track isn't a clear centre ray.
-    let mut free = Vec::with_capacity(rays.len() + 14);
+    let mut free = Vec::with_capacity(rays.len() + if sweep.is_some_and(|(p, _)| p.mojito()) { 22 } else { 14 });
     let mut down_plane = None;
     let mut down_gap = None;
     let mut spins: Vec<(u32, [f32; 4], [f32; 3])> = Vec::new();
@@ -166,9 +166,12 @@ fn probe(
 
     // Look for a jamb even when every centre probe sees daylight. Don't use
     // these offset hits for centre-based triggers or take-off calibration.
-    if let Some((props, rows)) = sweep.filter(|(p, _)| (p.five_inch() || p.ducted) && speed > 0.1 && speed.is_finite()) {
+    if let Some((props, rows)) = sweep.filter(|_| speed > 0.1 && speed.is_finite()) {
         let v = unit(velocity);
-        let range = (0.25 + speed * 0.085).min(4.0);
+        // Include the full leading extent when the wing slides sideways.
+        let (extent, limit) = if props.mojito() { (0.70, 7.0) }
+            else if props.wing() { (0.45, 4.0) } else { (0.25, 4.0) };
+        let range = (extent + speed * 0.085).min(limit);
         tip_tracks(props, rows, v, |offset| {
             let from = at + offset;
             let Ok(sample) = trace(game, from, v, range, ignore, own) else { return };
@@ -205,15 +208,12 @@ fn probe(
     planes
 }
 
-/// Project the swept rotor edges onto a plane through the simulated centre
+/// Project the swept rotor or wing edges onto a plane through the simulated centre
 /// perpendicular to motion. Also sample fore/aft extremes on steep approaches.
 /// Keep in step with the host-ray queries in libfpv's refreshRaycastProxies.
 fn tip_tracks(p: &Props, [right, forward, up]: [Vec3; 3], v: Vec3, mut visit: impl FnMut(Vec3)) {
     if ![right, forward, up].iter().all(|a| (0.98..=1.02).contains(&a.length())) { return; }
-    let tangent = right * v.dot(forward) - forward * v.dot(right);
-    let side = if tangent.length() > 0.01 { unit(tangent) } else { right };
-    let along = forward * side.dot(right) - right * side.dot(forward);
-    let mut tracks = [Vec3::ZERO; 14];
+    let mut tracks = [Vec3::ZERO; 22];
     let mut n = 0;
     let mut add = |edge: Vec3| {
         let offset = edge - v * edge.dot(v);
@@ -222,6 +222,46 @@ fn tip_tracks(p: &Props, [right, forward, up]: [Vec3; 3], v: Vec3, mut visit: im
         n += 1;
         visit(offset);
     };
+    if p.mojito() {
+        // The GT is wider and less swept than Chupito. Seven stations per
+        // leading edge, two aft, plus camera lip, belly, dorsal fin and hub.
+        for sign in [-1.0, 1.0] {
+            for (x, y, z) in [
+                (0.110, 0.017, 0.006), (0.220, 0.026, 0.008),
+                (0.330, 0.033, 0.010), (0.440, 0.036, 0.012),
+                (0.550, 0.029, 0.014), (0.625, -0.009, 0.015),
+                (0.650, -0.102, 0.016), (0.280, -0.195, 0.009), (0.490, -0.120, 0.013),
+            ] {
+                add(right * (sign * x) + forward * y + up * z);
+            }
+        }
+        add(forward * 0.392 + up * 0.008);
+        add(forward * 0.095 - up * 0.069);
+        add(up * 0.178 - forward * 0.390);
+        add(up * 0.016 - forward * 0.486);
+        return;
+    }
+    if p.wing() {
+        // 14 paths at most, within the same budget as a banked whoop.
+        // Match the body's collision samples and span in tools/chupito.
+        for sign in [-1.0, 1.0] {
+            for (x, y, z) in [
+                (0.100, 0.010, 0.005), (0.200, 0.036, 0.007),
+                (0.300, 0.060, 0.009), (0.400, 0.093, 0.012),
+                (0.400, -0.036, 0.012),
+            ] {
+                add(right * (sign * x) + forward * y + up * z);
+            }
+        }
+        add(forward * 0.190 + up * 0.008);
+        add(forward * 0.020 - up * 0.050);
+        add(up * 0.137 - forward * 0.172);
+        add(up * 0.014 - forward * 0.225);
+        return;
+    }
+    let tangent = right * v.dot(forward) - forward * v.dot(right);
+    let side = if tangent.length() > 0.01 { unit(tangent) } else { right };
+    let along = forward * side.dot(right) - right * side.dot(forward);
     if p.ducted {
         // Match the libfpv duct radii, belly depth, upper rim and canopy
         // height in metres. Two centre tracks plus at most three per motor.
@@ -256,8 +296,11 @@ fn tip_tracks(p: &Props, [right, forward, up]: [Vec3; 3], v: Vec3, mut visit: im
     // This is clearance around the physical centre, never the lens setback.
     add(up * 0.0468);
     add(up * -0.0468);
-    // The external mesh is a 225 mm X even on the narrower racer.
-    let arm = |a: f32| a.abs().max(0.079549514).copysign(a);
+    // The ERA and the Mavic use their preset's own layout. Other racers still share
+    // the true-X model. Match libfpv contactHub for each layout.
+    let kind = Airframe::candidate(p);
+    let own = kind.era() || kind == Airframe::Mavic3;
+    let arm = |a: f32| if own { a } else { a.abs().max(0.079549514).copysign(a) };
     for i in 0..4 {
         let [x, y, z] = p.motor_offset(i);
         if !(0.001..0.2).contains(&x.abs()) || !(0.001..0.2).contains(&y.abs()) || !(-0.1..0.1).contains(&z) {
@@ -341,6 +384,23 @@ fn note_touch(touches: &mut Vec<Contact>, hit: &RayHit<'_>, dist: f32) {
         address: e.map_or(0, |e| e.address()),
         handle: if kind == Touched::Ped { e.and_then(|e| e.handle().ok()) } else { None },
     });
+}
+
+/// Whether what lies `below` metres under `at` ends close beside it, for grinds and perches. `drop` is
+/// how much further down the ground must be there; `sides` how many ways to look.
+pub fn ends_beside(game: &Game<'_>, at: Vec3, normal: Vec3, below: f32, sides: &[Vec3], drop: f32, ignore: Option<&Entity<'_>>, own: usize) -> bool {
+    const BESIDE: f32 = 0.45;
+    const OVER: f32 = 0.15;
+    let over = at + Vec3::UP * OVER;
+    sides.iter().any(|&side| {
+        // A wall or a kerb there is no edge.
+        if !matches!(trace(game, over, side, BESIDE, ignore, own), Ok(None)) {
+            return false;
+        }
+        let slope = if normal.z > 0.5 { (normal.x * side.x + normal.y * side.y) / normal.z * BESIDE } else { 0.0 };
+        let reach = OVER + below + slope + drop;
+        reach > 0.0 && matches!(trace(game, over + side * BESIDE, Vec3::UP * -1.0, reach, ignore, own), Ok(None))
+    })
 }
 
 /// When the last probe round started (QPC us), for the published set's time stamp.

@@ -13,7 +13,7 @@ Each piece is sized for a 1920x1080 screen, so the movie draws it at the OSD sca
 import struct
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parent.parent
 ASSETS = ROOT.parent / "design" / "combo-counter" / "assets"
@@ -40,6 +40,72 @@ PIECES = [
         "power-dive", "power-loop", "matty-flip", "skim", "gap",
     ]
 ]
+
+
+# Tricks without art of their own get a badge drawn here, in the art's style: a slanted sticker with a
+# bevel and white letters with a dark edge. Green for a beginner's trick, yellow for an intermediate
+# one, pink for an advanced one. The drawing is from Vice City FPV's tools/make_badges.py (GPL-3.0).
+BADGES = {
+    "yaw-spin": 0, "rewind": 1, "juicy-flick": 2, "barani": 2, "stall": 1, "wall-ride": 2,
+    "building-dive": 1, "knife-edge": 1, "snap-roll": 0, "near-miss": 1, "rubiks-cube": 2, "slide": 0,
+    "orbit": 0, "barrel-roll": 0, "immelmann": 1, "grind": 2, "backwards-dive": 2, "trippy-spin": 2,
+    "vanny-roll": 1, "blind-loop": 2, "wall-tap": 1, "ceiling-tap": 2, "perch": 2,
+}
+# top, bottom, bevel, highlight
+COLOURS = (
+    ((92, 208, 112), (52, 176, 84), (26, 118, 56), (176, 246, 178)),
+    ((255, 214, 72), (246, 184, 34), (190, 126, 12), (255, 240, 160)),
+    ((246, 66, 130), (238, 44, 112), (196, 24, 84), (255, 140, 180)),
+)
+FONT = ROOT / "mod" / "movie" / "Saira-ExtraBoldItalic.ttf"
+BADGE_H, S = 96, 4  # drawn four times larger, then made small
+
+
+def badge(key):
+    top, bottom, bevel, light = COLOURS[BADGES[key]]
+    text = key.replace("rubiks", "rubik's").upper()
+    lines = text.split("-")
+    size = (39 if len(lines) > 1 else 54 if len(text) < 9 else 44) * S
+    font = ImageFont.truetype(str(FONT), size)
+    widths = [font.getlength(t) for t in lines]
+    lean, pad, edge = 22 * S, 12 * S, 5 * S
+    w = int(max(widths) + 2 * pad + lean + 16 * S)
+    img = Image.new("RGBA", (w, BADGE_H * S), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    y0, y1, x0, x1 = 14 * S, 80 * S, 6 * S, w - 10 * S
+
+    def slant(y):
+        return lean * (y1 - y) / (y1 - y0)
+
+    def para(l, r, ya, yb):
+        return [(l + slant(ya), ya), (r + slant(ya), ya), (r + slant(yb), yb), (l + slant(yb), yb)]
+
+    shapes = [para(x0, x1 - lean, y0, y1)]
+    if len(lines) > 1 and widths[1] < widths[0] * 0.9:  # two steps when the lower line is narrower
+        mid, inset = (y0 + y1) // 2 + 2 * S, (widths[0] - widths[1]) / 2
+        shapes = [para(x0, x1 - lean, y0, mid + S), para(x0 + inset, x1 - lean - inset, mid, y1)]
+    mask = Image.new("L", img.size, 0)
+    for sh in shapes:
+        d.polygon([(x + edge, y + edge) for x, y in sh], fill=bevel)
+        ImageDraw.Draw(mask).polygon(sh, fill=255)
+    grad = Image.new("RGBA", img.size)
+    gd = ImageDraw.Draw(grad)
+    for y in range(img.size[1]):
+        t = min(max((y - y0) / (y1 - y0), 0), 1)
+        gd.line([(0, y), (w, y)], fill=tuple(int(a + (b - a) * t) for a, b in zip(top, bottom)) + (255,))
+    img.paste(grad, (0, 0), mask)
+    d.line(shapes[0][:2], fill=light, width=2 * S)
+    letters = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    ld = ImageDraw.Draw(letters)
+    line_h = size * 0.86
+    ty = (y0 + y1) / 2 - line_h * len(lines) / 2 - size * 0.2
+    for i, t in enumerate(lines):
+        y = ty + i * line_h
+        left = (x0 + x1 - lean) / 2 + slant(y + size * 0.6) - widths[i] / 2
+        ld.text((left + 3 * S, y + 4 * S), t, font=font, fill=(0, 0, 0, 255), stroke_width=4 * S, stroke_fill=(0, 0, 0, 255))
+        ld.text((left, y), t, font=font, fill=(255, 255, 255, 255), stroke_width=4 * S, stroke_fill=(10, 8, 12, 255))
+    img.alpha_composite(letters)
+    return img.rotate(3, resample=Image.BICUBIC).resize((w // S, BADGE_H), Image.LANCZOS)
 
 
 def load(folder, name, axis, px):
@@ -91,6 +157,7 @@ def encode_rle(img):
 
 def main():
     images = {name: load(folder, name, axis, px) for folder, name, axis, px in PIECES}
+    images |= {key: badge(key) for key in BADGES}
     rects, height = pack(images)
     sheet = Image.new("RGBA", (SHEET_W, height), (0, 0, 0, 0))
     for n, (x, y, _, _) in rects.items():

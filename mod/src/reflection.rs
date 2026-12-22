@@ -84,10 +84,18 @@ pub fn setback(
     // the Air extends farther back, but y is positive for all accepted views.
     let reach = match Airframe::candidate(p) {
         Airframe::Five => five_reach(x, y, z),
+        Airframe::Era | Airframe::EraNano => {
+            let body = 0.112 * x.abs() + 0.092 * y + 0.085 * z.max(0.);
+            let hubs = 0.090 * x.abs() + 0.0675 * y + 0.030 * z;
+            body.max(hubs + 0.065 * libm::sqrtf(x*x + y*y) + 0.011 * z.abs())
+        }
         Airframe::Air65 => 0.0401 * (x.abs() + y) + 0.0381 * z.max(0.0),
         Airframe::Meteor75 => 0.0532 * (x.abs() + y) + 0.0424 * z.max(0.0),
         Airframe::Avata2 => 0.106 * x.abs() + 0.0925 * y + 0.064 * z.max(0.0),
-        Airframe::Stock => return None,
+        // Its nose and front props reach too far ahead of the lens to be slid behind it.
+        Airframe::Mavic3 => return None,
+        Airframe::Fluid75 | Airframe::Slayer3 | Airframe::Slayer4 | Airframe::Nomade => return None,
+        Airframe::Stock | Airframe::Chupito | Airframe::MojitoGT => return None,
     };
     // The host can push the camera back from a wall after computing the rigid
     // prop geometry. Use the closer of those two lens positions for clearance.

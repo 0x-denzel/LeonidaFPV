@@ -1,0 +1,53 @@
+diff --git a/include/libfpv.h b/include/libfpv.h
+index c709f594a6a8dad70aae6efa67c7c3d1cf39cbae..7393cf2e3a69c8bd83d8f03ab2221bb5ebafe77e 100644
+--- a/include/libfpv.h
++++ b/include/libfpv.h
+@@ -561,6 +561,8 @@ enum fpv_drone_flags {
+     FPV_DRONE_WING_AIRBORNE = 1u << 15, /* launch until settled, including glides and skids */
+     FPV_DRONE_MOJITO_GT = 1u << 16, /* also sets FPV_DRONE_CHUPITO, including on replay */
+     FPV_DRONE_WING_LEDS_OFF = 1u << 17, /* absent on quads and older recordings */
++    FPV_DRONE_ERA = 1u << 20, /* itsFPV ERA 5-inch frame, also stored on replay */
++    FPV_DRONE_ERA_NANO = 1u << 21, /* ERA equipped with the Osmo Nano */
+     /* The frame comes from a flight recording (a replay: F8 > Replay,
+      * fpv_replay_play, fpv_replay_sample), not from the simulation. See
+      * docs/INTEGRATION.md#replays. */
+diff --git a/src/client/frame.cpp b/src/client/frame.cpp
+index c9ed43ce528ea43a077c914a56dfa0bc5f4108c3..12fe34e093b9e227d91fd4369d28cfc2e7d442ab 100644
+--- a/src/client/frame.cpp
++++ b/src/client/frame.cpp
+@@ -716,6 +716,9 @@ extern "C" FPV_API fpv_result fpv_drone_tick(fpv_drone *d, float frameDt, fpv_fr
+         if (currentPreset().isMojito()) flags |= FPV_DRONE_MOJITO_GT;
+         if (cur.wingAirborne) flags |= FPV_DRONE_WING_AIRBORNE;
+         if (wingPanel.ledsOff(L.settings.wing.ledAux)) flags |= FPV_DRONE_WING_LEDS_OFF;
++    } else if (currentPreset().isEra()) {
++        flags |= FPV_DRONE_ERA;
++        if (currentPreset().isEraNano()) flags |= FPV_DRONE_ERA_NANO;
+     }
+     if (hearsFromPilot()) flags |= FPV_DRONE_HEARD_FROM_PILOT;
+ #if defined(LIBFPV_KAMIKAZE)
+diff --git a/src/shared/config/preset.h b/src/shared/config/preset.h
+index ca8fb4dbc7d938e287205307fd387852f7cd4829..87e63bffc770b4e4d623d230cd2a5790a63c7c2f 100644
+--- a/src/shared/config/preset.h
++++ b/src/shared/config/preset.h
+@@ -91,6 +91,8 @@ struct DronePreset {
+     WingModel wing = WingModel::None;
+     bool isWing() const { return wing != WingModel::None; }
+     bool isMojito() const { return wing == WingModel::MojitoGT; }
++    bool isEraNano() const { return fileName == "itsfpv-era-5-osmo"; }
++    bool isEra() const { return fileName == "itsfpv-era-5" || isEraNano(); }
+     std::string name;       // display name
+     std::string fileName;   // without extension
+     std::string description;
+diff --git a/src/shared/world/drone_shape.cpp b/src/shared/world/drone_shape.cpp
+index 66105cee9cb51525530f5533ebf9b6f7c576f52a..8b9d8d2baddd24064a020cae575f2226c68de9d2 100644
+--- a/src/shared/world/drone_shape.cpp
++++ b/src/shared/world/drone_shape.cpp
+@@ -9,7 +9,7 @@ namespace fpv {
+ 
+ Vec3 contactHub(const DronePreset &p, int motor) {
+     Vec3 h = p.physics.quadMotorPos[motor];
+-    if (fiveInchRim(p)) {
++    if (fiveInchRim(p) && !p.isEra()) {
+         // A narrower racing preset still displays the same external frame.
+         constexpr float arm = 0.079549514f;
+         h.x = std::copysign(std::max(std::fabs(h.x), arm), h.x);

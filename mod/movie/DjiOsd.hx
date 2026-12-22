@@ -87,6 +87,7 @@ class DjiOsd extends Sprite {
 	var tfStoAc:TextField;
 	var tfStoGog:TextField;
 	var tfRecTime:TextField;
+	var tfModeC:TextField;
 	var tfGimbalDeg:TextField;
 
 	var tfPromptInfo:TextField;
@@ -136,6 +137,7 @@ class DjiOsd extends Sprite {
 		tfStoAc = makeTf(textShadow);
 		tfStoGog = makeTf(textShadow);
 		tfRecTime = makeTf(textShadow);
+		tfModeC = makeTf(textShadow);
 		tfGimbalDeg = makeTf(textShadow);
 
 		tfPromptInfo = makeTf(null);
@@ -248,7 +250,7 @@ class DjiOsd extends Sprite {
 
 	function hideAllText() {
 		for (t in [
-			tfHomeH, tfStoAc, tfStoGog, tfRecTime, tfGimbalDeg,
+			tfHomeH, tfStoAc, tfStoGog, tfRecTime, tfModeC, tfGimbalDeg,
 			tfPromptInfo, tfPromptStatus,
 			tfVs, tfHLabel, tfHVal, tfHs, tfDLabel, tfDVal, tfGround,
 			tfO4Volts, tfBattPct, tfFlightTime, tfRcTag, tfHdTag,
@@ -525,7 +527,14 @@ class DjiOsd extends Sprite {
 		};
 		var badgeW = s(78);
 		var badgeH = s(64);
-		DjiIcons.draw(g, mShapes, x, yBot - badgeH, badgeW / 64.0, COL_WHITE, 0.92);
+		if (modeStr == "C") {
+			// Camera mode's Cine speed: no icon of DJI's own, so its letter where the badge goes
+			setText(tfModeC, "C", fEbi, s(60), COL_WHITE);
+			tfModeC.x = x + (badgeW - tfModeC.textWidth) * 0.5;
+			tfModeC.y = yBot - badgeH * 0.5 - tfModeC.textHeight * 0.52;
+		} else {
+			DjiIcons.draw(g, mShapes, x, yBot - badgeH, badgeW / 64.0, COL_WHITE, 0.92);
+		}
 		x += badgeW + s(4) + s(44);
 
 		// #14 Telemetry: H column then D column (48px gap)

@@ -1,0 +1,294 @@
+diff --git a/include/libfpv.h b/include/libfpv.h
+index 6ad8fa71cdd22dbc4ac8818e5769425e8c01bc1f..232b6964c9d84741c5199dab0c98ac5ab4842580 100644
+--- a/include/libfpv.h
++++ b/include/libfpv.h
+@@ -1954,6 +1954,10 @@ FPV_API fpv_result fpv_camera_set_fov(float degrees);
+ /* Camera gimbal tilt (-85..+75 deg; < -90 resets to preset's uptilt). Any thread. */
+ FPV_API float fpv_camera_get_uptilt(void);
+ FPV_API fpv_result fpv_camera_set_uptilt(float degrees);
++/* LeonidaFPV: a levelled camera drawn by the host. While on, the gimbal dial
++ * moves this tilt (-90..+35 deg from the horizon) and leaves the uptilt alone. */
++FPV_API void fpv_camera_set_level_tilt(int on, float degrees);
++FPV_API float fpv_camera_get_level_tilt(void);
+ FPV_API float fpv_camera_get_gimbal_step(void);
+ FPV_API fpv_result fpv_camera_set_gimbal_step(float degrees);
+ FPV_API int fpv_input_get_gimbal_info(int *out_axis, int *out_inverted, int *out_analog);
+@@ -2004,8 +2008,18 @@ typedef struct fpv_rates_data {
+     int32_t thr_mid;
+     int32_t thr_expo;
+     float max_dps[3];
++    int32_t angle_limit;     /* LeonidaFPV: Angle mode's lean at full stick, degrees */
+ } fpv_rates_data;
+ 
++/* LeonidaFPV: the host steadies the drone for the pilot. For 0.5 s after each
++ * call these replace roll, pitch, throttle and yaw (-1..1) and select Angle.
++ * Arming and all other switches, and the radio failsafe, stay the pilot's.
++ * fpv_input_set_channels wins over it. */
++FPV_API void fpv_input_set_assist(const float sticks[4]);
++FPV_API void fpv_input_clear_assist(void);
++/* The pilot's own sticks: roll, pitch, climb (the throttle stick from its
++ * centre) and yaw, unaffected by the assist. 0 while no device flies. */
++FPV_API int fpv_input_get_pilot_sticks(float out[4]);
+ FPV_API int fpv_input_get_raw_radio(fpv_raw_radio *out);
+ FPV_API fpv_result fpv_input_apply_calibration(const fpv_radio_calibration *cal);
+ FPV_API void fpv_input_set_wizard_active(int active);
+diff --git a/src/client/api.cpp b/src/client/api.cpp
+index 48d817fe71edde08749e37b62ec9d38b1bf7ac05..6b1b8b8d66565994ee7a31440e408ae255d285ef 100644
+--- a/src/client/api.cpp
++++ b/src/client/api.cpp
+@@ -398,6 +398,17 @@ void applyGimbalInput() {
+     const DronePreset &p = currentPreset();
+     int gimbalSteps = L.input.consumeGimbalSteps();
+     float gimbalAbs = 0.0f;
++    if (L.levelTiltOn) {
++        if (L.input.gimbalAbsolute(gimbalAbs)) {
++            // Straight down at one end, a little above the horizon at the other.
++            float n = std::clamp(gimbalAbs, -1.0f, 1.0f) * 0.5f + 0.5f;
++            L.levelTilt = kLevelTiltMinDeg + n * (kLevelTiltMaxDeg - kLevelTiltMinDeg);
++        } else if (gimbalSteps != 0) {
++            L.levelTilt = std::clamp(L.levelTilt + (float)gimbalSteps * L.settings.gimbalStepDeg, kLevelTiltMinDeg,
++                                     kLevelTiltMaxDeg);
++        }
++        return;
++    }
+     if (L.input.gimbalAbsolute(gimbalAbs)) {
+         L.settings.cameraUptilt = std::clamp(-5.0f + gimbalAbs * 80.0f, kGimbalMinDeg, kGimbalMaxDeg);
+     } else if (gimbalSteps != 0) {
+@@ -1710,6 +1721,14 @@ FPV_API void fpv_input_set_channels(const float *ch, uint32_t count) {
+ 
+ FPV_API void fpv_input_clear_channels(void) { lib().input.clearHostChannels(); }
+ 
++FPV_API void fpv_input_set_assist(const float sticks[4]) {
++    if (sticks) lib().input.setAssist(sticks, wallSeconds());
++}
++
++FPV_API void fpv_input_clear_assist(void) { lib().input.clearAssist(); }
++
++FPV_API int fpv_input_get_pilot_sticks(float out[4]) { return out && lib().input.pilotSticks(out) ? 1 : 0; }
++
+ FPV_API void fpv_input_set_radio_only(int on) { lib().input.setRadioOnly(on != 0); }
+ 
+ // --- configuration -------------------------------------------------------------
+diff --git a/src/client/api_present.cpp b/src/client/api_present.cpp
+index 787cc6012e65101424d76ad0c7e7994fcb003782..080014958d9cd869317a323047c43d118e644f97 100644
+--- a/src/client/api_present.cpp
++++ b/src/client/api_present.cpp
+@@ -332,6 +332,21 @@ FPV_API fpv_result fpv_camera_set_uptilt(float degrees) {
+     return FPV_OK;
+ }
+ 
++FPV_API void fpv_camera_set_level_tilt(int on, float degrees) {
++    Lib &L = lib();
++    std::lock_guard<std::recursive_mutex> lock(L.mutex);
++    // Notches turned before the switch belong to the camera they were meant for.
++    if ((on != 0) != L.levelTiltOn) L.input.consumeGimbalSteps();
++    L.levelTiltOn = on != 0;
++    if (std::isfinite(degrees)) L.levelTilt = std::clamp(degrees, kLevelTiltMinDeg, kLevelTiltMaxDeg);
++}
++
++FPV_API float fpv_camera_get_level_tilt(void) {
++    Lib &L = lib();
++    std::lock_guard<std::recursive_mutex> lock(L.mutex);
++    return L.levelTilt;
++}
++
+ FPV_API float fpv_camera_get_gimbal_step(void) {
+     Lib &L = lib();
+     std::lock_guard<std::recursive_mutex> lock(L.mutex);
+@@ -454,7 +469,7 @@ FPV_API fpv_result fpv_rates_get(fpv_rates_data *out) {
+         "get roll_srate\nget pitch_srate\nget yaw_srate\n"
+         "get roll_expo\nget pitch_expo\nget yaw_expo\n"
+         "get roll_rate_limit\nget pitch_rate_limit\nget yaw_rate_limit\n"
+-        "get thr_mid\nget thr_expo\nget quickrates_rc_expo\n",
++        "get thr_mid\nget thr_expo\nget quickrates_rc_expo\nget angle_limit\n",
+         cliOut);
+     if (rc == CliResult::Busy) return setError(FPV_ERROR_BUSY, "Configurator CLI is open");
+     if (rc != CliResult::Ok) return setError(FPV_ERROR_INTERNAL, "failed to read Betaflight rates");
+@@ -469,6 +484,7 @@ FPV_API fpv_result fpv_rates_get(fpv_rates_data *out) {
+     out->rates_type = 3;
+     for (int a = 0; a < 3; a++) out->limit[a] = 1998;
+     out->thr_mid = 50;
++    out->angle_limit = 60;
+     bool quickRcExpo = false;
+ 
+     auto trim = [](const std::string &s) -> std::string {
+@@ -492,6 +508,8 @@ FPV_API fpv_result fpv_rates_get(fpv_rates_data *out) {
+             out->thr_mid = std::atoi(v.c_str());
+         } else if (k == "thr_expo") {
+             out->thr_expo = std::atoi(v.c_str());
++        } else if (k == "angle_limit") {
++            out->angle_limit = std::atoi(v.c_str());
+         } else if (k == "quickrates_rc_expo") {
+             quickRcExpo = (v == "ON");
+         } else {
+diff --git a/src/client/input/input.cpp b/src/client/input/input.cpp
+index 35a22cc74e322dedc507c82fc1a36e29084e2a83..3e3f6024791f255330f11400ea06697ab76cba63 100644
+--- a/src/client/input/input.cpp
++++ b/src/client/input/input.cpp
+@@ -86,6 +86,24 @@ void InputManager::clearHostChannels() {
+     m_hostTime = -1e9;
+ }
+ 
++void InputManager::setAssist(const float sticks[4], double wallTime) {
++    std::lock_guard<std::mutex> lock(m_mutex);
++    for (int i = 0; i < 4; i++)
++        m_assist[i] = std::isfinite(sticks[i]) ? std::clamp(sticks[i], -1.0f, 1.0f) : (i == kThrottle ? -1.0f : 0.0f);
++    m_assistTime = wallTime;
++}
++
++void InputManager::clearAssist() {
++    std::lock_guard<std::mutex> lock(m_mutex);
++    m_assistTime = -1e9;
++}
++
++bool InputManager::pilotSticks(float out[4]) {
++    std::lock_guard<std::mutex> lock(m_mutex);
++    std::copy(m_pilotSticks, m_pilotSticks + 4, out);
++    return m_pilotSticksValid;
++}
++
+ void InputManager::key(int key, bool down) {
+     if (key < 0 || key >= (int)m_keys.size()) return;
+     std::lock_guard<std::mutex> lock(m_mutex);
+@@ -548,6 +566,7 @@ void InputManager::update(double wallTime, float dt, float out[kChannelCount], b
+ 
+     const RawDevice *controlRadio = nullptr;  // the game controls' radio, if one flies
+     const DeviceMapping *controlMap = nullptr;
++    float climb = 0.0f;  // the throttle stick from its centre
+     // Host channels win while fresh.
+     if (wallTime - m_hostTime < 0.5) {
+         std::copy(m_host, m_host + kChannelCount, ch);
+@@ -636,6 +655,7 @@ void InputManager::update(double wallTime, float dt, float out[kChannelCount], b
+             controlRadio = radio;
+             controlMap = radioMap;
+             mapRadio(*radio, *radioMap, dt, ch);
++            climb = ch[kThrottle];
+             st.source = InputSource::Radio;
+             st.deviceName = radio->name;
+ #if defined(LIBFPV_KAMIKAZE)
+@@ -657,6 +677,7 @@ void InputManager::update(double wallTime, float dt, float out[kChannelCount], b
+             } else if (pad) {
+                 mapGamepad(*pad, dt, ch);
+                 wingButtons = pad->padButtons;
++                climb = deadband(-pad->pad[1], 0.08f);  // mapGamepad drops the lower half
+                 st.source = InputSource::Gamepad;
+                 st.deviceName = pad->name;
+             } else if (padsOut) {
+@@ -665,6 +686,7 @@ void InputManager::update(double wallTime, float dt, float out[kChannelCount], b
+                 st.deviceName = "radio not connected";
+             } else if (m_keyboardEnabled) {
+                 mapKeyboard(dt, st.radioDetected, ch);
++                climb = (m_keys['W'] ? 1.0f : 0.0f) - (m_keys['S'] ? 1.0f : 0.0f);
+                 st.source = InputSource::Keyboard;
+                 st.deviceName = "keyboard";
+             }
+@@ -681,6 +703,17 @@ void InputManager::update(double wallTime, float dt, float out[kChannelCount], b
+         ch[kAux1] = -1;
+         // presses while setting up do not flip toggles for the flight after
+         m_toggleGuid.clear();
++        climb = 0;
++    }
++    m_pilotSticksValid = !radioLost && (st.source == InputSource::Radio || st.source == InputSource::Gamepad ||
++                                        st.source == InputSource::Keyboard);
++    m_pilotSticks[kRoll] = m_pilotSticksValid ? ch[kRoll] : 0.0f;
++    m_pilotSticks[kPitch] = m_pilotSticksValid ? ch[kPitch] : 0.0f;
++    m_pilotSticks[kThrottle] = m_pilotSticksValid ? climb : 0.0f;
++    m_pilotSticks[kYaw] = m_pilotSticksValid ? ch[kYaw] : 0.0f;
++    if (m_pilotSticksValid && !m_wizardActive && wallTime - m_assistTime < 0.5) {
++        std::copy(m_assist, m_assist + 4, ch);
++        ch[kAux2] = 1.0f;
+     }
+     // Only the active device can command the wing. Keyboard and gamepad
+     // emulation use synthetic AUX values for quads, not physical switches.
+diff --git a/src/client/input/input.h b/src/client/input/input.h
+index 6d8b0e43afad3550f45ebc35777ae83f48880605..18156371a068706f6aba208f430de25ed66133ad 100644
+--- a/src/client/input/input.h
++++ b/src/client/input/input.h
+@@ -284,6 +284,16 @@ public:
+     // --- called from any thread -----------------------------------------
+     void setHostChannels(const float *ch, uint32_t count, double wallTime);
+     void clearHostChannels();
++    // LeonidaFPV camera mode: while fresh (0.5 s) these replace roll, pitch,
++    // throttle and yaw and select Angle, whichever device flies. Arming and
++    // every other switch still come straight from the pilot, so do a lost
++    // radio's failsafe and the status. Host channels win over them.
++    void setAssist(const float sticks[4], double wallTime);
++    void clearAssist();
++    // The pilot's own sticks (roll, pitch, climb, yaw) as mapped in the last
++    // update, before the assist. Climb is the throttle stick's full travel,
++    // centre 0. False while no device flies.
++    bool pilotSticks(float out[4]);
+     void key(int key, bool down);
+     void setKeyboardEnabled(bool enabled) { m_keyboardEnabled = enabled; }
+     // Automatic hover throttle (see mapKeyboard); off = W/S move the throttle.
+@@ -371,6 +381,10 @@ private:
+     float m_host[kChannelCount];
+     uint32_t m_hostCount = 0;
+     double m_hostTime = -1e9;
++    float m_assist[4] = {0, 0, -1, 0};
++    double m_assistTime = -1e9;
++    float m_pilotSticks[4] = {0, 0, 0, 0};
++    bool m_pilotSticksValid = false;
+     std::array<bool, 512> m_keys{};
+     std::atomic<bool> m_keyboardEnabled{true};
+     std::atomic<bool> m_wizardActive{false};
+diff --git a/src/client/lib.h b/src/client/lib.h
+index 007b09b4ee52e2c3b2b0dc0bb444e640b5babb15..fae78304bc8c9cd878d574b38a577e8bde3cf68d 100644
+--- a/src/client/lib.h
++++ b/src/client/lib.h
+@@ -44,6 +44,8 @@ constexpr float kGravityScaleMin = 0.5f, kGravityScaleMax = 2.0f;
+ constexpr float kCameraTiltPreset = -999.0f;
+ constexpr float kGimbalMinDeg = -85.0f;
+ constexpr float kGimbalMaxDeg = 75.0f;
++constexpr float kLevelTiltMinDeg = -90.0f;  // straight down
++constexpr float kLevelTiltMaxDeg = 35.0f;
+ 
+ struct Settings {
+     std::string preset;          // file name of the selected preset
+@@ -153,6 +155,10 @@ struct Lib {
+         std::vector<std::pair<double, double>> history;  // (host, sim)
+     } frameClock;
+     InputManager input;
++    // LeonidaFPV camera mode: while on, the gimbal dial tilts this (degrees
++    // from the horizon) instead of the FPV camera's uptilt. Not saved here.
++    bool levelTiltOn = false;
++    float levelTilt = 0;
+     // The simulation: Betaflight, the flight model, the real-time loop
+     // (simapi/server.h). Never reached any other way. Split builds run it
+     // in libfpv-server, started on first use.
+diff --git a/tests/test_input.cpp b/tests/test_input.cpp
+index 7af5777bc4faf2bf01083d67f000bf78205ed9c6..efff0ef7de5c2c408963eff31b419175dc289f77 100644
+--- a/tests/test_input.cpp
++++ b/tests/test_input.cpp
+@@ -374,6 +374,31 @@ int main() {
+         CHECK(std::fabs(out[kRoll]) < 1e-5f, "deadzone 0.10 zeroes 0.06 roll input (got %.3f)", out[kRoll]);
+         CHECK(gim.bindActiveAux(0, 0, -1, 1.0f, -1.0f, false, false), "clear AUX1 binding");
+         CHECK(gim.rawRadioSnapshot(snap) && snap.auxKind[0] == 0, "AUX1 cleared cleanly");
++
++        // Assist: replaces the sticks only, the pilot's switches and own sticks stay readable
++        CHECK(gim.bindActiveAux(0, 2, 7, 1.0f, -1.0f, false, false), "bind AUX1 again");
++        rc.axes = {0.5f, 0.0f, -0.4f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
++        rc.buttons.assign(8, 0);
++        rc.buttons[7] = 1;
++        devices = {rc};
++        const float assist[4] = {0.1f, -0.2f, 0.3f, -0.4f};
++        t += 0.01; gim.setAssist(assist, t); gim.update(t, 0.01f, out, lost);
++        float own[4] = {};
++        CHECK(gim.pilotSticks(own) && own[0] > 0.4f && std::fabs(own[2] + 0.4f) < 0.05f,
++              "the pilot's sticks read through the assist (%.2f %.2f)", own[0], own[2]);
++        CHECK(std::fabs(out[kRoll] - 0.1f) < 1e-5f && std::fabs(out[kThrottle] - 0.3f) < 1e-5f && out[kAux2] == 1.0f,
++              "assist sets the sticks and Angle");
++        float armed = out[kAux1];
++        rc.buttons[7] = 0;
++        devices = {rc};
++        t += 0.01; gim.setAssist(assist, t); gim.update(t, 0.01f, out, lost);
++        CHECK(armed == 1.0f && out[kAux1] == -1.0f, "the arm switch works through the assist (%.1f %.1f)", armed, out[kAux1]);
++        CHECK(gim.status().source == InputSource::Radio, "the radio stays the source");
++        t += 0.6; gim.update(t, 0.01f, out, lost);
++        CHECK(out[kRoll] > 0.4f, "a stale assist gives the sticks back (%.2f)", out[kRoll]);
++        gim.setAssist(assist, t); devices.clear();
++        t += 0.01; gim.update(t, 0.01f, out, lost);
++        CHECK(lost && !gim.pilotSticks(own), "a lost radio fails safe through the assist");
+     }
+     fs::remove_all(dir);
+     std::printf("%d checks, %d failures\n", g_checks, g_failures);

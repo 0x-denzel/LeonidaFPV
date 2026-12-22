@@ -1,0 +1,125 @@
+diff --git a/include/libfpv.h b/include/libfpv.h
+index 5467dc1..8e70c2e 100644
+--- a/include/libfpv.h
++++ b/include/libfpv.h
+@@ -1662,7 +1662,8 @@ FPV_API void fpv_input_clear_channels(void);
+  * gamepads neither fly nor press game controls, and a gamepad chosen to fly
+  * with is passed over. A radio lost mid-flight failsafes as usual; once
+  * Betaflight has disarmed with no radio back, the gamepad flies again,
+- * starting disarmed. Off by default. */
++ * starting disarmed. Off by default. LeonidaFPV: turning it off explicitly also
++ * lets a gamepad fly while the chosen radio is not connected. */
+ FPV_API void fpv_input_set_radio_only(int on);
+ 
+ /* Keys, as forwarded by the host. Letters/digits use their ASCII uppercase
+diff --git a/src/client/api.cpp b/src/client/api.cpp
+index 6b1b8b8..1c214da 100644
+--- a/src/client/api.cpp
++++ b/src/client/api.cpp
+@@ -1729,7 +1729,10 @@ FPV_API void fpv_input_clear_assist(void) { lib().input.clearAssist(); }
+ 
+ FPV_API int fpv_input_get_pilot_sticks(float out[4]) { return out && lib().input.pilotSticks(out) ? 1 : 0; }
+ 
+-FPV_API void fpv_input_set_radio_only(int on) { lib().input.setRadioOnly(on != 0); }
++FPV_API void fpv_input_set_radio_only(int on) {
++    lib().input.setRadioOnly(on != 0);
++    lib().input.setPadFillsIn(on == 0);
++}
+ 
+ // --- configuration -------------------------------------------------------------
+ 
+diff --git a/src/client/input/input.cpp b/src/client/input/input.cpp
+index 3e3f602..ba37ceb 100644
+--- a/src/client/input/input.cpp
++++ b/src/client/input/input.cpp
+@@ -642,6 +642,14 @@ void InputManager::update(double wallTime, float dt, float out[kChannelCount], b
+                 pad = &d;
+             }
+         }
++        // LeonidaFPV (setPadFillsIn): a gamepad flies while the chosen radio is away. It starts
++        // disarmed, and a radio lost in flight still failsafes first (m_radioWasActive below).
++        if (m_padFillsIn && !m_radioOnly && !preferredFound && !pad)
++            for (const RawDevice &d : m_devices)
++                if (d.isGamepad && !d.looksLikeRadio && !mappingOf(d)) {
++                    pad = &d;
++                    break;
++                }
+         if (!m_preferredGuid.empty() && !(padsOut && preferred.empty())) {
+             st.preferredName = m_preferredName;
+             st.preferredMissing = !preferredFound;
+@@ -666,6 +674,7 @@ void InputManager::update(double wallTime, float dt, float out[kChannelCount], b
+ #endif
+             m_activeGuid = radio->guid;
+             m_radioWasActive = true;
++            m_padArmed = m_padTurtle = false;  // LeonidaFPV: a gamepad never takes over armed
+         } else {
+             if (m_radioWasActive) {
+                 // The radio that was flying disappeared: let Betaflight
+diff --git a/src/client/input/input.h b/src/client/input/input.h
+index 1815637..e7ced7b 100644
+--- a/src/client/input/input.h
++++ b/src/client/input/input.h
+@@ -340,6 +340,8 @@ public:
+     // gamepad flies again, starting disarmed. Without a radio, everything
+     // works as usual.
+     void setRadioOnly(bool on) { m_radioOnly = on; }
++    // LeonidaFPV: a gamepad may fly while the chosen device is not connected.
++    void setPadFillsIn(bool on) { m_padFillsIn = on; }
+ 
+     // Game controls (any thread). The key of each is the game's default
+     // unless setControlKey overrides it (the player's choice).
+@@ -389,6 +391,7 @@ private:
+     std::atomic<bool> m_keyboardEnabled{true};
+     std::atomic<bool> m_wizardActive{false};
+     std::atomic<bool> m_radioOnly{false};  // LarpFPV, see setRadioOnly
++    std::atomic<bool> m_padFillsIn{false};  // LeonidaFPV, see setPadFillsIn
+     bool m_padsOut = false;                // this update ignores gamepads (radio only)
+     bool m_padsWereIgnored = false;        // for the log
+     std::atomic<KeyboardHover> m_kbHover{KeyboardHover::Auto};
+diff --git a/tests/test_input.cpp b/tests/test_input.cpp
+index 2149196..d5a8ebf 100644
+--- a/tests/test_input.cpp
++++ b/tests/test_input.cpp
+@@ -250,6 +250,42 @@ int main() {
+         CHECK(im.status().source == InputSource::Gamepad, "option off: the gamepad flies again (source %d)",
+               (int)im.status().source);
+     }
++    {
++        // LeonidaFPV: the chosen radio is away. Radio-only off lets the gamepad fly, disarmed at first.
++        InputManager im;
++        im.setDataDir((dir / "chosen-radio-away").string());
++        im.setBackend(std::make_unique<FakeBackend>(&devices));
++        DeviceMapping m;
++        m.guid = radio.guid;
++        m.name = radio.name;
++        m.complete = true;
++        for (int c = 0; c < 4; c++) m.channels[c].axis = c;
++        im.setMapping(m);
++        im.setPreferred(radio.guid, radio.name);
++        RawDevice arm = pad;
++        arm.padButtons = 1u;  // SOUTH (A / Cross)
++        im.setRadioOnly(true);
++        devices = {pad};
++        im.update(7.0, 0.01f, out, lost);
++        CHECK(im.status().source != InputSource::Gamepad, "radio only: the gamepad stays out (source %d)", (int)im.status().source);
++        im.setRadioOnly(false);
++        im.setPadFillsIn(true);
++        im.update(7.1, 0.01f, out, lost);
++        CHECK(im.status().source == InputSource::Gamepad && !lost && out[kAux1] == -1.0f,
++              "chosen radio away: the gamepad flies, disarmed (source %d)", (int)im.status().source);
++        devices = {arm};
++        im.update(7.2, 0.01f, out, lost);
++        CHECK(out[kAux1] == 1.0f, "the gamepad arms (%.1f)", out[kAux1]);
++        devices = {radio, pad};
++        im.update(7.3, 0.01f, out, lost);
++        CHECK(im.status().source == InputSource::Radio, "the radio is back: it flies (source %d)", (int)im.status().source);
++        devices = {pad};
++        im.update(7.4, 0.01f, out, lost);
++        CHECK(lost, "radio lost in flight: failsafe, not the gamepad");
++        im.resetRadioLatch();
++        im.update(7.5, 0.01f, out, lost);
++        CHECK(im.status().source == InputSource::Gamepad && out[kAux1] == -1.0f, "then the gamepad, disarmed again (arm %.1f)", out[kAux1]);
++    }
+     {
+         // LarpFPV radio only: a gamepad once chosen to fly with, then unplugged, never shuts out
+         // the connected radio; a chosen radio that goes away still failsafes.

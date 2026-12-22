@@ -9,6 +9,8 @@ LeonidaFPV is free software: you can redistribute it and/or modify it under the 
 
 LeonidaFPV is a modified version of LarpFPV (https://github.com/Printathan/LarpFPV). DeraFPV has modified it since 14 December 2026; `CHANGELOG.md` lists the changes.
 
+The extra tricks, the LED lights and the support for the game's drone races are ported from Vice City FPV (https://github.com/bwcon/vice-city-fpv) and its libfpv fork (https://github.com/bwcon/libfpv), both by bwcon, GPL-3.0.
+
 Native function names were checked against public references, including the NativeDB (CC BY 4.0). Only facts were used; no code was copied.
 
 ## Source code
@@ -22,10 +24,14 @@ https://github.com/0x-denzel/LeonidaFPV. The source for each release is the matc
 | libfpv | GPL-3.0, with parts under MIT | `refs/libfpv/LICENSE`, `refs/libfpv/LICENSE-MIT` (cloned at build time) | `libfpv-GPL-3.0.txt`, `libfpv-MIT.txt` |
 | Betaflight (inside libfpv) | GPL-3.0 | `refs/libfpv/third_party/betaflight/LICENSE` | `GPL-3.0.txt` |
 | SimITL (inside libfpv) | GPL-3.0 | `refs/libfpv/third_party/SimITL/LICENSE` | `GPL-3.0.txt` |
+| INAV (inside the wing DLLs) | GPL-3.0 | `refs/inav/LICENSE` (cloned at build time) | `INAV-LICENSE.txt`, `INAV-AUTHORS.txt` |
+| JSBSim (inside the wing DLLs) | LGPL-2.1, with Expat and GeographicLib under MIT | `refs/jsbsim/COPYING` (cloned at build time) | `JSBSim-LGPL-2.1.txt`, `JSBSim-Expat.txt`, `JSBSim-GeographicLib.txt` |
 | Zstandard (inside libfpv) | BSD-3-Clause | `refs/libfpv/third_party/zstd/LICENSE` | `zstd-BSD.txt` |
 | Z-ROX | GPL-3.0-or-later | `zrox/LICENSE` | `Z-ROX-LICENSE.txt` |
 | vicerpf | MIT | `tools/zdr/LICENSE.vicerpf` | `vicerpf-MIT.txt` |
 | VISE skate plugin | MIT | `tools/zdr/LICENSE.third-party` | `vise-skate-MIT.txt` |
+| DJI Mavic 3 model, from "Mavic 3 Cine" by aurumjuda747 (https://sketchfab.com/3d-models/mavic-3-cine-60d4a042a6eb4a1e944b1af2d4e9368b) | Published on Sketchfab as CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/); its page says it was taken from DJI's website. Converted for this mod, with the propellers split off. Not under the GPL | `loader/quad/lfpv_mavic3_*.mesh`, `hero_mavic3` | `NOTICE.txt` |
+| Pictures of the game's own drones in the menu | Rendered from Grand Theft Auto VI, artwork by Rockstar Games, not under the GPL. The models themselves are not included: the loader reads them from the player's own game (`loader/src/game_drones.rs`) | `hero_gta`, `hero_fluid75`, `hero_slayer` and `hero_nomade` in `mod/src/hero_assets/` (`.rle`) and `mod/movie/` (`.png`) | None |
 | Quad model | CC0 | `tools/quad/README.md`, `tools/quad/NOTICE.txt` | `quad-CC0.md`, `quad-dependencies.txt` |
 | DejaVu Sans | Bitstream Vera / DejaVu licence | `mod/movie/DejaVu-LICENSE` | `DejaVu-LICENSE.txt` |
 | Betaflight OSD font | GPL-3.0 | `mod/movie/BFONT-README.md` | `Betaflight-font.md` |

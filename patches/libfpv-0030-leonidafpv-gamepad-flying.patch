@@ -1,0 +1,1078 @@
+diff --git a/include/libfpv.h b/include/libfpv.h
+index 8e70c2e..0ec9a2b 100644
+--- a/include/libfpv.h
++++ b/include/libfpv.h
+@@ -1663,7 +1663,8 @@ FPV_API void fpv_input_clear_channels(void);
+  * with is passed over. A radio lost mid-flight failsafes as usual; once
+  * Betaflight has disarmed with no radio back, the gamepad flies again,
+  * starting disarmed. Off by default. LeonidaFPV: turning it off explicitly also
+- * lets a gamepad fly while the chosen radio is not connected. */
++ * lets a gamepad fly while no radio is connected. A radio that turns up takes over
++ * at once, or, while the gamepad has the drone armed, once the pilot arms on it. */
+ FPV_API void fpv_input_set_radio_only(int on);
+ 
+ /* Keys, as forwarded by the host. Letters/digits use their ASCII uppercase
+@@ -2036,6 +2037,19 @@ FPV_API void fpv_input_clear_assist(void);
+ /* The pilot's own sticks: roll, pitch, climb (the throttle stick from its
+  * centre) and yaw, unaffected by the assist. 0 while no device flies. */
+ FPV_API int fpv_input_get_pilot_sticks(float out[4]);
++/* LeonidaFPV: where the pilot's own Angle / Acro switch stands, unaffected by the
++ * assist: bit 0 set for Angle, with the fpv_input_source above it. -1 while no
++ * device flies. */
++FPV_API int fpv_input_get_pilot_mode(void);
++
++/* LeonidaFPV: 1 while a radio that is set up is connected but the gamepad has the drone armed, so it keeps it
++ * until it disarms (or the radio arms). */
++FPV_API int fpv_input_get_pad_holds(void);
++/* LeonidaFPV: keeps gamepads from the drone. With `all`, their sticks rest and no
++ * button counts, until released and pressed again after it (a menu uses the pad).
++ * 2 also leaves them disarmed (no drone flies).
++ * `reserved` are the buttons (bit per FPV_GAMEPAD_*) the host uses itself. */
++FPV_API void fpv_input_set_pad_muted(int all, uint32_t reserved);
+ FPV_API int fpv_input_get_raw_radio(fpv_raw_radio *out);
+ FPV_API fpv_result fpv_input_apply_calibration(const fpv_radio_calibration *cal);
+ FPV_API void fpv_input_set_wizard_active(int active);
+diff --git a/src/client/api.cpp b/src/client/api.cpp
+index 1c214da..1870e65 100644
+--- a/src/client/api.cpp
++++ b/src/client/api.cpp
+@@ -393,28 +393,31 @@ float osdAspect() {
+     return a > 0.5f ? a : 4.0f / 3.0f;
+ }
+ 
++// LeonidaFPV: the dial's one speed, 20 degrees a second fully over. gimbalStepDeg is not used.
++constexpr float kGimbalNotchDeg = 2.5f;
++
+ void applyGimbalInput() {
+     Lib &L = lib();
+     const DronePreset &p = currentPreset();
+-    int gimbalSteps = L.input.consumeGimbalSteps();
++    float notches = L.input.consumeGimbalTravel();
+     float gimbalAbs = 0.0f;
+     if (L.levelTiltOn) {
+         if (L.input.gimbalAbsolute(gimbalAbs)) {
+             // Straight down at one end, a little above the horizon at the other.
+             float n = std::clamp(gimbalAbs, -1.0f, 1.0f) * 0.5f + 0.5f;
+             L.levelTilt = kLevelTiltMinDeg + n * (kLevelTiltMaxDeg - kLevelTiltMinDeg);
+-        } else if (gimbalSteps != 0) {
+-            L.levelTilt = std::clamp(L.levelTilt + (float)gimbalSteps * L.settings.gimbalStepDeg, kLevelTiltMinDeg,
++        } else if (notches != 0) {
++            L.levelTilt = std::clamp(L.levelTilt + notches * kGimbalNotchDeg, kLevelTiltMinDeg,
+                                      kLevelTiltMaxDeg);
+         }
+         return;
+     }
+     if (L.input.gimbalAbsolute(gimbalAbs)) {
+         L.settings.cameraUptilt = std::clamp(-5.0f + gimbalAbs * 80.0f, kGimbalMinDeg, kGimbalMaxDeg);
+-    } else if (gimbalSteps != 0) {
++    } else if (notches != 0) {
+         float curTilt = L.settings.cameraUptilt > -900.0f ? L.settings.cameraUptilt : p.camera.uptiltDeg;
+         L.settings.cameraUptilt =
+-            std::clamp(curTilt + (float)gimbalSteps * L.settings.gimbalStepDeg, kGimbalMinDeg, kGimbalMaxDeg);
++            std::clamp(curTilt + notches * kGimbalNotchDeg, kGimbalMinDeg, kGimbalMaxDeg);
+     }
+ }
+ 
+@@ -1729,6 +1732,12 @@ FPV_API void fpv_input_clear_assist(void) { lib().input.clearAssist(); }
+ 
+ FPV_API int fpv_input_get_pilot_sticks(float out[4]) { return out && lib().input.pilotSticks(out) ? 1 : 0; }
+ 
++FPV_API int fpv_input_get_pilot_mode(void) { return lib().input.pilotMode(); }
++
++FPV_API int fpv_input_get_pad_holds(void) { return lib().input.padHolds() ? 1 : 0; }
++
++FPV_API void fpv_input_set_pad_muted(int all, uint32_t reserved) { lib().input.setPadMuted(all, reserved); }
++
+ FPV_API void fpv_input_set_radio_only(int on) {
+     lib().input.setRadioOnly(on != 0);
+     lib().input.setPadFillsIn(on == 0);
+diff --git a/src/client/api_present.cpp b/src/client/api_present.cpp
+index 7a0e925..ceb890e 100644
+--- a/src/client/api_present.cpp
++++ b/src/client/api_present.cpp
+@@ -336,7 +336,7 @@ FPV_API void fpv_camera_set_level_tilt(int on, float degrees) {
+     Lib &L = lib();
+     std::lock_guard<std::recursive_mutex> lock(L.mutex);
+     // Notches turned before the switch belong to the camera they were meant for.
+-    if ((on != 0) != L.levelTiltOn) L.input.consumeGimbalSteps();
++    if ((on != 0) != L.levelTiltOn) L.input.consumeGimbalTravel();
+     L.levelTiltOn = on != 0;
+     if (std::isfinite(degrees)) L.levelTilt = std::clamp(degrees, kLevelTiltMinDeg, kLevelTiltMaxDeg);
+ }
+diff --git a/src/client/input/input.cpp b/src/client/input/input.cpp
+index ba37ceb..5aa1bb6 100644
+--- a/src/client/input/input.cpp
++++ b/src/client/input/input.cpp
+@@ -104,6 +104,11 @@ bool InputManager::pilotSticks(float out[4]) {
+     return m_pilotSticksValid;
+ }
+ 
++int InputManager::pilotMode() {
++    std::lock_guard<std::mutex> lock(m_mutex);
++    return m_pilotMode;
++}
++
+ void InputManager::key(int key, bool down) {
+     if (key < 0 || key >= (int)m_keys.size()) return;
+     std::lock_guard<std::mutex> lock(m_mutex);
+@@ -292,6 +297,11 @@ void InputManager::updateControls(const RawDevice *radio, const DeviceMapping *m
+     for (const RawDevice &d : m_devices) {
+         if (!d.isGamepad || &d == radio || padsIgnored) continue;
+         padButtons |= d.padButtons;
++        if (padBindings())  // LeonidaFPV: a button the pilot gave to a switch is not a control's too
++            for (int a = 0; a < 6; a++) {
++                int b = padBinding(a).button;
++                if (b >= 0 && b < 32) padButtons &= ~(1u << b);
++            }
+         padLT = std::max(padLT, d.pad[4]);
+         padRT = std::max(padRT, d.pad[5]);
+     }
+@@ -405,33 +415,60 @@ bool InputManager::mapRadio(const RawDevice &d, const DeviceMapping &m, float dt
+     return true;
+ }
+ 
++// LeonidaFPV: the gamepad's own bindings, once the pilot changed any.
++const DeviceMapping *InputManager::padBindings() const {
++    for (auto &m : m_mappings)
++        if (m.guid == kPadBindingsGuid) return &m;
++    return nullptr;
++}
++
++// AUX1 + aux on the gamepad: the pilot's binding, or A / Cross arms, X / Square
++// switches ANGLE and ACRO, and Y / Triangle toggles turtle.
++ChannelBinding InputManager::padBinding(int aux) const {
++    if (const DeviceMapping *m = padBindings()) return m->channels[kAux1 + aux];
++    ChannelBinding b;
++    b.button = aux == 0 ? 0 : aux == 1 ? 2 : aux == 3 ? 3 : -1;
++    b.toggle = b.button >= 0;
++    return b;
++}
++
+ // Gamepad (degraded): mode 2 sticks, throttle from the left stick where the
+-// centre is idle, A toggles arm, Y toggles turtle, ANGLE mode on (AUX2 high).
+-// LarpFPV: X / Square switches between ANGLE and ACRO; B / Circle is left to
+-// the game (flip upright), so no beeper on it.
++// centre is idle, and the switches on its buttons (padBinding). ANGLE is on
++// until its button is pressed. B / Circle is left to the game (flip upright).
+ void InputManager::mapGamepad(const RawDevice &d, float dt, float out[kChannelCount]) {
+-    (void)dt;
+     const float db = 0.08f;
+     float thr = std::max(0.0f, deadband(-d.pad[1], db));
+     out[kThrottle] = thr * 2.0f - 1.0f;
+     out[kYaw] = deadband(d.pad[0], db);
+     out[kRoll] = deadband(d.pad[2], db);
+     out[kPitch] = deadband(-d.pad[3], db);
+-    bool armBtn = (d.padButtons & 1u) != 0;  // SDL_GAMEPAD_BUTTON_SOUTH
+-    if (armBtn && !m_padArmPrev) m_padArmed = !m_padArmed;
+-    m_padArmPrev = armBtn;
+-    bool turtleBtn = (d.padButtons & 8u) != 0;  // SDL_GAMEPAD_BUTTON_NORTH
+-    if (turtleBtn && !m_padTurtlePrev) m_padTurtle = !m_padTurtle;
+-    m_padTurtlePrev = turtleBtn;
+-#if !defined(LIBFPV_KAMIKAZE)
+-    bool modeBtn = (d.padButtons & 4u) != 0;  // SDL_GAMEPAD_BUTTON_WEST
+-    if (modeBtn && !m_padModePrev) m_padAcro = !m_padAcro;
+-    m_padModePrev = modeBtn;
++    for (int i = 0; i < 6; i++) {
++#if defined(LIBFPV_KAMIKAZE)
++        if (i == 1) {  // WEST is the bomb's here
++            out[kAux2] = 1.0f;
++            continue;
++        }
+ #endif
+-    out[kAux1] = m_padArmed ? 1.0f : -1.0f;
+-    out[kAux2] = m_padAcro ? -1.0f : 1.0f;
+-    out[kAux3] = -1.0f;
+-    out[kAux4] = m_padTurtle ? 1.0f : -1.0f;
++        const ChannelBinding b = padBinding(i);
++        bool pressed = false;
++        if (b.button >= 0 && b.button < 32) pressed = ((d.padButtons >> b.button) & 1u) != 0;
++        else if (b.axis >= 0 && b.axis < 6) pressed = std::fabs(d.pad[b.axis] - b.switchOn()) < std::fabs(d.pad[b.axis] - b.switchOff());
++        else if (i != 1) m_padOn[i] = false;
++        if (b.toggle) {
++            if (pressed && !m_padWas[i]) m_padOn[i] = !m_padOn[i];
++        } else if (b.hold) {
++            m_padHeld[i] = pressed ? m_padHeld[i] + dt : 0.0f;
++            if (!pressed) m_padFired[i] = false;
++            if (pressed && !m_padFired[i] && m_padHeld[i] >= 0.8f) {
++                m_padOn[i] = !m_padOn[i];
++                m_padFired[i] = true;
++            }
++        } else if (b.button >= 0 || b.axis >= 0) {
++            m_padOn[i] = pressed;
++        }
++        m_padWas[i] = pressed;
++        out[kAux1 + i] = m_padOn[i] ? 1.0f : -1.0f;
++    }
+ #if defined(LIBFPV_KAMIKAZE)
+     // WEST (X / Square) toggles the bomb arm switch, right shoulder explodes
+     bool bombBtn = (d.padButtons & 4u) != 0;  // SDL_GAMEPAD_BUTTON_WEST
+@@ -533,11 +570,22 @@ void InputManager::mapKeyboard(float dt, bool radioDetected, float out[kChannelC
+ #endif
+ }
+ 
++// LeonidaFPV: one radio under two names: the same USB vendor and product, and one name
++// inside the other. A DJI RC reconnects as "HID Interface" or "DJI HID Interface". The
++// names matter too, since every EdgeTX radio has the same vendor and product.
++static bool sameRadio(const std::string &guidA, const std::string &nameA, const std::string &guidB, const std::string &nameB) {
++    if (guidA.size() != 32 || guidB.size() != 32 || nameA.empty() || nameB.empty()) return false;
++    auto id = [](const std::string &g) { return g.substr(0, 4) + g.substr(8, 4) + g.substr(16, 4); };
++    if (guidA.compare(8, 4, "0000") == 0 || id(guidA) != id(guidB)) return false;
++    return nameA.find(nameB) != std::string::npos || nameB.find(nameA) != std::string::npos;
++}
++
+ // A complete mapping saved under another GUID for a device of the same name, whose bound axes and
+ // buttons all exist on `d`: a Bluetooth radio can come back with a different GUID after reconnecting.
+ static const DeviceMapping *sameNameMapping(const std::vector<DeviceMapping> &maps, const RawDevice &d) {
+     for (auto &mm : maps) {
+-        if (!mm.complete || d.name.empty() || mm.name != d.name) continue;
++        if (!mm.complete || d.name.empty()) continue;
++        if (mm.name != d.name && (d.isGamepad || !sameRadio(mm.guid, mm.name, d.guid, d.name))) continue;
+         bool fits = std::all_of(mm.channels.begin(), mm.channels.end(), [&](const ChannelBinding &b) {
+             return b.axis < (int)d.axes.size() && b.button < (int)d.buttons.size();
+         }) && mm.gimbalTilt.axis < (int)d.axes.size();
+@@ -557,6 +605,24 @@ void InputManager::update(double wallTime, float dt, float out[kChannelCount], b
+     std::lock_guard<std::mutex> lock(m_mutex);
+     radioLost = false;
+     if (m_backend) m_backend->poll(m_devices);
++    {
++        // LeonidaFPV: see setPadMuted.
++        const bool muted = m_padMuted != 0;
++        if (m_padMuted == 2) padDisarm();
++        uint32_t held = 0;
++        for (RawDevice &d : m_devices) {
++            if (!d.isGamepad) continue;
++            std::copy(d.pad, d.pad + 6, d.padSeen);
++            d.padButtonsSeen = d.padButtons;
++            held |= d.padButtons;
++        }
++        m_padBlocked = muted ? held : m_padBlocked & held;
++        for (RawDevice &d : m_devices) {
++            if (!d.isGamepad) continue;
++            if (muted) std::fill(d.pad, d.pad + 6, 0.0f);
++            d.padButtons &= ~(m_padBlocked | m_padReserved);
++        }
++    }
+ 
+     uint32_t wingButtons = 0;
+     InputStatus st;
+@@ -597,18 +663,33 @@ void InputManager::update(double wallTime, float dt, float out[kChannelCount], b
+         bool radioNow = false;
+         for (const RawDevice &d : m_devices)
+             if (d.looksLikeRadio || mappingOf(d)) radioNow = true;
+-        const bool padsOut = m_radioOnly && (radioNow || m_radioWasActive);
++        // LeonidaFPV (setPadFillsIn): with radio-only off, a connected radio still leaves gamepads
++        // no say, sticks and buttons. Only one that has the drone armed keeps it until it disarms.
++        // A joystick or wheel that nobody set up is not a radio here: it must not shut the gamepad out.
++        bool radioHere = false;
++        for (const RawDevice &d : m_devices)
++            if (mappingOf(d) || nameLooksLikeRadio(d.name)) radioHere = true;
++        bool padHolds = false;
++        if (m_padOn[0] && !m_padGuid.empty() && !m_radioWasActive)
++            for (const RawDevice &d : m_devices)
++                if (d.guid == m_padGuid && d.isGamepad) padHolds = true;
++        const bool padsOut = m_radioOnly ? radioNow || m_radioWasActive : m_padFillsIn && radioHere && !padHolds;
+         m_padsOut = padsOut;
+         if (padsOut) {
+             // the gamepad starts disarmed, in Angle, when it takes over again
+-            m_padArmed = m_padTurtle = false;
++            padDisarm();
++            m_padGuid.clear();
+         }
+         if (padsOut != m_padsWereIgnored)
+-            FPV_LOGI("input: radio only %s", padsOut ? "on: gamepads are ignored" : "off: gamepads fly again");
++            FPV_LOGI("input: %s", padsOut ? "radio connected: gamepads are ignored" : "gamepads can fly");
+         m_padsWereIgnored = padsOut;
+         std::string preferred = m_preferredGuid;
+         // A gamepad chosen to fly with is passed over while gamepads are out.
+-        if (padsOut && !preferred.empty())
++        // LeonidaFPV: and while it only fills in (setPadFillsIn) and a radio that is set up is here.
++        bool radioReady = false;
++        for (const RawDevice &d : m_devices)
++            if (!d.isGamepad && mappingOf(d)) radioReady = true;
++        if ((padsOut || (m_padFillsIn && radioReady)) && !preferred.empty())
+             for (const RawDevice &d : m_devices)
+                 if (d.guid == preferred && d.isGamepad && !d.looksLikeRadio && !mappingOf(d)) preferred.clear();
+         // So is one that is not connected now, unless it is a radio with a complete mapping (by
+@@ -625,7 +706,8 @@ void InputManager::update(double wallTime, float dt, float out[kChannelCount], b
+             const RawDevice *only = nullptr;
+             int count = 0;
+             for (const RawDevice &d : m_devices)
+-                if (d.name == m_preferredName && mappingOf(d)) only = &d, count++;
++                if ((d.name == m_preferredName || sameRadio(m_preferredGuid, m_preferredName, d.guid, d.name)) && mappingOf(d))
++                    only = &d, count++;
+             if (count == 1) preferred = only->guid;
+         }
+         for (const RawDevice &d : m_devices) {
+@@ -642,14 +724,39 @@ void InputManager::update(double wallTime, float dt, float out[kChannelCount], b
+                 pad = &d;
+             }
+         }
++        // LeonidaFPV: another radio in the chosen one's place keeps the gamepad out: say what it needs.
++        if (padsOut && !m_radioOnly && !preferredFound && !unmapped)
++            for (const RawDevice &d : m_devices)
++                if (!mappingOf(d) && nameLooksLikeRadio(d.name)) unmapped = &d;
+         // LeonidaFPV (setPadFillsIn): a gamepad flies while the chosen radio is away. It starts
+         // disarmed, and a radio lost in flight still failsafes first (m_radioWasActive below).
+-        if (m_padFillsIn && !m_radioOnly && !preferredFound && !pad)
++        if (m_padFillsIn && !padsOut && !m_radioOnly && !preferredFound && !pad)
+             for (const RawDevice &d : m_devices)
+                 if (d.isGamepad && !d.looksLikeRadio && !mappingOf(d)) {
+                     pad = &d;
+                     break;
+                 }
++        // LeonidaFPV: a radio turning up while the gamepad holds the drone in the air waits, or its
++        // idle throttle and arm switch would drop the drone. Arming on the radio takes over.
++        bool radioWaits = false;
++        if (radio && !m_padGuid.empty() && !m_radioWasActive && m_padFillsIn && !m_radioOnly && m_padOn[0]) {
++            const RawDevice *flying = nullptr;
++            for (const RawDevice &d : m_devices)
++                if (d.guid == m_padGuid && d.isGamepad) flying = &d;
++            float own[kChannelCount];
++            setIdleChannels(own);
++            mapRadio(*radio, *radioMap, dt, own);
++            if (own[kAux1] < 0.0f) m_radioArmSeenLow = true;
++            if (flying && !(m_radioArmSeenLow && own[kAux1] > 0.0f)) {
++                radioWaits = true;
++                pad = flying;
++                radio = nullptr;
++                radioMap = nullptr;
++            }
++        } else {
++            m_radioArmSeenLow = false;
++        }
++        m_padHolds = radioWaits;
+         if (!m_preferredGuid.empty() && !(padsOut && preferred.empty())) {
+             st.preferredName = m_preferredName;
+             st.preferredMissing = !preferredFound;
+@@ -674,7 +781,8 @@ void InputManager::update(double wallTime, float dt, float out[kChannelCount], b
+ #endif
+             m_activeGuid = radio->guid;
+             m_radioWasActive = true;
+-            m_padArmed = m_padTurtle = false;  // LeonidaFPV: a gamepad never takes over armed
++            m_padGuid.clear();
++            padDisarm();  // LeonidaFPV: a gamepad never takes over armed
+         } else {
+             if (m_radioWasActive) {
+                 // The radio that was flying disappeared: let Betaflight
+@@ -684,12 +792,13 @@ void InputManager::update(double wallTime, float dt, float out[kChannelCount], b
+                 st.source = InputSource::Radio;
+                 st.deviceName = "radio disconnected";
+             } else if (pad) {
++                m_padGuid = pad->guid;
+                 mapGamepad(*pad, dt, ch);
+                 wingButtons = pad->padButtons;
+                 climb = deadband(-pad->pad[1], 0.08f);  // mapGamepad drops the lower half
+                 st.source = InputSource::Gamepad;
+                 st.deviceName = pad->name;
+-            } else if (padsOut) {
++            } else if (padsOut && m_radioOnly) {
+                 // radio only, and the radio is away (or not set up): resting sticks, disarmed
+                 st.source = InputSource::None;
+                 st.deviceName = "radio not connected";
+@@ -720,6 +829,7 @@ void InputManager::update(double wallTime, float dt, float out[kChannelCount], b
+     m_pilotSticks[kPitch] = m_pilotSticksValid ? ch[kPitch] : 0.0f;
+     m_pilotSticks[kThrottle] = m_pilotSticksValid ? climb : 0.0f;
+     m_pilotSticks[kYaw] = m_pilotSticksValid ? ch[kYaw] : 0.0f;
++    m_pilotMode = m_pilotSticksValid ? ((int)st.source << 1) | (ch[kAux2] > 0.0f ? 1 : 0) : -1;
+     if (m_pilotSticksValid && !m_wizardActive && wallTime - m_assistTime < 0.5) {
+         std::copy(m_assist, m_assist + 4, ch);
+         ch[kAux2] = 1.0f;
+@@ -742,8 +852,6 @@ void InputManager::update(double wallTime, float dt, float out[kChannelCount], b
+         updateControls(controlRadio, controlMap, dt, m_padsOut);
+         updateGimbal(controlRadio, controlMap, dt);
+     } else {
+-        m_gimbalZone = 0;
+-        m_gimbalHoldTime = 0.0f;
+         m_gimbalAbsValid.store(false, std::memory_order_relaxed);
+     }
+     std::copy(ch, ch + kChannelCount, out);
+@@ -753,49 +861,43 @@ void InputManager::update(double wallTime, float dt, float out[kChannelCount], b
+ 
+ void InputManager::updateGimbal(const RawDevice *radio, const DeviceMapping *map, float dt) {
+     if (!radio || !map || map->gimbalTilt.axis < 0 || map->gimbalTilt.axis >= (int)radio->axes.size()) {
+-        m_gimbalZone = 0;
+-        m_gimbalHoldTime = 0.0f;
++        m_gimbalRate = 0.0f;
+         m_gimbalAbsValid.store(false, std::memory_order_relaxed);
+         return;
+     }
+     const ChannelBinding &b = map->gimbalTilt;
+     if (m_gimbalGuid != radio->guid) {
+         m_gimbalGuid = radio->guid;
+-        m_gimbalZone = 0;
+-        m_gimbalHoldTime = 0.0f;
+-        m_gimbalSteps.store(0, std::memory_order_relaxed);
++        m_gimbalRate = 0.0f;
++        m_gimbalTravel.store(0.0f, std::memory_order_relaxed);
+     }
+     float raw = radio->axes[b.axis];
+     if (b.analog) {
+         m_gimbalAbsNorm.store(fpv::applyCalibration(b, raw), std::memory_order_relaxed);
+         m_gimbalAbsValid.store(true, std::memory_order_relaxed);
+-        m_gimbalZone = 0;
+-        m_gimbalHoldTime = 0.0f;
+         return;
+     }
+     m_gimbalAbsValid.store(false, std::memory_order_relaxed);
++    // LeonidaFPV: a spring-return dial moves the camera smoothly, faster the further
++    // it is turned: up to 8 notches' worth a second, gentle near the centre. Like a real
++    // gimbal it gathers speed and settles instead of starting and stopping dead.
+     float d = raw - b.center;
+     if (b.inverted) d = -d;
+-    int zone = m_gimbalZone;
+-    if (d >= 0.35f) zone = 1;
+-    else if (d <= -0.35f) zone = -1;
+-    else if (std::fabs(d) <= 0.18f) zone = 0;
+-
+-    if (zone != m_gimbalZone) {
+-        m_gimbalZone = zone;
+-        m_gimbalHoldTime = 0.0f;
+-        if (zone != 0) m_gimbalSteps.fetch_add(zone, std::memory_order_relaxed);
+-    } else if (zone != 0) {
+-        m_gimbalHoldTime += dt;
+-        if (m_gimbalHoldTime >= 0.38f) {
+-            m_gimbalHoldTime -= 0.08f;
+-            m_gimbalSteps.fetch_add(zone, std::memory_order_relaxed);
+-        }
++    float size = std::clamp((std::fabs(d) - 0.12f) / 0.88f, 0.0f, 1.0f);
++    float want = std::copysign(8.0f * size * (0.4f + 0.6f * size), d);
++    m_gimbalRate += (want - m_gimbalRate) * (1.0f - std::exp(-dt / 0.10f));
++    if (size <= 0.0f && std::fabs(m_gimbalRate) < 0.02f) {
++        m_gimbalRate = 0.0f;
++        return;
++    }
++    float travel = m_gimbalRate * dt;
++    float now = m_gimbalTravel.load(std::memory_order_relaxed);
++    while (!m_gimbalTravel.compare_exchange_weak(now, now + travel, std::memory_order_relaxed)) {
+     }
+ }
+ 
+-int InputManager::consumeGimbalSteps() {
+-    return m_gimbalSteps.exchange(0, std::memory_order_relaxed);
++float InputManager::consumeGimbalTravel() {
++    return m_gimbalTravel.exchange(0.0f, std::memory_order_relaxed);
+ }
+ 
+ bool InputManager::gimbalAbsolute(float &norm) {
+@@ -865,9 +967,7 @@ bool InputManager::setActiveGimbalOptions(bool inverted, bool analog) {
+     if (!found) return false;
+     found->gimbalTilt.inverted = inverted;
+     found->gimbalTilt.analog = analog;
+-    m_gimbalZone = 0;
+-    m_gimbalHoldTime = 0.0f;
+-    m_gimbalSteps.store(0, std::memory_order_relaxed);
++    m_gimbalTravel.store(0.0f, std::memory_order_relaxed);
+     saveMappings();
+     return true;
+ }
+@@ -914,6 +1014,25 @@ static DeviceMapping *findTargetMappingMutable(std::vector<DeviceMapping> &mappi
+ bool InputManager::rawRadioSnapshot(RawRadioSnapshot &out) {
+     std::lock_guard<std::mutex> lock(m_mutex);
+     out = RawRadioSnapshot{};
++    // LeonidaFPV: a gamepad that flies shows its standard layout and its own bindings.
++    for (const RawDevice &d : m_devices) {
++        if (m_padGuid.empty() || d.guid != m_padGuid || !d.isGamepad) continue;
++        out.deviceName = d.name;
++        out.guid = d.guid;
++        out.axisCount = 6;
++        out.buttonCount = 21;
++        for (int i = 0; i < 6; i++) out.rawAxes[i] = d.padSeen[i];
++        out.rawButtons = d.padButtonsSeen;
++        out.complete = true;
++        out.stickAxes[0] = 2, out.stickAxes[1] = 3, out.stickAxes[2] = 1, out.stickAxes[3] = 0;
++        for (int a = 0; a < 6; a++) {
++            const ChannelBinding b = padBinding(a);
++            out.auxKind[a] = b.button >= 0 ? 2 : b.axis >= 0 ? 1 : 0;
++            out.auxIndex[a] = b.button >= 0 ? b.button : b.axis;
++            out.auxFlags[a] = (b.inverted ? 1u : 0u) | (b.toggle ? 2u : 0u) | (b.hold ? 4u : 0u);
++        }
++        return true;
++    }
+     const RawDevice *dev = pickRawRadioDevice(m_devices, m_mappings, m_activeGuid, m_preferredGuid);
+     const DeviceMapping *map = nullptr;
+     if (dev) {
+@@ -1026,7 +1145,20 @@ bool InputManager::setActiveDeadzone(float dz) {
+ bool InputManager::bindActiveAux(int auxIndex, int kind, int index, float onVal, float offVal, bool inverted, int toggleMode) {
+     if (auxIndex < 0 || auxIndex >= 6) return false;
+     std::lock_guard<std::mutex> lock(m_mutex);
+-    DeviceMapping *found = findTargetMappingMutable(m_mappings, m_devices, m_activeGuid);
++    DeviceMapping *found = nullptr;
++    if (!m_padGuid.empty()) {  // LeonidaFPV: the gamepad flies, so it is the gamepad's
++        DeviceMapping own;
++        own.guid = kPadBindingsGuid;
++        own.name = "Gamepad buttons";
++        for (int a = 0; a < 6; a++) own.channels[kAux1 + a] = padBinding(a);
++        if (!padBindings()) m_mappings.push_back(own);
++        for (auto &m : m_mappings)
++            if (m.guid == kPadBindingsGuid) found = &m;
++        m_padOn[auxIndex] = auxIndex == 1;
++        m_padWas[auxIndex] = true;  // the press that chose it does not count
++    } else {
++        found = findTargetMappingMutable(m_mappings, m_devices, m_activeGuid);
++    }
+     if (!found) return false;
+     ChannelBinding &b = found->channels[kAux1 + auxIndex];
+     b = ChannelBinding{};
+diff --git a/src/client/input/input.h b/src/client/input/input.h
+index e7ced7b..9f1d57b 100644
+--- a/src/client/input/input.h
++++ b/src/client/input/input.h
+@@ -229,8 +229,16 @@ struct RawDevice {
+     // gamepad layout (when isGamepad): leftX, leftY, rightX, rightY, lt, rt
+     float pad[6] = {0, 0, 0, 0, 0, 0};
+     uint32_t padButtons = 0;  // bit per SDL_GamepadButton
++    // LeonidaFPV: the same before setPadMuted took anything away, for binding
++    float padSeen[6] = {0, 0, 0, 0, 0, 0};
++    uint32_t padButtonsSeen = 0;
+ };
+ 
++// LeonidaFPV: what a gamepad's buttons do for the drone (AUX1..6) is saved like a
++// radio's mapping under this name, one set for every gamepad: they share a layout.
++// It is never `complete`, so nothing takes a gamepad for a radio.
++constexpr const char *kPadBindingsGuid = "gamepad";
++
+ class DeviceBackend {
+ public:
+     virtual ~DeviceBackend() = default;
+@@ -340,8 +348,19 @@ public:
+     // gamepad flies again, starting disarmed. Without a radio, everything
+     // works as usual.
+     void setRadioOnly(bool on) { m_radioOnly = on; }
+-    // LeonidaFPV: a gamepad may fly while the chosen device is not connected.
++    // LeonidaFPV: a gamepad may fly while no radio is connected.
++    // A radio that turns up takes over at once, or, while the gamepad has the
++    // drone armed, when the pilot arms on the radio or the drone disarms.
+     void setPadFillsIn(bool on) { m_padFillsIn = on; }
++    bool padHolds() const { return m_padHolds; }
++    // LeonidaFPV: keeps gamepads from the drone. `all`: sticks at rest and no
++    // buttons (a menu has the pad); a button held then counts once released. 2: disarmed
++    // too (no drone flies, and the pad is the character's).
++    // `reserved`: buttons (SDL_GamepadButton bits) the host uses for itself.
++    void setPadMuted(int all, uint32_t reserved) { m_padMuted = all; m_padReserved = reserved; }
++    // The pilot's own AUX2 (Angle / Acro), before the assist: bit 0 Angle, the
++    // source above it. -1 while no device flies.
++    int pilotMode();
+ 
+     // Game controls (any thread). The key of each is the game's default
+     // unless setControlKey overrides it (the player's choice).
+@@ -353,7 +372,7 @@ public:
+     bool controlOn(uint32_t id);
+ 
+     // Camera gimbal tilt dial/slider (1000 Hz input thread -> host frame tick).
+-    int consumeGimbalSteps();
++    float consumeGimbalTravel();  // in notches, continuous
+     bool gimbalAbsolute(float &norm);
+     bool activeGimbalInfo(int &axis, bool &inverted, bool &analog, std::string &guid);
+     bool setActiveGimbalOptions(bool inverted, bool analog);
+@@ -391,7 +410,14 @@ private:
+     std::atomic<bool> m_keyboardEnabled{true};
+     std::atomic<bool> m_wizardActive{false};
+     std::atomic<bool> m_radioOnly{false};  // LarpFPV, see setRadioOnly
++    std::atomic<bool> m_padHolds{false};  // LeonidaFPV, see fpv_input_get_pad_holds
+     std::atomic<bool> m_padFillsIn{false};  // LeonidaFPV, see setPadFillsIn
++    std::atomic<int> m_padMuted{0};    // LeonidaFPV, see setPadMuted
++    std::atomic<uint32_t> m_padReserved{0};
++    uint32_t m_padBlocked = 0;       // buttons held since the pad was muted
++    std::string m_padGuid;           // the gamepad flying now
++    bool m_radioArmSeenLow = false;  // a radio waiting for an armed gamepad: its arm switch was off
++    int m_pilotMode = -1;
+     bool m_padsOut = false;                // this update ignores gamepads (radio only)
+     bool m_padsWereIgnored = false;        // for the log
+     std::atomic<KeyboardHover> m_kbHover{KeyboardHover::Auto};
+@@ -405,9 +431,12 @@ private:
+     std::unordered_map<std::string, float> m_hoverThrottle;  // learned, per preset
+     bool m_kbArmed = false, m_kbArmKeyPrev = false;
+     bool m_kbTurtle = false, m_kbTurtleKeyPrev = false;
+-    bool m_padArmed = false, m_padArmPrev = false;
+-    bool m_padTurtle = false, m_padTurtlePrev = false;
+-    bool m_padAcro = false, m_padModePrev = false;  // LarpFPV: X / Square
++    // AUX1..6 from the gamepad's buttons (LeonidaFPV: padBinding); AUX2 starts on, in Angle
++    std::array<bool, 6> m_padOn{{false, true, false, false, false, false}}, m_padWas{}, m_padFired{};
++    std::array<float, 6> m_padHeld{};
++    ChannelBinding padBinding(int aux) const;
++    void padDisarm() { m_padOn[0] = m_padOn[3] = false; }
++    const DeviceMapping *padBindings() const;
+ #if defined(LIBFPV_KAMIKAZE)
+     bool m_kbBomb = false, m_kbBombKeyPrev = false;
+     bool m_padBomb = false, m_padBombPrev = false;
+@@ -430,9 +459,8 @@ private:
+     bool m_radioWasActive = false;
+ 
+     std::string m_gimbalGuid;
+-    int m_gimbalZone = 0;
+-    float m_gimbalHoldTime = 0.0f;
+-    std::atomic<int> m_gimbalSteps{0};
++    std::atomic<float> m_gimbalTravel{0.0f};
++    float m_gimbalRate = 0.0f;  // notches a second, eased
+     std::atomic<float> m_gimbalAbsNorm{0.0f};
+     std::atomic<bool> m_gimbalAbsValid{false};
+ };
+diff --git a/src/client/input/sdl_backend.cpp b/src/client/input/sdl_backend.cpp
+index 59a7e31..91e702d 100644
+--- a/src/client/input/sdl_backend.cpp
++++ b/src/client/input/sdl_backend.cpp
+@@ -14,11 +14,18 @@
+ #include <algorithm>
+ #include <map>
+ 
++#include "input/sony_reports.h"
+ #include "util/log.h"
+ 
+ #if defined(LIBFPV_WITH_SDL)
+ #include <SDL3/SDL.h>
+ #endif
++#if defined(LIBFPV_WITH_SDL) && defined(_WIN32)
++#ifndef NOMINMAX
++#define NOMINMAX
++#endif
++#include <windows.h>
++#endif
+ 
+ namespace fpv {
+ 
+@@ -26,6 +33,77 @@ namespace fpv {
+ 
+ namespace {
+ 
++#if defined(_WIN32)
++// The extended reports of one Sony pad (see sony_reports.h). Polled with
++// overlapped reads on the simulation thread, so it never waits.
++class SonyReader {
++public:
++    ~SonyReader() { close(); }
++    void open(const char *path) {
++        if (!path) return;
++        m_file = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
++                             FILE_FLAG_OVERLAPPED, nullptr);
++        if (m_file == INVALID_HANDLE_VALUE) return;
++        m_io.hEvent = CreateEventA(nullptr, TRUE, FALSE, nullptr);
++        if (!m_io.hEvent) close();
++    }
++    // True while extended reports are arriving; then `out` is the newest one.
++    bool poll(SonyPadState &out) {
++        if (m_file == INVALID_HANDLE_VALUE) return false;
++        for (int i = 0; i < 64; i++) {
++            if (!m_pending) {
++                ResetEvent(m_io.hEvent);
++                if (!ReadFile(m_file, m_buf, sizeof m_buf, nullptr, &m_io) && GetLastError() != ERROR_IO_PENDING) {
++                    close();
++                    return false;
++                }
++                m_pending = true;
++            }
++            DWORD got = 0;
++            if (!GetOverlappedResult(m_file, &m_io, &got, FALSE)) {
++                if (GetLastError() == ERROR_IO_INCOMPLETE) break;
++                m_pending = false;
++                close();
++                return false;
++            }
++            m_pending = false;
++            if (parseSonyReport(m_buf, got, m_state)) {
++                m_seen = GetTickCount64();
++                if (!m_logged) FPV_LOGI("input: reading the Sony pad's extended reports");
++                m_logged = true;
++            }
++        }
++        // Held for as long as the pad stays in this mode: DirectInput has nothing newer. The
++        // simple reports coming back means it left the mode.
++        if (!m_logged || GetTickCount64() - m_seen > 1000) return false;
++        out = m_state;
++        return true;
++    }
++    void close() {
++        if (m_file != INVALID_HANDLE_VALUE) {
++            if (m_pending) {
++                DWORD got;
++                CancelIoEx(m_file, &m_io);
++                GetOverlappedResult(m_file, &m_io, &got, TRUE);
++                m_pending = false;
++            }
++            CloseHandle(m_file);
++            m_file = INVALID_HANDLE_VALUE;
++        }
++        if (m_io.hEvent) CloseHandle(m_io.hEvent);
++        m_io.hEvent = nullptr;
++    }
++
++private:
++    HANDLE m_file = INVALID_HANDLE_VALUE;
++    OVERLAPPED m_io{};
++    uint8_t m_buf[1024];
++    SonyPadState m_state;
++    ULONGLONG m_seen = 0;
++    bool m_pending = false, m_logged = false;
++};
++#endif
++
+ class SdlBackend : public DeviceBackend {
+ public:
+     bool init(std::string &error) override {
+@@ -76,6 +154,12 @@ public:
+             d.guid = guid;
+             const char *name = SDL_GetJoystickName(d.joy);
+             d.name = name ? name : "Joystick";
++#if defined(_WIN32)
++            if (d.pad && SDL_GetJoystickVendor(d.joy) == 0x054c) {
++                d.sony = std::make_shared<SonyReader>();
++                d.sony->open(SDL_GetJoystickPath(d.joy));
++            }
++#endif
+             int axes = SDL_GetNumJoystickAxes(d.joy);
+             d.radio = nameLooksLikeRadio(d.name) || (!d.pad && axes >= 4);
+             FPV_LOGI("input device connected: %s (%d axes, %d buttons, %s, guid %s)", d.name.c_str(), axes,
+@@ -119,6 +203,18 @@ public:
+                 r.padButtons = 0;
+                 for (int b = 0; b < SDL_GAMEPAD_BUTTON_COUNT && b < 32; b++)
+                     if (SDL_GetGamepadButton(d.pad, (SDL_GamepadButton)b)) r.padButtons |= 1u << b;
++#if defined(_WIN32)
++                SonyPadState s;
++                if (d.sony && d.sony->poll(s)) {
++                    std::copy(s.pad, s.pad + 6, r.pad);
++                    r.padButtons = s.buttons;
++                    if (na == 6 && nb >= 14) {  // as DirectInput orders them
++                        const float raw[6] = {s.pad[0], s.pad[1], s.pad[2], s.pad[4] * 2 - 1, s.pad[5] * 2 - 1, s.pad[3]};
++                        std::copy(raw, raw + 6, r.axes.begin());
++                        for (int b = 0; b < 14; b++) r.buttons[b] = (s.raw >> b) & 1u;
++                    }
++                }
++#endif
+             }
+         }
+     }
+@@ -129,6 +225,9 @@ private:
+         SDL_Gamepad *pad = nullptr;
+         std::string guid, name;
+         bool radio = false;
++#if defined(_WIN32)
++        std::shared_ptr<SonyReader> sony;
++#endif
+     };
+     static void close(Dev &d) {
+         if (d.pad) SDL_CloseGamepad(d.pad);
+diff --git a/src/client/input/sony_reports.h b/src/client/input/sony_reports.h
+new file mode 100644
+index 0000000..cd363d1
+--- /dev/null
++++ b/src/client/input/sony_reports.h
+@@ -0,0 +1,61 @@
++// libfpv - LeonidaFPV: a Sony gamepad's own Bluetooth reports, read passively.
++//
++// Once any program asks a DualSense or DualShock 4 for its extended reports
++// (a game does, for gyro and triggers), the pad stops sending the simple report
++// DirectInput understands, and it reads as untouched there for good. This reads
++// the extended reports beside whoever turned them on: a shared, read-only
++// handle, nothing is ever written to the pad.
++// SPDX-License-Identifier: GPL-3.0-or-later OR MIT
++#pragma once
++
++#include <algorithm>
++#include <cstddef>
++#include <cstdint>
++
++namespace fpv {
++
++struct SonyPadState {
++    float pad[6] = {0, 0, 0, 0, 0, 0};  // leftX, leftY, rightX, rightY, lt, rt (RawDevice::pad)
++    uint32_t buttons = 0;               // bit per SDL_GamepadButton (RawDevice::padButtons)
++    uint32_t raw = 0;                   // in the order DirectInput numbers them
++};
++
++// Reads one extended Bluetooth input report: 0x31 (DualSense) or 0x11
++// (DualShock 4). False for any other report, which DirectInput reads itself.
++inline bool parseSonyReport(const uint8_t *r, size_t n, SonyPadState &out) {
++    if (n < 14) return false;
++    const uint8_t *axes, *b;
++    uint8_t lt, rt;
++    if (r[0] == 0x31) {
++        axes = r + 2, b = r + 9;
++        lt = r[6], rt = r[7];
++    } else if (r[0] == 0x11) {
++        axes = r + 3, b = r + 7;
++        lt = r[10], rt = r[11];
++    } else {
++        return false;
++    }
++    SonyPadState s;
++    for (int i = 0; i < 4; i++) s.pad[i] = std::clamp(((float)axes[i] - 127.5f) / 127.5f, -1.0f, 1.0f);
++    s.pad[4] = lt / 255.0f;
++    s.pad[5] = rt / 255.0f;
++    s.raw = (uint32_t)(b[0] >> 4) | ((uint32_t)b[1] << 4) | ((uint32_t)(b[2] & 3) << 12);
++    // Square, Cross, Circle, Triangle, L1, R1, (L2, R2), Create, Options, L3, R3, PS, touchpad
++    static const int kSdl[14] = {2, 0, 1, 3, 9, 10, -1, -1, 4, 6, 7, 8, 5, 20};
++    for (int i = 0; i < 14; i++)
++        if (kSdl[i] >= 0 && ((s.raw >> i) & 1u)) s.buttons |= 1u << kSdl[i];
++    if (r[0] == 0x31 && (b[2] & 4)) s.buttons |= 1u << 15;  // mute
++    static const uint8_t kHat[8] = {1, 3, 2, 6, 4, 12, 8, 9};  // up 1, right 2, down 4, left 8
++    int hat = b[0] & 15;
++    if (hat < 8) {
++        uint8_t h = kHat[hat];
++        if (h & 1) s.buttons |= 1u << 11;
++        if (h & 4) s.buttons |= 1u << 12;
++        if (h & 8) s.buttons |= 1u << 13;
++        if (h & 2) s.buttons |= 1u << 14;
++    }
++    out = s;
++    return true;
++}
++
++}  // namespace fpv
+diff --git a/tests/test_input.cpp b/tests/test_input.cpp
+index d5a8ebf..babf1e3 100644
+--- a/tests/test_input.cpp
++++ b/tests/test_input.cpp
+@@ -6,6 +6,7 @@
+ #include <vector>
+ 
+ #include "input/input.h"
++#include "input/sony_reports.h"
+ 
+ static int g_failures = 0, g_checks = 0;
+ #define CHECK(c, ...) \
+@@ -278,7 +279,11 @@ int main() {
+         CHECK(out[kAux1] == 1.0f, "the gamepad arms (%.1f)", out[kAux1]);
+         devices = {radio, pad};
+         im.update(7.3, 0.01f, out, lost);
+-        CHECK(im.status().source == InputSource::Radio, "the radio is back: it flies (source %d)", (int)im.status().source);
++        CHECK(im.status().source == InputSource::Gamepad && out[kAux1] == 1.0f, "the radio is back mid-flight: the gamepad keeps the drone");
++        devices = {radio, arm};
++        im.update(7.31, 0.01f, out, lost);
++        im.update(7.32, 0.01f, out, lost);
++        CHECK(im.status().source == InputSource::Radio, "disarmed: the radio flies (source %d)", (int)im.status().source);
+         devices = {pad};
+         im.update(7.4, 0.01f, out, lost);
+         CHECK(lost, "radio lost in flight: failsafe, not the gamepad");
+@@ -286,6 +291,177 @@ int main() {
+         im.update(7.5, 0.01f, out, lost);
+         CHECK(im.status().source == InputSource::Gamepad && out[kAux1] == -1.0f, "then the gamepad, disarmed again (arm %.1f)", out[kAux1]);
+     }
++    {
++        // LeonidaFPV: the DJI RC comes back under another name and CRC with the same USB ids.
++        fs::create_directories(dir / "renamed");
++        InputManager im;
++        im.setDataDir((dir / "renamed").string());
++        im.setBackend(std::make_unique<FakeBackend>(&devices));
++        im.setPadFillsIn(true);
++        RawDevice dji = radio, plain = radio, other = radio;
++        dji.guid = "0300afe7a32c00002110000000000000";
++        dji.name = "DJI HID Interface";
++        plain.guid = "0300c373a32c00002110000000000000";
++        plain.name = "HID Interface";
++        other.guid = "03001234a32c00002110000000000000";
++        other.name = "Something Else";
++        dji.buttons.assign(8, 0);
++        plain.buttons.assign(8, 0);
++        DeviceMapping m;
++        m.guid = dji.guid;
++        m.name = dji.name;
++        m.complete = true;
++        for (int c = 0; c < 4; c++) m.channels[c].axis = c;
++        m.channels[kAux1].button = 7;
++        im.setMapping(m);
++        im.setPreferred(dji.guid, dji.name);
++        double t = 20.0;
++        auto run = [&] { t += 0.01; im.update(t, 0.01f, out, lost); return im.status().source; };
++        devices = {pad, other};
++        CHECK(run() == InputSource::Gamepad, "another device of that maker is not the radio");
++        devices = {pad, plain};
++        CHECK(run() == InputSource::Radio && !lost, "the renamed radio takes over from the idle gamepad (source %d)",
++              (int)im.status().source);
++        devices = {pad};
++        run();
++        im.resetRadioLatch();
++
++        // Armed on the gamepad: the radio waits until the pilot arms on it.
++        RawDevice armed = pad;
++        armed.padButtons = 1u;
++        devices = {armed};
++        CHECK(run() == InputSource::Gamepad && out[kAux1] == 1.0f, "the gamepad flies and arms");
++        devices = {pad, plain};
++        CHECK(run() == InputSource::Gamepad && out[kAux1] == 1.0f, "a radio plugged in mid-flight does not drop the drone");
++        CHECK(im.padHolds(), "and the pilot is told that the radio waits");
++        plain.buttons[7] = 1;
++        devices = {pad, plain};
++        CHECK(run() == InputSource::Radio && out[kAux1] == 1.0f && !lost, "arming on the radio takes over, still armed");
++        CHECK(!im.padHolds(), "nothing waits once the radio flies");
++        devices = {pad};
++        run();
++        im.resetRadioLatch();
++        devices = {armed};
++        run();
++        devices = {pad, plain};  // its arm switch is already on when it is plugged in
++        CHECK(run() == InputSource::Gamepad, "an arm switch that was left on does not take over");
++        devices = {armed, plain};
++        run();
++        CHECK(run() == InputSource::Radio, "the gamepad disarmed: the radio flies");
++        RawDevice busy = pad;  // full sticks and every button, with the radio connected
++        std::fill(busy.pad, busy.pad + 6, 1.0f);
++        busy.padButtons = ~0u;
++        plain.buttons[7] = 0;
++        devices = {pad, plain};
++        run();
++        devices = {busy, plain};
++        for (int i = 0; i < 5; i++) run();
++        CHECK(im.status().source == InputSource::Radio && out[kRoll] == 0.0f && out[kPitch] == 0.0f && out[kAux1] == -1.0f,
++              "a connected radio: the gamepad changes nothing");
++        devices = {pad};
++        run();
++        im.resetRadioLatch();
++        devices = {pad};
++        CHECK(run() == InputSource::Gamepad, "no radio: the gamepad flies");
++        CHECK(!im.padHolds(), "no radio: nothing waits");
++        RawDevice unmapped = radio;
++        unmapped.guid = "another-radio";
++        unmapped.name = "RadioMaster Boxer";
++        unmapped.looksLikeRadio = true;
++        devices = {busy, unmapped};
++        run();
++        CHECK(run() != InputSource::Gamepad && out[kAux1] == -1.0f && im.status().needsSetup,
++              "a connected radio that is not set up: no gamepad either");
++        unmapped.name = "Racing Wheel";
++        devices = {pad, unmapped};
++        run();
++        CHECK(run() == InputSource::Gamepad, "a wheel does not shut the gamepad out");
++    }
++    {
++        // LeonidaFPV: the gamepad's own bindings, and a menu that has the gamepad.
++        fs::create_directories(dir / "padbind");
++        InputManager im;
++        im.setDataDir((dir / "padbind").string());
++        im.setBackend(std::make_unique<FakeBackend>(&devices));
++        im.setPadFillsIn(true);
++        DeviceMapping m;
++        m.guid = radio.guid;
++        m.name = radio.name;
++        m.complete = true;
++        for (int c = 0; c < 4; c++) m.channels[c].axis = c;
++        m.channels[kAux1].button = 5;
++        im.setMapping(m);
++        double t = 30.0;
++        auto press = [&](uint32_t buttons, float lt = 0.0f) {
++            RawDevice p = pad;
++            p.padButtons = buttons;
++            p.pad[4] = lt;
++            devices = {p};
++            t += 0.01;
++            im.update(t, 0.01f, out, lost);
++        };
++        press(0);
++        RawRadioSnapshot snap;
++        CHECK(im.rawRadioSnapshot(snap) && snap.guid == pad.guid && snap.complete && snap.auxIndex[0] == 0 &&
++                  snap.auxIndex[1] == 2 && snap.auxIndex[3] == 3,
++              "the flying gamepad shows its own buttons");
++        press(1u << 10);
++        CHECK(im.rawRadioSnapshot(snap) && snap.rawButtons == 1u << 10, "a press shows for binding");
++        CHECK(im.bindActiveAux(0, 2, 10, 1.0f, -1.0f, false, 1), "bind arm to R1");
++        press(1u << 10);
++        CHECK(out[kAux1] == -1.0f, "the press that bound it does not arm");
++        press(0);
++        press(1u);
++        CHECK(out[kAux1] == -1.0f, "Cross no longer arms");
++        press(0);
++        press(1u << 10);
++        CHECK(out[kAux1] == 1.0f, "R1 arms");
++        press(0);
++        press(4u);
++        CHECK(out[kAux2] == -1.0f && im.pilotMode() == ((int)InputSource::Gamepad << 1), "Square still selects Acro");
++        press(0);
++        DeviceMapping back;
++        CHECK(im.getMapping(radio.guid, back) && back.channels[kAux1].button == 5, "the radio's own arm binding is untouched");
++        im.setPadMuted(true, 0);
++        press(1u << 10);
++        CHECK(out[kAux1] == 1.0f, "in a menu the buttons do nothing");
++        CHECK(im.rawRadioSnapshot(snap) && snap.rawButtons == 1u << 10, "but can still be bound");
++        im.setPadMuted(false, 0);
++        press(1u << 10);
++        CHECK(out[kAux1] == 1.0f, "nor while still held when it closes");
++        press(0);
++        press(1u << 10);
++        CHECK(out[kAux1] == -1.0f, "the next press counts");
++        press(0);
++        press(1u << 10);
++        CHECK(out[kAux1] == 1.0f, "armed again");
++        im.setPadMuted(2, 0);
++        press(0);
++        im.setPadMuted(0, 0);
++        press(0);
++        CHECK(out[kAux1] == -1.0f, "no drone flying: it starts disarmed");
++        CHECK(im.bindActiveAux(5, 1, 4, 1.0f, 0.0f, false, 0), "bind the OSD to L2");
++        press(0, 0.9f);
++        CHECK(out[kAux6] == 1.0f, "a trigger works as a switch");
++        press(0);
++        CHECK(out[kAux6] == -1.0f, "and lets go");
++        InputManager again;
++        again.setDataDir((dir / "padbind").string());
++        CHECK(again.getMapping(kPadBindingsGuid, back) && back.channels[kAux1].button == 10 && !back.complete, "saved");
++    }
++    {
++        // A DualSense's extended Bluetooth report, as captured, then with a few things pressed.
++        uint8_t r[78] = {0x31, 0x31, 0x7f, 0x82, 0x81, 0x82, 0, 0, 1, 8};
++        SonyPadState s;
++        CHECK(parseSonyReport(r, sizeof r, s) && s.buttons == 0 && std::fabs(s.pad[0]) < 0.05f && std::fabs(s.pad[3]) < 0.05f,
++              "a pad at rest");
++        r[3] = 0, r[7] = 255, r[9] = 0x20 | 1, r[10] = 0x02;
++        CHECK(parseSonyReport(r, sizeof r, s) && s.pad[1] == -1.0f && s.pad[5] == 1.0f, "left stick up, R2");
++        CHECK(s.buttons == ((1u << 0) | (1u << 10) | (1u << 11) | (1u << 14)), "Cross, R1 and up-right (%x)", s.buttons);
++        CHECK(s.raw == ((1u << 1) | (1u << 5)), "as DirectInput numbers them (%x)", s.raw);
++        r[0] = 1;
++        CHECK(!parseSonyReport(r, sizeof r, s), "a simple report is DirectInput's");
++    }
+     {
+         // LarpFPV radio only: a gamepad once chosen to fly with, then unplugged, never shuts out
+         // the connected radio; a chosen radio that goes away still failsafes.
+@@ -352,32 +528,29 @@ int main() {
+         devices = {rc};
+         double t = 7.0;
+         gim.update(t, 0.01f, out, lost);
+-        CHECK(gim.consumeGimbalSteps() == 0, "centered dial produces 0 steps");
+-
+-        // Single notch up
+-        rc.axes[4] = 1.0f; devices = {rc};
+-        t += 0.01; gim.update(t, 0.01f, out, lost);
+-        CHECK(gim.consumeGimbalSteps() == 1, "rising edge produces +1 step");
+-        // Staying slightly above hysteresis drop threshold (0.20 > 0.18) does not retrigger
+-        rc.axes[4] = 0.20f; devices = {rc};
+-        t += 0.01; gim.update(t, 0.01f, out, lost);
+-        CHECK(gim.consumeGimbalSteps() == 0, "hysteresis holds zone without retriggering");
+-        // Returning inside <= 0.18 resets zone so next pulse triggers again
+-        rc.axes[4] = 0.0f; devices = {rc};
+-        t += 0.01; gim.update(t, 0.01f, out, lost);
+-        rc.axes[4] = -1.0f; devices = {rc};
+-        t += 0.01; gim.update(t, 0.01f, out, lost);
+-        CHECK(gim.consumeGimbalSteps() == -1, "negative notch produces -1 step");
+-
+-        // Hold repeat after 0.38 s initial delay + 0.08 s repeat
+-        rc.axes[4] = 1.0f; devices = {rc};
+-        t += 0.01; gim.update(t, 0.01f, out, lost);
+-        CHECK(gim.consumeGimbalSteps() == 1, "hold initial +1 step");
+-        for (int i = 0; i < 47; i++) {
+-            t += 0.01; gim.update(t, 0.01f, out, lost);
+-        }
+-        int heldSteps = gim.consumeGimbalSteps();
+-        CHECK(heldSteps >= 2, "holding dial >= 0.47 s repeats steps (got %d)", heldSteps);
++        CHECK(gim.consumeGimbalTravel() == 0.0f, "centered dial does not move the camera");
++        auto turned = [&](float axis, int n) {
++            rc.axes[4] = axis;
++            devices = {rc};
++            for (int i = 0; i < n; i++) t += 0.001, gim.update(t, 0.001f, out, lost);
++            return gim.consumeGimbalTravel();
++        };
++        // Each speed after half a second to settle.
++        float one = turned(1.0f, 1), rise = turned(1.0f, 100);
++        turned(1.0f, 900);
++        float full = turned(1.0f, 1000);
++        turned(0.5f, 1000);
++        float half = turned(0.5f, 1000);
++        turned(-1.0f, 1000);
++        float back = turned(-1.0f, 1000);
++        CHECK(one > 0.0f && one < 0.02f, "a turned dial moves in steps too small to see (%.4f notches a ms)", one);
++        CHECK(std::fabs(full - 8.0f) < 0.05f, "fully over: 8 notches a second (%.2f)", full);
++        CHECK(half > 0.5f && half < 0.4f * full, "half over: slower (%.2f)", half);
++        CHECK(std::fabs(back + full) < 0.05f, "the other way: the same speed (%.2f)", back);
++        CHECK(rise > 0.1f && rise < 0.6f, "it gathers speed (%.2f in the first 0.1 s)", rise);
++        float coast = turned(0.10f, 1000);
++        CHECK(coast < 0.0f && coast > -1.0f, "let go: it settles (%.2f)", coast);
++        CHECK(turned(0.10f, 500) == 0.0f, "near the centre: still");
+ 
+         // Toggle inverted + absolute slider via setActiveGimbalOptions & verify persistence
+         CHECK(gim.setActiveGimbalOptions(true, true), "setActiveGimbalOptions succeeds");

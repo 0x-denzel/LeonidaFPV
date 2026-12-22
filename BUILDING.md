@@ -10,12 +10,12 @@ Rust (MSVC target, rust-lld), MinGW-w64 gcc and g++ with D3D12 headers, CMake, N
 . .\tools\env.ps1
 ```
 
-## 1. libfpv 1.8.0 (patched)
+## 1. libfpv 1.10.0 (patched)
 
-LeonidaFPV uses [libfpv v1.8.0](https://github.com/hammerill/libfpv/releases/tag/v1.8.0) with the patches in `patches/`. Patches 0001–0017 come from LarpFPV; 0018 and 0019 are LeonidaFPV's own.
+LeonidaFPV uses [libfpv v1.10.0](https://github.com/hammerill/libfpv/releases/tag/v1.10.0) with the patches in `patches/`. Patches 0001 to 0023 come from LarpFPV; 0024 to 0032 are LeonidaFPV's own. 0028 (LED strip) is ported from [bwcon's libfpv fork](https://github.com/bwcon/libfpv).
 
 ```powershell
-git clone --depth 1 --branch v1.8.0 --recurse-submodules --shallow-submodules https://github.com/hammerill/libfpv.git refs/libfpv
+git clone --depth 1 --branch v1.10.0 --recurse-submodules --shallow-submodules https://github.com/hammerill/libfpv.git refs/libfpv
 ```
 
 SimITL's nested `extern/betaflight` and `extern/libwebsockets` submodules use SSH URLs and fail over HTTPS. They aren't needed; only `fmt` is:
@@ -34,12 +34,23 @@ Get-ChildItem patches -Filter 'betaflight-0001-*.patch' | ForEach-Object { git -
 
 `.gitattributes` keeps the patches' exact bytes (SimITL has CRLF files), so plain `git apply` works. Don't edit `refs/libfpv` without updating the patches.
 
+Add the ERA presets, then build:
+
 ```powershell
+Copy-Item tools\era\presets\* refs\libfpv\assets\presets\ -Recurse -Force
 cmake -S refs/libfpv -B build/libfpv -G Ninja -DCMAKE_BUILD_TYPE=Release -DLIBFPV_SPLIT_PROCESS=OFF
 cmake --build build/libfpv --parallel
 ```
 
-libfpv's own `fpv_replay_tests` target fails to link (a known issue from patch 0017). `libfpv.dll` still builds fine.
+### Wings
+
+The Chupito and Mojito GT are separate DLLs with INAV and JSBSim inside. Rebuild them whenever `libfpv.h` changes:
+
+```powershell
+git clone --depth 1 --branch 9.0.1 https://github.com/iNavFlight/inav.git refs/inav
+git clone --depth 1 --branch v1.2.3 https://github.com/JSBSim-Team/jsbsim.git refs/jsbsim
+.\fpvhost\wing\build.ps1 -InavRoot refs\inav -JSBSimRoot refs\jsbsim -LibfpvRoot refs\libfpv -LibfpvBuild build\libfpv -BuildDir build\wing -Test
+```
 
 ## 2. fpvhost and the analog receiver
 
@@ -90,10 +101,22 @@ $flags = '-Irefs\libfpv\include', '-Lbuild\libfpv', '-lfpv', '-lwinmm', '-lshell
 gcc -O2 -o build\fpvhost\rates-test.exe fpvhost\rates_test.c @flags
 gcc -O2 -o build\fpvhost\camera-step-test.exe fpvhost\camera_step_test.c @flags
 gcc -O2 -o build\fpvhost\replay-test.exe fpvhost\replay_test.c @flags
-cd build\fpvhost; .\smoke.exe; .\rates-test.exe; .\camera-step-test.exe; .\replay-test.exe; cd ..\..
+gcc -O2 -o build\fpvhost\camera-mode-test.exe fpvhost\camera_mode_test.c @flags
+gcc -O2 -o build\fpvhost\record-test.exe fpvhost\record_test.c @flags
+cd build\fpvhost; .\smoke.exe; .\rates-test.exe; .\camera-step-test.exe; .\replay-test.exe; .\record-test.exe; .\camera-mode-test.exe freestyler-5; cd ..\..
 ```
 
-`smoke.exe` ends with `PASS` or the first `FAIL`. The tests create private profiles in their working directory.
+`smoke.exe` ends with `PASS` or the first `FAIL`. The tests create private profiles in their working directory. `smoke.exe` needs the wings in `build\fpvhost\wing`. `camera-mode-test.exe` takes any number of quad presets, about 9 s each; run several copies side by side to fly them all.
+
+`build-analog.ps1 -Test` also builds `recorder-test.exe`, which records a hidden window and a quiet tone, then reads the MP4 back. One run terminates a recording copy of itself and checks that its video plays. It needs a sound device for the sound checks, and the PC otherwise idle for the smoothness check.
+
+The LED lights and the race reader, with no game:
+
+```powershell
+gcc -O2 -Wall -Wextra -o build\fpvhost\race-led-test.exe fpvhost\race-led-test.c -Irefs\libfpv\include; .\build\fpvhost\race-led-test.exe
+```
+
+libfpv's own tests are in `build\libfpv\tests`. `fpv_tests.exe` has six expected failures: three for the Meteor75 and three in `battery_endurance`, because patch 0025 makes packs last longer. Leave tests out with `LIBFPV_TEST_SKIP` (comma-separated). Copies running side by side each need their own `TEMP`.
 
 Rust-only tests:
 
@@ -101,6 +124,7 @@ Rust-only tests:
 rustc --edition 2021 --test tools/test-dji-osd.rs -o build/test-dji-osd.exe; .\build\test-dji-osd.exe
 rustc --edition 2021 --crate-type rlib --crate-name libm tools/test-tricks-libm.rs -o build/liblibm.rlib
 rustc --edition 2021 --test --extern libm=build/liblibm.rlib tools/test-tricks.rs -o build/test-tricks.exe; .\build\test-tricks.exe
+rustc --edition 2021 --test --extern libm=build/liblibm.rlib tools/test-race.rs -o build/test-race.exe; .\build\test-race.exe
 cd loader; cargo test --release; cd ..
 cd installer; cargo test --release; cd ..
 ```

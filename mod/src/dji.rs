@@ -9,6 +9,11 @@ use crate::bridge::{
 };
 use crate::math::{hypotf, tanf};
 
+pub const PAD_HOLDS: &str = "Disarm the drone to take over with the radio";
+pub const MODE_NAMES: [&str; 3] = ["Angle mode", "Acro mode", "Camera mode"];
+/// The drone was swapped in the air and holds its place until the throttle is at its hover point.
+pub const SWAP_HOLDS: [&str; 2] = ["Raise the throttle to take over", "Lower the throttle to take over"];
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum DjiVariant {
     Avata2,
@@ -32,7 +37,10 @@ pub struct DjiOsdInput<'a> {
     pub rc_needs_setup: bool,
     pub radio_only: bool,
     pub arm_bound: bool,
+    pub gamepad: bool,
+    pub pad_holds: bool,
     pub arm_toast: Option<bool>,
+    pub mode_toast: Option<&'static str>,
     pub gimbal_toast: Option<i32>,
 }
 
@@ -80,7 +88,9 @@ pub fn dji_text_with_hotkeys(inp: DjiOsdInput<'_>, hotkeys: [&str; 5]) -> (Strin
     let is_o4 = inp.variant == DjiVariant::O4;
     let variant = if is_o4 { "o4" } else { "avata2" };
 
-    let mode = if flags & FLAG_MODE_HORIZON != 0 {
+    let mode = if let Some(speed) = t.camera_mode {
+        ["C", "N", "S"][speed.min(2) as usize]
+    } else if flags & FLAG_MODE_HORIZON != 0 {
         "N"
     } else if flags & FLAG_MODE_ANGLE != 0 {
         "S"
@@ -193,14 +203,9 @@ pub fn dji_text_with_hotkeys(inp: DjiOsdInput<'_>, hotkeys: [&str; 5]) -> (Strin
     };
 
     let goggles_pct = 100u32.saturating_sub((inp.session_secs / 90).min(25));
-    let gimbal_deg = t.camera_tilt_deg.clamp(-85.0, 75.0);
+    let gimbal_deg = t.camera_tilt_deg.clamp(-90.0, 75.0);
 
-    let rec_str = if flags & FLAG_ARMED != 0 {
-        let secs = t.armed_seconds.max(0.0) as u32;
-        format!("{:02}:{:02}", secs / 60, secs % 60)
-    } else {
-        String::new()
-    };
+    let rec_str = t.rec_seconds.map_or_else(String::new, |s| format!("{:02}:{:02}", s / 60, s % 60));
 
     let (sto_ac, sto_gog) = if is_o4 {
         (String::new(), String::new())
@@ -294,8 +299,12 @@ pub fn dji_text_with_hotkeys(inp: DjiOsdInput<'_>, hotkeys: [&str; 5]) -> (Strin
         } else {
             ("disarmed", String::from("DISARMED"))
         }
+    } else if let Some(mode) = inp.mode_toast {
+        ("neutral", String::from(mode))
     } else if let Some(g_deg) = inp.gimbal_toast {
         ("neutral", format!("{g_deg}°"))
+    } else if inp.pad_holds {
+        ("warn", String::from(PAD_HOLDS))
     } else if flags & FLAG_TURTLE != 0 {
         ("warn", String::from("Turtle mode active"))
     } else if let Some(reason) = arm_reason.as_ref() {
@@ -313,11 +322,7 @@ pub fn dji_text_with_hotkeys(inp: DjiOsdInput<'_>, hotkeys: [&str; 5]) -> (Strin
         && arm_reason.is_none()
         && sev != "crit"
     {
-        if inp.arm_bound {
-            format!("Ready: Press Arm button to take off ({} > RADIO > CONTROL)", hotkeys[4])
-        } else {
-            format!("Bind Arm switch in {} > RADIO > CONTROL to take off", hotkeys[4])
-        }
+        arm_hint(inp.arm_bound, inp.gamepad, hotkeys[4])
     } else {
         String::new()
     };
@@ -375,5 +380,16 @@ pub(crate) fn format_arming_reason(raw: &str, hotkeys: [&str; 5]) -> Option<Stri
         Some(String::from("Calibrating sensors. Hold aircraft steady"))
     } else {
         other.map(|t| format!("Unable to arm ({t})"))
+    }
+}
+
+/// How to arm with what is flying. A gamepad arms with its lower face button and needs no binding.
+pub fn arm_hint(arm_bound: bool, gamepad: bool, menu_key: &str) -> String {
+    if gamepad {
+        String::from("Ready: Press Cross (A) to arm, then push the left stick up")
+    } else if arm_bound {
+        format!("Ready: Press Arm button to take off ({menu_key} > RADIO > CONTROL)")
+    } else {
+        format!("Bind Arm switch in {menu_key} > RADIO > CONTROL to take off")
     }
 }

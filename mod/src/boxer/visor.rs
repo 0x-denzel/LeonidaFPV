@@ -35,6 +35,30 @@ fn pick(a: Axes, desired: Vec3) -> (usize, f32) {
     }
     (best.0, if best.1 < 0. { -1. } else { 1. })
 }
+/// Which axis points a wanted way, averaged over the last few seconds. One look at the start is not
+/// enough: with the head turned aside then, the goggles sat sideways for the whole flight.
+#[derive(Default)]
+struct Facing {
+    mean: [f32; 3],
+    seen: u32,
+    axis: Option<(usize, f32)>,
+}
+impl Facing {
+    fn see(&mut self, a: Axes, desired: Vec3) -> (usize, f32) {
+        self.seen = self.seen.saturating_add(1);
+        let k = (1. / self.seen as f32).max(0.02);
+        for (m, v) in self.mean.iter_mut().zip(a) {
+            *m += (v.dot(desired) - *m) * k;
+        }
+        let first = *self.axis.get_or_insert_with(|| pick(a, desired));
+        for (i, m) in self.mean.iter().enumerate() {
+            if m.abs() > 0.75 {
+                self.axis = Some((i, m.signum()));
+            }
+        }
+        self.axis.unwrap_or(first)
+    }
+}
 fn axes(o: Vec3, points: Axes) -> Option<Axes> {
     let mut a = points;
     for v in &mut a {
@@ -48,8 +72,8 @@ fn axes(o: Vec3, points: Axes) -> Option<Axes> {
 }
 #[derive(Default)]
 struct Align {
-    axis: Option<(usize, f32)>,
-    side: Option<(usize, f32)>,
+    axis: Facing,
+    side: Facing,
     eye_offset: Option<Vec3>,
 }
 impl Align {
@@ -69,8 +93,8 @@ impl Align {
         let across = unit(cross(f, Vec3::UP))?;
         let hint = f * 0.94 - Vec3::UP * 0.342;
         let (lateral, front) = if let Some(a) = basis.filter(|_| head.is_some()) {
-            let (i, s) = *self.axis.get_or_insert_with(|| pick(a, hint));
-            let (j, t) = *self.side.get_or_insert_with(|| pick(a, across));
+            let (i, s) = self.axis.see(a, hint);
+            let (j, t) = self.side.see(a, across);
             (a[j] * t, a[i] * s)
         } else {
             // If only the eye pair is exported, use the bridge of the nose
@@ -376,6 +400,33 @@ mod tests {
             let pack = at - a[1] * 0.235 + a[2] * 0.017;
             assert!((pack - previous).dot(y) < -0.230);
             assert!((pack - previous).dot(z) < 0.022);
+        }
+    }
+    #[test]
+    fn a_head_turned_aside_at_the_start_never_leaves_the_goggles_sideways() {
+        let p = Vec3::new(2008., 1595.9, 24.8);
+        let f = Vec3::new(0., 1., 0.);
+        let head = p + Vec3::UP * 0.62;
+        let turned = |deg: f32| {
+            let (s, c) = (deg.to_radians().sin(), deg.to_radians().cos());
+            let y = Vec3::new(s, c, 0.);
+            let x = cross(y, Vec3::UP);
+            [Vec3::UP, x * -1., y * -1.]
+        };
+        for start in [-85_f32, -60., 0., 60., 85.] {
+            let mut a = Align::default();
+            for _ in 0..20 {
+                let _ = a.fit(p, f, false, None, Some(head), Some(turned(start)), None);
+            }
+            // Facing forward for a few seconds puts them right, and a glance aside keeps them.
+            for i in 0..200 {
+                let deg = (i as f32 * 0.7).sin() * 15.;
+                let _ = a.fit(p, f, false, None, Some(head), Some(turned(deg)), None);
+            }
+            for deg in [0., 50., 70., 70., 70., -50., -70., -70.] {
+                let (_, rows) = a.fit(p, f, false, None, Some(head), Some(turned(deg)), None).unwrap();
+                assert!(rows[1].dot(turned(deg)[2] * -1.) > 0.99, "start {start}, at {deg}");
+            }
         }
     }
     #[test]

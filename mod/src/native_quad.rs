@@ -249,17 +249,43 @@ fn request_pack() -> Option<u32> {
     Some(id)
 }
 
-pub fn gear_ready(key: u64) -> bool {
+pub fn model_ready(key: u64) -> bool {
     request_pack().is_some_and(engine::streaming_object_loaded)
         && engine::lookup_model(key).is_some()
 }
 
-pub fn spin_ready(kind: crate::airframe::Airframe, report: bool) -> bool {
-    let Some(base) = kind.base() else { return false; };
+use crate::airframe::Airframe;
+
+impl Airframe {
+    // Frame, moving parts, then complete static fallback. Quad groups have two
+    // blade hands. Wings have a pusher and one or two sets of paired linkages.
+    pub fn meshes(self) -> Option<core::ops::Range<usize>> {
+        use crate::spin_files::{CHUPITO_INDEX, ERA_INDEX, GAME_INDEX, MAVIC_INDEX, MOJITO_INDEX};
+        Some(match self {
+            Self::Stock => return None,
+            Self::Five => 0..4,
+            Self::Air65 => 4..8,
+            Self::Meteor75 => 8..12,
+            Self::Avata2 => 12..16,
+            Self::Era => ERA_INDEX..ERA_INDEX + 4,
+            Self::EraNano => ERA_INDEX..ERA_INDEX + 6,
+            Self::Mavic3 => MAVIC_INDEX..MAVIC_INDEX + 4,
+            Self::Fluid75 => GAME_INDEX..GAME_INDEX + 4,
+            Self::Slayer3 => GAME_INDEX + 4..GAME_INDEX + 8,
+            Self::Slayer4 => GAME_INDEX + 8..GAME_INDEX + 12,
+            Self::Nomade => GAME_INDEX + 12..GAME_INDEX + 16,
+            Self::Chupito => CHUPITO_INDEX..MOJITO_INDEX,
+            Self::MojitoGT => MOJITO_INDEX..MOJITO_INDEX + 15,
+        })
+    }
+}
+
+pub fn spin_ready(kind: Airframe, report: bool) -> bool {
+    let Some(files) = kind.meshes() else { return false; };
     let Some(id) = request_pack() else { return false; };
     let loaded = engine::streaming_object_loaded(id);
     let ready = loaded
-        && crate::spin_files::FILES[base..base + 4]
+        && crate::spin_files::FILES[files]
             .iter()
             .all(|f| engine::lookup_model(f.1).is_some());
     if report {

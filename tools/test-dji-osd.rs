@@ -17,7 +17,7 @@ mod bridge {
         pub cam_forward: [f32; 3], pub cam_right: [f32; 3], pub armed_seconds: f32,
         pub rc_quality: i32, pub arming_disable: String, pub signal_strength: f32,
         pub video_noise: f32, pub speed_kmh: f32, pub position: [f32; 3], pub velocity: [f32; 3],
-        pub rotation: [f32; 4],
+        pub rotation: [f32; 4], pub camera_mode: Option<u32>, pub rec_seconds: Option<u32>,
     }
     pub const FLAG_ARMED: u32 = 1 << 0;
     pub const FLAG_FAILSAFE: u32 = 1 << 1;
@@ -58,6 +58,8 @@ fn base_telem() -> DjiTelemetry {
         position: [100.0, 50.0, 55.0],
         velocity: [3.0, 4.0, 2.0],
         rotation: [0.0, 0.0, 0.0, 1.0],
+        camera_mode: None,
+        rec_seconds: Some(84),
     }
 }
 
@@ -81,7 +83,10 @@ fn avata2_fields_home_and_ground_distance() {
         rc_needs_setup: false,
         radio_only: false,
         arm_bound: true,
+        gamepad: false,
+        pad_holds: false,
         arm_toast: None,
+        mode_toast: None,
         gimbal_toast: None,
     });
     assert_eq!(tag, "dji");
@@ -130,7 +135,10 @@ fn home_ahead_and_right_clamping() {
         rc_needs_setup: false,
         radio_only: false,
         arm_bound: true,
+        gamepad: false,
+        pad_holds: false,
         arm_toast: None,
+        mode_toast: None,
         gimbal_toast: None,
     });
     let fc: Vec<&str> = p_center.split('\t').collect();
@@ -153,7 +161,10 @@ fn home_ahead_and_right_clamping() {
         rc_needs_setup: false,
         radio_only: false,
         arm_bound: true,
+        gamepad: false,
+        pad_holds: false,
         arm_toast: None,
+        mode_toast: None,
         gimbal_toast: None,
     });
     let fr: Vec<&str> = p_right.split('\t').collect();
@@ -180,7 +191,10 @@ fn gnss_loss_hides_distance_and_home_point() {
         rc_needs_setup: false,
         radio_only: false,
         arm_bound: true,
+        gamepad: false,
+        pad_holds: false,
         arm_toast: None,
+        mode_toast: None,
         gimbal_toast: None,
     });
     let f: Vec<&str> = payload.split('\t').collect();
@@ -211,7 +225,10 @@ fn o4_mode_and_critical_prompts() {
         rc_needs_setup: false,
         radio_only: false,
         arm_bound: true,
+        gamepad: false,
+        pad_holds: false,
         arm_toast: None,
+        mode_toast: None,
         gimbal_toast: None,
     });
     let f: Vec<&str> = payload.split('\t').collect();
@@ -246,7 +263,10 @@ fn disarmed_shows_arming_disable_reason() {
         rc_needs_setup: false,
         radio_only: false,
         arm_bound: true,
+        gamepad: false,
+        pad_holds: false,
         arm_toast: None,
+        mode_toast: None,
         gimbal_toast: None,
     });
     assert_eq!(alerts, "\twarn\tLower throttle & press Arm to take off\n(F12 > RADIO > CONTROL)");
@@ -269,7 +289,10 @@ fn disarmed_shows_arming_disable_reason() {
         rc_needs_setup: false,
         radio_only: false,
         arm_bound: true,
+        gamepad: false,
+        pad_holds: false,
         arm_toast: None,
+        mode_toast: None,
         gimbal_toast: None,
     });
     assert_eq!(cms_only, "Ready: Press Arm button to take off (F12 > RADIO > CONTROL)\t\t");
@@ -299,7 +322,10 @@ fn upside_down_and_arm_toast_prompts() {
         rc_needs_setup: false,
         radio_only: false,
         arm_bound: true,
+        gamepad: false,
+        pad_holds: false,
         arm_toast: None,
+        mode_toast: None,
         gimbal_toast: None,
     });
     assert_eq!(inv_alerts, "\tcrit\tUpside down - Press F3 to flip upright (or use Turtle mode)");
@@ -322,7 +348,10 @@ fn upside_down_and_arm_toast_prompts() {
         rc_needs_setup: false,
         radio_only: false,
         arm_bound: true,
+        gamepad: false,
+        pad_holds: false,
         arm_toast: Some(false),
+        mode_toast: None,
         gimbal_toast: None,
     });
     assert_eq!(disarmed_alerts, "Ready: Press Arm button to take off (F12 > RADIO > CONTROL)\tdisarmed\tDISARMED");
@@ -344,10 +373,30 @@ fn base_a1_input<'a>(t: &'a DjiTelemetry) -> A1OsdInput<'a> {
         rc_needs_setup: false,
         radio_only: false,
         arm_bound: true,
+        gamepad: false,
+        pad_holds: false,
         arm_toast: None,
+        mode_toast: None,
         gimbal_toast: None,
         rth_state: 0,
     }
+}
+
+#[test]
+fn camera_mode_letters_and_recording_time() {
+    let mut t = base_telem();
+    t.flags = FLAG_ARMED | FLAG_MODE_ANGLE;
+    t.rec_seconds = None;
+    for (speed, letter) in [(0, "C"), (1, "N"), (2, "S")] {
+        t.camera_mode = Some(speed);
+        let (_, a1, _) = a1_text(base_a1_input(&t));
+        let f: Vec<&str> = a1.split('\t').collect();
+        assert_eq!((f[0], f[1]), ("freemotion", letter));
+        assert_eq!(f[17], "", "armed is not recording");
+    }
+    t.rec_seconds = Some(125);
+    let (_, a1, _) = a1_text(base_a1_input(&t));
+    assert_eq!(a1.split('\t').nth(17), Some("02:05"));
 }
 
 #[test]
@@ -436,4 +485,39 @@ fn a1_alerts_critical_caution_info_and_toasts() {
     assert!(ad[2].contains("Press Arm button"));
     assert_eq!(ad[5], "disarmed");
     assert_eq!(ad[6], "DISARMED");
+}
+
+#[test]
+fn a_radio_that_waits_for_the_gamepad_says_how_to_take_over() {
+    let mut t = base_telem();
+    let alerts = |t: &bridge::DjiTelemetry, pad_holds| {
+        dji_text(DjiOsdInput {
+            variant: DjiVariant::Avata2,
+            telemetry: t,
+            altitude: 3.0,
+            ground_clearance: None,
+            gnss_sats: 20,
+            home: None,
+            wide: true,
+            digital: true,
+            session_secs: 0,
+            gimbal_ladder: true,
+            player_marker: false,
+            pilot_pos: None,
+            rc_connected: true,
+            rc_needs_setup: false,
+            radio_only: false,
+            arm_bound: true,
+            gamepad: true,
+            pad_holds,
+            arm_toast: None,
+            mode_toast: None,
+            gimbal_toast: None,
+        })
+        .2
+    };
+    assert!(alerts(&t, true).contains(dji::PAD_HOLDS));
+    assert!(!alerts(&t, false).contains(dji::PAD_HOLDS));
+    t.flags |= FLAG_CRASHED;
+    assert!(!alerts(&t, true).contains(dji::PAD_HOLDS), "a crash matters more");
 }

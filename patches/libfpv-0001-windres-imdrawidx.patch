@@ -1,8 +1,8 @@
-﻿diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 1eb3235..acb1d5c 100644
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 1ea9d6f02ea364910587daa9d1c26493e8ff8f83..689afb511348266ab17d9f32a5338ecf9df02f1b 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -420,7 +420,8 @@ if(LIBFPV_WITH_OVERLAY)
+@@ -474,7 +474,8 @@ if(LIBFPV_WITH_OVERLAY)
    target_include_directories(fpv PRIVATE ${IMGUI_DIR})
    # 32-bit indices: the collision view draws far more than 65536 vertices
    # in one list, and fpv_draw_cmd indices are 32-bit anyway

@@ -14,6 +14,7 @@
 #include <windows.h>
 #include <mmsystem.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <mmreg.h>
 #include <immintrin.h>
 #include <math.h>
@@ -29,9 +30,9 @@
 #include "analog.h"
 
 #define BRIDGE_MAGIC 0x56504C46u /* "FLPV" */
-#define BRIDGE_VERSION 20u
+#define BRIDGE_VERSION 23u
 /* The release this is (tools/package.ps1 checks it against the Cargo.toml versions). */
-#define FPVHOST_VERSION "1.1.1"
+#define FPVHOST_VERSION "1.2.0"
 /* F4 opens libfpv's own settings window (ui.c) in place of the mod's menu. */
 #define LIBFPV_MENU 1
 #define MAX_SIGNAL_LINES 320  /* FPV_VIDEO_MAX_LINES */
@@ -200,7 +201,7 @@ typedef struct FpvBridge {
     int32_t gimbal_axis;      /* -1 unbound/skipped, else 0-based axis */
     uint32_t gimbal_inverted; /* 0 normal, 1 inverted */
     uint32_t gimbal_analog;   /* 0 scroll wheel steps, 1 absolute slider */
-    float gimbal_step_deg;    /* degrees per notch (1..15) */
+    float gimbal_step_deg;    /* not used: the dial has one speed */
     float gimbal_live_deg;    /* live effective camera tilt (-85..75) */
     /* Bridge v18: host command args, raw radio snapshot, live Betaflight rates */
     int32_t host_cmd_a;
@@ -246,6 +247,42 @@ typedef struct FpvBridge {
     volatile LONG hazard_seq; /* recent contact or fast rotation between game ticks */
     volatile LONG track_seq;  /* recorded visuals only, odd during publication */
     ReplayTrack track;
+    /* Bridge v21: camera mode and video recording */
+    uint32_t camera_mode;       /* 1: level picture, the sticks ask for speed */
+    uint32_t camera_speed;      /* 0 Cine, 1 Normal, 2 Sport */
+    int32_t tilt_input;         /* mod -> host: camera tilt key held, -1 down, 1 up */
+    uint32_t rec_state;         /* 0 off, 1 recording, 2 finishing the file, 3 failed */
+    uint32_t rec_seconds;
+    uint32_t rec_available;     /* 0: no video output found to record */
+    int32_t rec_aux_kind;
+    int32_t rec_aux_index;
+    uint32_t rec_aux_flags;
+    char rec_message[68];       /* the last file's name, or why it failed */
+    /* Bridge v22: tricks */
+    uint32_t tap; /* belly touches on walls and ceilings: count << 2 | the last one's kind (1 wall, 2 ceiling) */
+    uint32_t wing_mode; /* 0: not a wing, else 1 Acro, 2 Manual, 3 Loiter, 4 Return home */
+    /* LED lights (leds.h), offsets from the drone's centre in its own axes */
+    uint32_t led_color; /* 0 off, 1 Betaflight's colours, 2.. one colour */
+    uint32_t led_count;
+    float led_at[4][3];
+    uint32_t led_rgb[4];
+    /* The game's own drone races (race_state.h) */
+    uint32_t race_in;       /* mod -> host: 1 the player sits in the race's drone, 2 libfpv flies it */
+    int32_t race_state;     /* -1 unknown, else the game's: 3 countdown, 4 racing, 5 reset, 6 finished .. 9 over */
+    int32_t race_route;     /* 0 free flight, 1 to 3 a race, -1 unknown */
+    int32_t race_time_ms;   /* the game's own time, 0 until the finish */
+    int32_t race_target_ms; /* the time to beat, 0 unknown */
+    uint32_t race_pad;      /* a pad holds the drone where it starts or goes back to */
+    uint32_t race_takeover; /* setting: fly the races with libfpv by itself */
+    uint64_t race_image;    /* mod -> host: the game's image base */
+    /* Bridge v23: how to record */
+    uint32_t rec_osd;       /* 0: the mod hides the OSD while it records */
+    uint32_t rec_spare;
+    uint32_t rec_height;    /* 0: the game's own */
+    uint32_t rec_fps;
+    uint32_t rec_mbps;
+    uint32_t rec_ready;     /* 2: the folder window is open */
+    char rec_folder[232];   /* UTF-8 */
 } FpvBridge;
 
 _Static_assert(sizeof(WorldPlane) == 84, "bridge layout");
@@ -294,7 +331,14 @@ _Static_assert(sizeof(ProjectedProps) == 132, "props layout");
 _Static_assert(offsetof(FpvBridge, prop_broken) - offsetof(FpvBridge, prop_tan) + 4 == sizeof(ProjectedProps), "live props");
 _Static_assert(offsetof(FpvBridge, hazard_seq) == 9668, "bridge layout");
 _Static_assert(offsetof(FpvBridge, track) == 9676 && sizeof(ReplayTrack) == 200, "track layout");
-_Static_assert(sizeof(FpvBridge) == 9880, "bridge layout");
+_Static_assert(offsetof(FpvBridge, camera_mode) == 9876, "bridge layout");
+_Static_assert(offsetof(FpvBridge, tap) == 9980, "bridge layout");
+_Static_assert(offsetof(FpvBridge, wing_mode) == 9984, "bridge layout");
+_Static_assert(offsetof(FpvBridge, led_color) == 9988, "bridge layout");
+_Static_assert(offsetof(FpvBridge, race_in) == 10060, "bridge layout");
+_Static_assert(offsetof(FpvBridge, race_image) == 10088, "bridge layout");
+_Static_assert(offsetof(FpvBridge, rec_osd) == 10096, "bridge layout");
+_Static_assert(sizeof(FpvBridge) == 10352, "bridge layout");
 
 /* Script camera object fields (game build 1.0.2.1, from SET_CAM_COORD / SET_CAM_ROT /
  * SET_CAM_FOV): a 3x4 matrix of 16-byte rows. */
@@ -1002,6 +1046,15 @@ static int g_wind_enabled;
 static int g_preset_picked;
 static float g_armed_seconds;
 static uint32_t g_impact_count;
+
+/* A gentle touch with the belly: 1 on a wall, 2 on a ceiling, 0 for anything else. */
+static int tap_kind(const float q[4], const fpv_impact *hit) {
+    if (hit->speed > 5.0f) return 0;
+    const float *n = hit->normal;
+    float up[3] = {2 * (q[0] * q[2] + q[3] * q[1]), 2 * (q[1] * q[2] - q[3] * q[0]), 1 - 2 * (q[0] * q[0] + q[1] * q[1])};
+    if (n[0] * up[0] + n[1] * up[1] + n[2] * up[2] < 0.6f) return 0;
+    return n[2] < -0.5f ? 2 : fabsf(n[2]) <= 0.5f ? 1 : 0;
+}
 static int g_rth_state;
 static int g_rth_aux_kind;
 static int g_rth_aux_index = -1;
@@ -1012,6 +1065,24 @@ static float g_rth_thr_hover = 0.40f;
 static float g_rth_base_axes[4];
 static int g_rth_has_base;
 static int g_rth_btn_was;
+/* The device's own switches (aux) hold this same control for an action of theirs. */
+static int bind_held_too(const fpv_raw_radio *rr, int kind, int index) {
+    for (int k = 0; k < 6; k++)
+        if (rr->aux_kind[k] == kind && rr->aux_index[k] == index && (rr->aux_flags[k] & 4u)) return 1;
+    return 0;
+}
+/* Whether a bound control was just pressed. One that is also held for something else counts once it
+ * is let go early, or a hold would do both. */
+static int bind_pressed(const fpv_raw_radio *rr, int kind, int index, int pressed, int *was, double *since) {
+    int fired = pressed && !*was;
+    if (bind_held_too(rr, kind, index)) {
+        if (fired) *since = qpc_us();
+        fired = !pressed && *was && *since > 0.0 && qpc_us() - *since < 800000.0;
+    }
+    if (!pressed) *since = 0.0;
+    *was = pressed;
+    return fired;
+}
 static int g_rth_disarm_hold;
 static int g_rth_hold_arm_seen;
 static double g_rth_hold_arm_us;
@@ -1020,7 +1091,34 @@ static double g_rth_disarm_us;
 static float g_rth_land_off[2] = {4.0f, 0.0f};
 static float g_rth_start_dist;
 static float g_rth_start_agl;
+
+static int is_wing_preset(const char *preset) {
+    return !strcmp(preset, "tbs-chupito") || !strcmp(preset, "tbs-mojito-gt");
+}
+
+static int on_wing(void) {
+    return g_active_preset_known && is_wing_preset(g_active_preset);
+}
 static AnalogPublish analog_publish;
+static float g_angle_limit = 60.0f; /* Betaflight's Angle mode lean at full stick, degrees */
+/* The radio and the gamepad each keep their own switches for Return home and recording: [1] is the
+ * gamepad's. The g_rth_aux_* and g_rec_* in use are those of whichever flies. */
+typedef struct HostBind {
+    int kind, index;
+    uint32_t flags;
+} HostBind;
+static HostBind g_rth_bind[2] = {{0, -1, 0}, {0, -1, 0}}, g_rec_bind[2] = {{0, -1, 0}, {0, -1, 0}};
+static int g_pad_flies;         /* the gamepad was the last of the two to fly */
+static int g_pad_flip = -1;     /* the gamepad button the mod uses to flip upright, saved */
+static int pad_in_menu(void);
+static int g_cam_pad_tilt; /* the pad's camera tilt buttons, -1, 0 or 1 */
+
+static void save_settings(void);
+static void host_bind_load(const wchar_t *name, HostBind bind[2]);
+#include "leds.h"
+#include "race_state.h"
+#include "camera_mode.h"
+#include "record.h"
 
 /* The shared libfpv setting used to default to on even when the host supplied
  * no wind. Only an explicit choice in this installation should enable it. */
@@ -1055,6 +1153,7 @@ static void start_analog(const wchar_t *folder) {
     memcpy(&start, &proc, sizeof(start));
     /* Keep the module resident for the lifetime of the translator. */
     if (start) analog_publish = start(logf_, mode);
+    if (analog_publish) record_connect(dll);
     else logf_("analog: incompatible receiver, reinstall the matching analog.dll");
 }
 
@@ -1134,11 +1233,14 @@ static int g_airmode = 1;
 static volatile LONG g_menu_wheel_delta;
 static int16_t g_menu_wheel_seq;
 static const char *const DEFAULT_PRESET = "Freestyler (5\" 6S)";
+#define MAVIC_NAME "DJI Mavic 3" /* the drone camera mode flies */
+#define MAVIC_PRESET "dji-mavic3"
 
+static int g_pad_holds; /* a radio is connected, but the gamepad has the drone armed */
 static void sync_radio_flags_bridge(void) {
     LONG w = InterlockedExchange(&g_menu_wheel_delta, 0);
     if (w != 0) g_menu_wheel_seq = (int16_t)(g_menu_wheel_seq + (int16_t)(w / WHEEL_DELTA));
-    g_bridge.radio_only = (uint32_t)((g_radio_only != 0) | ((g_airmode != 0) << 1) | (((uint32_t)(uint16_t)g_menu_wheel_seq) << 16));
+    g_bridge.radio_only = (uint32_t)((g_radio_only != 0) | ((g_airmode != 0) << 1) | (g_pad_flies << 2) | (g_pad_holds << 3) | (g_swap_hold << 4) | (((uint32_t)(uint16_t)g_menu_wheel_seq) << 16));
 }
 
 static int opt_count(int i) {
@@ -1213,6 +1315,13 @@ static void cli(const char *commands) {
 }
 
 static void war_apply(void);
+enum { MODE_ANGLE, MODE_SWITCH, MODE_ACRO }; /* see cli_flight_mode */
+static void cli_flight_mode(int how);
+static int g_swap_after = -1;   /* MODE_... for when the hold after a swap in the air ends */
+static void camera_quad_picked(const char *name);
+static void camera_quad_remember(const char *name, const char *shown);
+static void camera_set_mode(int on);
+static char g_fpv_shown[128]; /* the FPV quad picked last, by its name in the menu */
 static void apply_option(int i, int changed);
 static int current_preset(char *out, size_t n);
 static void seed_new_quads(void);
@@ -1439,6 +1548,7 @@ static void refresh_live_rates(int force) {
         }
         g_bridge.bf_thr_mid = rd.thr_mid;
         g_bridge.bf_thr_expo = rd.thr_expo;
+        g_angle_limit = (float)rd.angle_limit;
     } else {
         g_bridge.rates_valid = 0;
     }
@@ -1461,6 +1571,10 @@ static void keep_quad_rates(void) {
 }
 
 static void rates_on_switch(void) {
+    if (on_wing()) {
+        g_pending &= ~(1u << O_RATES);
+        return;
+    }
     /* Don't write a delayed selection to the wrong quad. A click made on
      * the new preset before the poll caught up still belongs to it. */
     if (g_pending & (1u << O_RATES)) {
@@ -1498,6 +1612,42 @@ static void note_preset_switched(const char *preset_file) {
     refresh_live_rates(1);
 }
 
+/* Puts quad `name` in place of the one there. In the air the assist has it at once: camera mode
+ * flies on with it, otherwise it holds its place until the pilot takes over. */
+static fpv_result quad_swap(const char *name) {
+    int armed = (g_bridge.flags & FPV_DRONE_ARMED) != 0 && !on_wing() && !g_parked && !g_rth_state;
+    int air = armed && !(g_bridge.flags & (FPV_DRONE_ON_GROUND | FPV_DRONE_TURTLE));
+    /* About where it hovers; the assist learns the rest. The Mavic and the Meteor75 need the most. */
+    float hover = !strcmp(name, MAVIC_PRESET) || !strcmp(name, MAVIC_NAME) ? 0.43f : strstr(name, "eteor75") ? 0.50f : 0.25f;
+    float wait[4] = {0.0f, 0.0f, air ? hover * 2.0f - 1.0f : -1.0f, 0.0f};
+    if (armed) fpv_input_set_assist(wait);
+    fpv_result r = fpv_drone_set_preset(g_drone, name);
+    if (r != FPV_OK) {
+        if (armed && !g_cam_driving) fpv_input_clear_assist();
+        return r;
+    }
+    if (armed) fpv_input_set_assist(wait);
+    note_preset_switched(NULL);
+    if (!armed) return r;
+    if (on_wing()) {
+        fpv_input_clear_assist();
+        return r;
+    }
+    cli_flight_mode(MODE_SWITCH); /* a quad fixed on Acro would not hear the assist's Angle */
+    fpv_input_set_assist(wait);
+    g_cam_driving = 0; /* start over with this quad */
+    g_bridge.throttle = hover; /* camera_drive starts from it */
+    if (!g_cam_mode && air) {
+        g_swap_hold = 1;
+        g_swap_s = g_swap_side = 0.0f;
+        g_swap_after = -1;
+        sync_radio_flags_bridge();
+    } else if (!g_cam_mode) {
+        fpv_input_clear_assist();
+    }
+    return r;
+}
+
 /* Applies option i to libfpv. `changed`: the player just changed it (rates and expo are written
  * into Betaflight only then; Betaflight keeps them itself). */
 
@@ -1506,14 +1656,24 @@ static void apply_option(int i, int changed) {
     char cmd[512];
     switch (i) {
     case O_PRESET:
-        if (changed) g_preset_picked = 1;
+        if (preset_name(v) && strcmp(preset_name(v), MAVIC_NAME)) {
+            snprintf(g_fpv_shown, sizeof g_fpv_shown, "%s", preset_name(v));
+        } else if (changed && preset_name(v) && !g_cam_mode && !g_opt[O_WAR_MODE]) {
+            /* The Mavic: camera mode brings it, once the drone is disarmed. */
+            char now[128] = "";
+            if (g_fpv_shown[0] && (g_preset_picked || !current_preset(now, sizeof now) || !strcmp(now, MAVIC_PRESET)))
+                snprintf(now, sizeof now, "%s", g_fpv_shown);
+            if (now[0] && !g_cam_prev[0]) camera_quad_remember(now, g_fpv_shown[0] ? g_fpv_shown : now);
+            camera_set_mode(1);
+            break;
+        }
+        if (changed) {
+            g_preset_picked = 1;
+            camera_quad_picked(preset_name(v));
+        }
         if (changed && g_drone && preset_name(v)) {
-            fpv_result r = fpv_drone_set_preset(g_drone, preset_name(v));
+            fpv_result r = quad_swap(preset_name(v));
             logf_("preset \"%s\": %s", preset_name(v), r == FPV_OK ? "ok" : fpv_last_error());
-            if (r == FPV_OK) {
-                note_preset_switched(NULL);
-                seed_craft_name();
-            }
         } else if (changed && preset_name(v)) {
             snprintf(g_bridge.active_preset, sizeof g_bridge.active_preset, "%s", preset_name(v));
         }
@@ -1573,6 +1733,7 @@ static void apply_option(int i, int changed) {
     }
 }
 
+static void host_bind_save(const wchar_t *name, const HostBind bind[2]);
 static void save_settings(void) {
     for (int i = 0; i < O_COUNT; i++) {
         if (i == O_NPC_REACTIONS && !g_reactions_changed) continue;
@@ -1593,12 +1754,45 @@ static void save_settings(void) {
     wchar_t model[16];
     _snwprintf(model, 16, L"%u", g_bridge.drone_model);
     WritePrivateProfileStringW(L"settings", L"drone_model", model, g_ini);
-    _snwprintf(model, 16, L"%d", g_rth_aux_kind);
-    WritePrivateProfileStringW(L"settings", L"rth_kind", model, g_ini);
-    _snwprintf(model, 16, L"%d", g_rth_aux_index);
-    WritePrivateProfileStringW(L"settings", L"rth_index", model, g_ini);
-    _snwprintf(model, 16, L"%u", g_rth_aux_flags);
-    WritePrivateProfileStringW(L"settings", L"rth_flags", model, g_ini);
+    host_bind_save(L"rth", g_rth_bind);
+    host_bind_save(L"record", g_rec_bind);
+}
+
+static void rth_sync_bridge(void);
+/* Return home's switch on whichever flies. A press held right now does not count. */
+static void rth_use_binding(void) {
+    const HostBind *b = &g_rth_bind[g_pad_flies];
+    g_rth_aux_kind = b->kind;
+    g_rth_aux_index = b->index;
+    g_rth_aux_flags = b->flags;
+    g_rth_btn_was = 1;
+    rth_sync_bridge();
+}
+
+/* <name>_kind, _index and _flags, and the gamepad's as pad_<name>_... */
+static void host_bind_save(const wchar_t *name, const HostBind bind[2]) {
+    for (int i = 0; i < 2; i++) {
+        const wchar_t *const keys[3] = {L"kind", L"index", L"flags"};
+        const int values[3] = {bind[i].kind, bind[i].index, (int)bind[i].flags};
+        for (int k = 0; k < 3; k++) {
+            wchar_t key[40], text[16];
+            _snwprintf(key, 40, L"%ls%ls_%ls", i ? L"pad_" : L"", name, keys[k]);
+            _snwprintf(text, 16, L"%d", values[k]);
+            WritePrivateProfileStringW(L"settings", key, text, g_ini);
+        }
+    }
+}
+static void host_bind_load(const wchar_t *name, HostBind bind[2]) {
+    for (int i = 0; i < 2; i++) {
+        wchar_t key[40];
+        const wchar_t *pad = i ? L"pad_" : L"";
+        _snwprintf(key, 40, L"%ls%ls_kind", pad, name);
+        bind[i].kind = (int)GetPrivateProfileIntW(L"settings", key, 0, g_ini);
+        _snwprintf(key, 40, L"%ls%ls_index", pad, name);
+        bind[i].index = (int)GetPrivateProfileIntW(L"settings", key, -1, g_ini);
+        _snwprintf(key, 40, L"%ls%ls_flags", pad, name);
+        bind[i].flags = (uint32_t)GetPrivateProfileIntW(L"settings", key, 0, g_ini);
+    }
 }
 
 /* Existing installations can have [mod] peds = false. Read this one simple
@@ -1642,12 +1836,14 @@ static void load_settings(void) {
     /* drone_model = 0: no drone drawn where it flies; 1: the game's prop */
     g_bridge.drone_model = GetPrivateProfileIntW(L"settings", L"drone_model", 1, g_ini);
     if (g_bridge.drone_model > 1) g_bridge.drone_model = 1;
-    g_rth_aux_kind = (int)GetPrivateProfileIntW(L"settings", L"rth_kind", 0, g_ini);
-    g_rth_aux_index = (int)GetPrivateProfileIntW(L"settings", L"rth_index", -1, g_ini);
-    g_rth_aux_flags = (uint32_t)GetPrivateProfileIntW(L"settings", L"rth_flags", 0, g_ini);
-    g_bridge.rth_aux_kind = g_rth_aux_kind;
-    g_bridge.rth_aux_index = g_rth_aux_index;
-    g_bridge.rth_aux_flags = g_rth_aux_flags;
+    host_bind_load(L"rth", g_rth_bind);
+    g_pad_flip = (int)GetPrivateProfileIntW(L"settings", L"pad_flip_button", -1, g_ini);
+    rth_use_binding();
+    camera_load();
+    record_load();
+    g_bridge.led_color = GetPrivateProfileIntW(L"settings", L"led_color", LED_BETAFLIGHT, g_ini);
+    if (g_bridge.led_color >= LED_CHOICES) g_bridge.led_color = LED_BETAFLIGHT;
+    g_bridge.race_takeover = GetPrivateProfileIntW(L"settings", L"race_takeover", 1, g_ini) != 0;
     wchar_t wide[128];
     char name[256];
     GetPrivateProfileStringW(L"settings", L"preset", L"", wide, 128, g_ini);
@@ -2204,9 +2400,11 @@ static void poll_menu_sticks(const fpv_frame *f) {
         memset(&in, 0, sizeof in);
         in.struct_size = sizeof in;
         if (fpv_input_get_status(&in) == FPV_OK) {
-            g_bridge.rc_source = (uint32_t)in.source;
+            /* The pilot's controller, not the idle channels a parked drone gets from here. */
+            char held[128];
+            g_bridge.rc_source = (uint32_t)fpv_input_get_pilot_device(held, sizeof held);
             g_bridge.rc_needs_setup = (uint32_t)(in.needs_setup != 0);
-            snprintf(g_bridge.rc_device, sizeof g_bridge.rc_device, "%s", in.device_name);
+            snprintf(g_bridge.rc_device, sizeof g_bridge.rc_device, "%s", held);
         }
 
         int scan = now >= next_scan_us;
@@ -2405,7 +2603,20 @@ static void rth_sync_bridge(void) {
 
 static void flip(void);
 
+/* A wing flies home with INAV's own guidance: our return home is a quad's. */
+static void wing_rth_toggle(const char *reason) {
+    static int before;
+    int now = fpv_wing_get_mode();
+    if (now != 3) before = now == 1 ? 1 : 0;
+    fpv_wing_set_mode(now == 3 ? before : 3);
+    logf_("wing return home %s (%s)", now == 3 ? "off" : "on", reason);
+}
+
 static void rth_set(int active, const char *reason) {
+    if (on_wing()) {
+        if (active) wing_rth_toggle(reason);
+        return;
+    }
     if (active && !g_rth_state) {
         if (!g_drone || g_parked) return;
         g_rth_disarm_hold = 0;
@@ -2490,7 +2701,9 @@ static void rth_poll_and_drive(const fpv_frame *f, float dt) {
     memset(&rr, 0, sizeof rr);
     rr.struct_size = sizeof rr;
     int got_rr = fpv_input_get_raw_radio(&rr);
-    if (got_rr && g_rth_aux_kind != 0 && g_rth_aux_index >= 0) {
+    if (pad_in_menu()) {
+        g_rth_btn_was = 1; /* the menu has the pad: only a new press after it counts */
+    } else if (got_rr && g_rth_aux_kind != 0 && g_rth_aux_index >= 0) {
         int pressed = 0;
         int inv = (g_rth_aux_flags & 1u) != 0;
         if (g_rth_aux_kind == 2 && g_rth_aux_index < rr.button_count) {
@@ -2500,10 +2713,8 @@ static void rth_poll_and_drive(const fpv_frame *f, float dt) {
             float v = rr.raw_axes[g_rth_aux_index];
             pressed = inv ? (v < -0.25f) : (v > 0.25f);
         }
-        if (pressed && !g_rth_btn_was) {
-            rth_set(!g_rth_state, "radio RTH switch");
-        }
-        g_rth_btn_was = pressed;
+        static double since;
+        if (bind_pressed(&rr, g_rth_aux_kind, g_rth_aux_index, pressed, &g_rth_btn_was, &since)) rth_set(!g_rth_state, "radio RTH switch");
     } else {
         g_rth_btn_was = 0;
     }
@@ -2737,6 +2948,158 @@ static void rth_poll_and_drive(const fpv_frame *f, float dt) {
 
 static void ui_paste_rates(void);
 
+static int g_cam_after = -1;    /* MODE_...: Angle or Acro picked before the own quad was back */
+
+/* What Betaflight makes of the pilot's Angle / Acro switch: always Angle, the switch decides, or
+ * always Acro (2075 is above any switch). */
+static void cli_flight_mode(int how) {
+    cli(how == MODE_ANGLE ? "aux 1 1 1 900 2100 0 0\nsave"
+        : how == MODE_ACRO ? "aux 1 1 1 2075 2100 0 0\nsave" : "aux 1 1 1 1700 2100 0 0\nsave");
+}
+
+static double g_mode_quiet_us; /* until then a change of the pilot's switch is our own doing */
+static int g_mode_flown;       /* 0 Angle, 1 Acro, 2 Camera */
+
+/* The pilot has the new quad, or something else took it. */
+static void swap_hold_end(const char *why) {
+    g_swap_hold = 0;
+    camera_release();
+    if (g_swap_after >= 0) cli_flight_mode(g_swap_after);
+    g_swap_after = -1;
+    sync_radio_flags_bridge();
+    logf_("swap in the air: the hold ends, %s", why);
+}
+
+static void set_flight_mode(int acro) {
+    camera_set_mode(0);
+    int own = fpv_input_get_pilot_mode();
+    int how = !acro ? MODE_ANGLE : own >= 0 && (own & 1) ? MODE_ACRO : MODE_SWITCH;
+    /* A mode button can simply be put where the menu wants it, so the next press goes on from there. */
+    if (fpv_input_set_pilot_mode(!acro)) how = MODE_SWITCH;
+    g_mode_quiet_us = qpc_us() + 100000.0;
+    if (g_swap_hold) g_swap_after = how; /* the hold flies on Angle: once the pilot has it */
+    else cli_flight_mode(how);
+    if (g_cam_prev[0]) g_cam_after = how; /* each quad keeps its own: again once it is back */
+    logf_("flight mode: %s (from menu)", acro ? "ACRO" : "ANGLE");
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * The game's own drone races. The race holds its drone where it starts, often metres up; libfpv's
+ * would drop from there before the pilot arms. An invisible 1 m square holds it until it lifts
+ * off, at the start and wherever a restart puts it.
+ * ------------------------------------------------------------------------------------------- */
+static uint32_t g_pad;
+static float g_pad_at[3];
+static int g_pad_used; /* the drone was on it since it was placed */
+
+static void pad_remove(void) {
+    if (g_pad) fpv_surface_object_delete(g_pad);
+    g_pad = 0;
+    g_bridge.race_pad = 0;
+}
+
+static void pad_place(const float at[3]) {
+    static const float corners[] = {-0.5f, -0.5f, 0, 0.5f, -0.5f, 0, 0.5f, 0.5f, 0, -0.5f, 0.5f, 0};
+    static const uint32_t triangles[] = {0, 1, 2, 0, 2, 3};
+    fpv_mesh mesh;
+    fpv_transform where;
+    pad_remove();
+    memcpy(g_pad_at, at, sizeof g_pad_at);
+    g_pad_used = 0;
+    memset(&mesh, 0, sizeof mesh);
+    memset(&where, 0, sizeof where);
+    mesh.positions = corners;
+    mesh.vertex_count = 4;
+    mesh.indices = triangles;
+    mesh.triangle_count = 2;
+    memcpy(where.position, at, sizeof where.position);
+    where.rotation[3] = 1.0f;
+    if (fpv_surface_object_create(&mesh, &where, &g_pad) != FPV_OK) {
+        g_pad = 0;
+        logf_("race: no launch pad: %s", fpv_last_error());
+    }
+    g_bridge.race_pad = g_pad != 0;
+}
+
+static void pad_tick(const fpv_frame *f) {
+    if (!g_pad) return;
+    if (!(g_bridge.race_in & 2)) {
+        pad_remove();
+        return;
+    }
+    if (fabsf(f->position[2] - g_pad_at[2]) < 0.3f &&
+        hypotf(f->position[0] - g_pad_at[0], f->position[1] - g_pad_at[1]) < 0.7f) {
+        g_pad_used = 1;
+        return;
+    }
+    if (!g_pad_used) return; /* a restart: the frame still shows where the drone was before */
+    pad_remove();
+    logf_("race: off the launch pad");
+}
+
+static void race_go_to(const float at[3], float heading) {
+    if (!g_drone || !(g_bridge.race_in & 2) || !finite3(at) || !isfinite(heading)) return;
+    float place[3] = {at[0], at[1], at[2]};
+    float turn[4] = {0.0f, 0.0f, sinf(heading * 0.5f), cosf(heading * 0.5f)};
+    pad_place(place);
+    place[2] += 0.02f;
+    fpv_drone_repair(g_drone);
+    InterlockedIncrement(&g_bridge.hazard_seq);
+    fpv_result r = fpv_drone_reset(g_drone, place, turn);
+    logf_("race: back to (%.1f, %.1f, %.1f): %s", place[0], place[1], place[2], r == FPV_OK ? "ok" : fpv_last_error());
+}
+
+/* Reads the race's state while the player sits in its drone; idle the rest of the time. */
+static DWORD WINAPI race_thread(void *unused) {
+    (void)unused;
+    static const char *const NAME[] = {"setup", "waits for the camera", "prepares", "countdown", "racing",
+                                       "reset", "finished", "results", "quit", "over"};
+    RaceScratch *scratch = NULL;
+    RaceSample now;
+    memset(&now, 0, sizeof now);
+    ULONGLONG next_search = 0;
+    int state = RACE_UNKNOWN, route = -1;
+    for (;;) {
+        if (!g_bridge.race_in || !g_bridge.race_image) {
+            if (scratch) {
+                free(scratch);
+                scratch = NULL;
+                memset(&now, 0, sizeof now);
+                next_search = 0;
+                state = route = -1;
+                g_bridge.race_state = g_bridge.race_route = -1;
+                g_bridge.race_time_ms = g_bridge.race_target_ms = 0;
+            }
+            Sleep(250);
+            continue;
+        }
+        if (!scratch && !(scratch = malloc(sizeof *scratch))) return 0;
+        RaceSample s;
+        ULONGLONG t = GetTickCount64();
+        int alive = now.object && race_sample(now.object, now.record, &s);
+        if (alive) now = s;
+        else if (now.object) next_search = t; /* it moved or ended: look again now */
+        if (t >= next_search) {
+            if (!race_search(g_bridge.race_image, alive ? now.object : 0, scratch, (const volatile LONG *)&g_bridge.race_in, &now))
+                memset(&now, 0, sizeof now);
+            next_search = GetTickCount64() + (now.object ? 5000 : 1000);
+        }
+        if (now.object) {
+            g_bridge.race_time_ms = now.time_ms;
+            g_bridge.race_target_ms = race_target_ms(now.van, now.route);
+            g_bridge.race_route = now.route;
+            MemoryBarrier();
+            g_bridge.race_state = now.state;
+            if (now.state != state || now.route != route)
+                logf_("race: %s, route %d, time %d ms, target %d ms", NAME[now.state], now.route, now.time_ms, g_bridge.race_target_ms);
+            state = now.state;
+            route = now.route;
+        }
+        Sleep(30);
+    }
+}
+
+
 static void handle_host_cmd(void) {
     LONG req = g_bridge.host_cmd_seq;
     if (req == g_bridge.host_cmd_done) return;
@@ -2773,11 +3136,6 @@ static void handle_host_cmd(void) {
             fpv_input_set_gimbal_options(inv, !ana);
             g_bridge.gimbal_analog = (uint32_t)(!ana);
         }
-    } else if (cmd == 7) {
-        float cur = fpv_camera_get_gimbal_step();
-        float next = cur < 1.5f ? 2.0f : cur < 3.5f ? 5.0f : cur < 7.5f ? 10.0f : 1.0f;
-        fpv_camera_set_gimbal_step(next);
-        g_bridge.gimbal_step_deg = fpv_camera_get_gimbal_step();
     } else if (cmd == 8) {
         fpv_camera_set_uptilt(-999.0f);
         g_opt[O_TILT] = 0;
@@ -2828,6 +3186,10 @@ static void handle_host_cmd(void) {
         int mode = (g_bridge.host_cmd_flags & 4u) != 0 ? 2 : ((g_bridge.host_cmd_flags & 2u) != 0 ? 1 : 0);
         fpv_result rr = fpv_input_bind_aux(g_bridge.host_cmd_a, g_bridge.host_cmd_b, g_bridge.host_cmd_c,
                                            g_bridge.host_cmd_f[0], g_bridge.host_cmd_f[1], inv, mode);
+        if (g_bridge.host_cmd_a == 1) { /* choosing the mode button leaves the mode alone */
+            fpv_input_set_pilot_mode(g_mode_flown != 1);
+            g_mode_quiet_us = qpc_us() + 300000.0;
+        }
         poll_menu_sticks(NULL);
         logf_("aux%d bind (kind %d idx %d mode %d): %s", g_bridge.host_cmd_a + 1, g_bridge.host_cmd_b,
               g_bridge.host_cmd_c, mode, rr == FPV_OK ? "ok" : fpv_last_error());
@@ -2863,10 +3225,8 @@ static void handle_host_cmd(void) {
     } else if (cmd == 19) {
         rth_set(!g_rth_state, "mod request");
     } else if (cmd == 20) {
-        g_rth_aux_kind = g_bridge.host_cmd_b;
-        g_rth_aux_index = g_bridge.host_cmd_c;
-        g_rth_aux_flags = g_bridge.host_cmd_flags;
-        rth_sync_bridge();
+        g_rth_bind[g_pad_flies] = (HostBind){g_bridge.host_cmd_b, g_bridge.host_cmd_c, g_bridge.host_cmd_flags};
+        rth_use_binding(); /* the press that chose it does not count */
         save_settings();
         logf_("rth binding: kind %d idx %d flags %u", g_rth_aux_kind, g_rth_aux_index, g_rth_aux_flags);
     } else if (cmd == 21) {
@@ -2888,11 +3248,128 @@ static void handle_host_cmd(void) {
         apply_airmode();
         save_settings();
     } else if (cmd == 23) {
-        int want_angle = g_bridge.host_cmd_a != 0;
-        cli(want_angle ? "aux 1 1 1 900 2100 0 0\nsave" : "aux 1 1 1 1700 2100 0 0\nsave");
-        logf_("flight mode: %s (from menu)", want_angle ? "ANGLE" : "ACRO");
+        set_flight_mode(g_bridge.host_cmd_a == 0);
+    } else if (cmd == 24 && on_wing()) { /* 0 Acro, 1 Manual, 2 Loiter, 3 Return home */
+        fpv_wing_set_mode(g_bridge.host_cmd_a);
+    } else if (cmd == 24) { /* 0 Angle, 1 Acro, 2 Camera */
+        if (g_bridge.host_cmd_a == 2) camera_set_mode(1);
+        else set_flight_mode(g_bridge.host_cmd_a == 1);
+    } else if (cmd == 25) {
+        camera_set_speed(g_bridge.host_cmd_a);
+    } else if (cmd == 26) {
+        if (g_cam_mode) {
+            camera_step_tilt((float)g_bridge.host_cmd_a);
+            camera_save();
+        } else {
+            fpv_camera_set_uptilt(clampf(roundf(fpv_camera_get_uptilt()) + (float)g_bridge.host_cmd_a, -85.0f, 75.0f));
+            g_bridge.gimbal_live_deg = fpv_camera_get_uptilt();
+        }
+    } else if (cmd == 27) {
+        record_toggle("menu or key");
+    } else if (cmd == 28) {
+        record_bind(g_bridge.host_cmd_b, g_bridge.host_cmd_c, g_bridge.host_cmd_flags);
+    } else if (cmd == 29) { /* LED colour */
+        int choice = g_bridge.host_cmd_a;
+        if (choice >= 0 && choice < LED_CHOICES) {
+            wchar_t text[16];
+            g_bridge.led_color = (uint32_t)choice;
+            swprintf(text, 16, L"%d", choice);
+            WritePrivateProfileStringW(L"settings", L"led_color", text, g_ini);
+        }
+    } else if (cmd == 30) { /* a race: back to a place on the course */
+        race_go_to(g_bridge.host_cmd_f, g_bridge.host_cmd_f[3]);
+    } else if (cmd == 31) {
+        g_bridge.race_takeover = g_bridge.host_cmd_a != 0;
+        WritePrivateProfileStringW(L"settings", L"race_takeover", g_bridge.race_takeover ? L"1" : L"0", g_ini);
+    } else if (cmd == 32) { /* a recording setting: which, value */
+        record_set(g_bridge.host_cmd_a, g_bridge.host_cmd_b);
+    } else if (cmd == 33) { /* the recording folder: 0 choose, 1 open, 2 back to Videos */
+        record_folder_command(g_bridge.host_cmd_a);
+    } else if (cmd == 34) { /* the gamepad button that flips upright, or -1 */
+        wchar_t text[16];
+        g_pad_flip = g_bridge.host_cmd_a;
+        _snwprintf(text, 16, L"%d", g_pad_flip);
+        WritePrivateProfileStringW(L"settings", L"pad_flip_button", text, g_ini);
     }
     InterlockedExchange(&g_bridge.host_cmd_done, req);
+}
+
+/* Whether the pilot's mode control is a button (a tap or a hold toggles it), not a switch. */
+static int mode_is_button(void) {
+    fpv_raw_radio rr;
+    memset(&rr, 0, sizeof rr);
+    rr.struct_size = sizeof rr;
+    return fpv_input_get_raw_radio(&rr) && rr.aux_kind[1] != 0 && (rr.aux_flags[1] & 6u) != 0;
+}
+
+/* The pilot's own flight mode control, on the radio or the gamepad. A switch has two places: Angle
+ * and Acro, and moving it ends Camera mode. A button steps on from the mode that flies: Angle,
+ * Acro, Camera. Either takes over from a mode picked in the menu. */
+static void pilot_mode_watch(uint32_t flags) {
+    static int was = -1;
+    static double check_us;
+    int now = fpv_input_get_pilot_mode(), source = now < 0 ? 0 : now >> 1;
+    if (!g_drone || g_parked || g_rth_state || g_rth_disarm_hold || on_wing() ||
+        (source != FPV_INPUT_SOURCE_RADIO && source != FPV_INPUT_SOURCE_GAMEPAD)) {
+        was = -1;
+        check_us = 0.0;
+        return;
+    }
+    if (qpc_us() < g_mode_quiet_us) was = now;
+    if (was >= 0 && was != now && was >> 1 == source) {
+        static const char *const NAMES[3] = {"ANGLE", "ACRO", "CAMERA"};
+        int next = now & 1 ? 0 : 1;
+        if (mode_is_button()) {
+            next = (g_mode_flown + 1) % 3;
+            fpv_input_set_pilot_mode(next != 1); /* Camera flies on Angle */
+            now = fpv_input_get_pilot_mode();
+        }
+        logf_("flight mode: %s (from the %s)", NAMES[next], source == FPV_INPUT_SOURCE_RADIO ? "radio" : "gamepad");
+        if (g_cam_mode != (next == 2)) camera_set_mode(next == 2);
+        if (next != 2 && g_cam_prev[0]) g_cam_after = MODE_SWITCH; /* each quad keeps its own: again once it is back */
+        g_mode_flown = next;
+        check_us = qpc_us() + 300000.0;
+    }
+    was = now;
+    if (g_swap_hold) { /* held on Angle: what Betaflight makes of the switch shows afterwards */
+        if (check_us > 0.0) check_us = qpc_us() + 300000.0;
+        return;
+    }
+    if (check_us == 0.0) g_mode_flown = g_cam_mode ? 2 : (flags & FPV_DRONE_MODE_ANGLE) ? 0 : 1;
+    if (check_us > 0.0 && qpc_us() >= check_us) {
+        check_us = 0.0;
+        /* Betaflight did not follow: a pick in the menu had fixed the mode. */
+        if (((flags & FPV_DRONE_MODE_ANGLE) != 0) != (now & 1)) cli_flight_mode(MODE_SWITCH);
+    }
+}
+
+static int pad_in_menu(void) { return g_pad_flies && (g_menu_mouse_open || (g_bridge.overlay_open & 1)); }
+
+/* Every pass: which of the two flies, and what of the gamepad reaches the drone. */
+static void pad_watch(void) {
+    fpv_input_source held = fpv_input_get_pilot_device(NULL, 0); /* also while the drone is parked */
+    if (held == FPV_INPUT_SOURCE_RADIO || held == FPV_INPUT_SOURCE_GAMEPAD) {
+        int pad = held == FPV_INPUT_SOURCE_GAMEPAD;
+        if (pad != g_pad_flies) {
+            g_pad_flies = pad;
+            rth_use_binding();
+            record_use_binding();
+            sync_radio_flags_bridge();
+        }
+    }
+    if (fpv_input_get_pad_holds() != g_pad_holds) {
+        g_pad_holds = !g_pad_holds;
+        sync_radio_flags_bridge();
+    }
+    uint32_t reserved = 0;
+    if (g_rth_bind[1].kind == 2 && g_rth_bind[1].index >= 0) reserved |= 1u << (g_rth_bind[1].index & 31);
+    if (g_rec_bind[1].kind == 2 && g_rec_bind[1].index >= 0) reserved |= 1u << (g_rec_bind[1].index & 31);
+    if (g_pad_flip >= 0) reserved |= 1u << (g_pad_flip & 31);
+    if (g_pad_flies) /* one that is also held for something else has to reach it */
+        for (int k = 0; k < 6; k++)
+            if (g_bridge.aux_kind[k] == 2 && (g_bridge.aux_flags[k] & 4u)) reserved &= ~(1u << (g_bridge.aux_index[k] & 31));
+    int own = !g_drone || g_parked || g_rth_disarm_hold; /* the pad is the character's, or must arm anew */
+    fpv_input_set_pad_muted(own ? 2 : g_menu_mouse_open || (g_bridge.overlay_open & 1) || fpv_is_paused(), reserved);
 }
 
 /* Logs which device flies whenever it changes (libfpv logs each device it finds, with its guid). */
@@ -2902,12 +3379,16 @@ static void log_input(void) {
     memset(&in, 0, sizeof in);
     in.struct_size = sizeof in;
     if (fpv_input_get_status(&in) != FPV_OK) return;
+    static char last_held[128];
+    char held[128];
+    fpv_input_get_pilot_device(held, sizeof held);
     if (in.source == last.source && in.device_count == last.device_count && in.needs_setup == last.needs_setup &&
-        strcmp(in.device_name, last.device_name) == 0)
+        strcmp(in.device_name, last.device_name) == 0 && strcmp(held, last_held) == 0)
         return;
     last = in;
-    logf_("input: source %d (0 none, 1 radio, 2 gamepad, 3 keyboard), device \"%s\", %d device(s), needs setup %d", (int)in.source,
-          in.device_name, in.device_count, in.needs_setup);
+    snprintf(last_held, sizeof last_held, "%s", held);
+    logf_("input: source %d (0 none, 1 radio, 2 gamepad, 3 keyboard, 4 host), device \"%s\", the pilot's \"%s\", %d device(s), needs setup %d",
+          (int)in.source, in.device_name, held, in.device_count, in.needs_setup);
 }
 
 /* Logs the switches as Betaflight gets them, and its modes, when either changes: switch positions
@@ -3053,13 +3534,31 @@ static void project_props(const fpv_frame *f, const fpv_camera *c, ProjectedProp
     out->prop_radius = f->prop_radius;
     out->prop_blades = f->prop_blade_count >= 2 && f->prop_blade_count <= 6 ? f->prop_blade_count : 3;
     out->prop_ducted = f->prop_ducted;
+    /* Bridge v16. Bit 31 marks a wing, bit 30 selects the GT, bit 29 turns off the fin LEDs.
+     * Use the sampled frame for both live flight and historical replays. */
+    if (f->flags & FPV_DRONE_CHUPITO) {
+        memset(out->prop_hubs + 4, 0, 12 * sizeof(float));
+        /* One pusher leaves the next two floats free for the left and right
+         * servo positions in both the live and recorded bridge packets. */
+        if (f->struct_size >= offsetof(fpv_frame, elevons) + sizeof f->elevons)
+            memcpy(out->prop_hubs + 4, f->elevons, sizeof f->elevons);
+        broken |= 0x80000000u;
+        if (f->flags & FPV_DRONE_MOJITO_GT) broken |= 0x40000000u;
+        if (f->flags & FPV_DRONE_WING_LEDS_OFF) broken |= 0x20000000u;
+    }
+    /* Spare high bits for the two compressed-X models. Keeping the
+     * selection on the frame also handles replay over another live craft. */
+    if (!(f->flags & FPV_DRONE_CHUPITO) && (f->flags & FPV_DRONE_ERA)) {
+        broken |= 1u << 27;
+        if (f->flags & FPV_DRONE_ERA_NANO) broken |= 1u << 26;
+    }
     out->prop_broken = broken;
 }
 
 static void publish_props(const fpv_frame *f, const fpv_camera *c) {
     /* FPV reflections need the frame dimensions even with the overlay props disabled.
      * The Rust overlay still honors O_PROPS independently. */
-    int on = (g_opt[O_PROPS] == 0 || g_bridge.drone_model) && f->struct_size >= offsetof(fpv_frame, prop_ducted) + sizeof f->prop_ducted &&
+    int on = ((f->flags & FPV_DRONE_CHUPITO) || g_opt[O_PROPS] == 0 || g_bridge.drone_model) && f->struct_size >= offsetof(fpv_frame, prop_ducted) + sizeof f->prop_ducted &&
              f->prop_radius > 0.0f && finite3(c->forward);
     if (!on && g_bridge.prop_count == 0) return;
     InterlockedIncrement(&g_bridge.props_seq);
@@ -3069,7 +3568,7 @@ static void publish_props(const fpv_frame *f, const fpv_camera *c) {
         project_props(f, c, &props);
         memcpy((unsigned char *)&g_bridge + offsetof(FpvBridge, prop_tan), &props, sizeof props);
     }
-    g_bridge.prop_count = on ? 4 : 0;
+    g_bridge.prop_count = on ? ((f->flags & FPV_DRONE_CHUPITO) ? 1 : 4) : 0;
     MemoryBarrier();
     InterlockedIncrement(&g_bridge.props_seq);
 }
@@ -3282,11 +3781,12 @@ static void moving_self_check(void) {
 }
 
 /* -------------------------------------------------------------------------------------------
- * Custom presets: war drone (war_mode) and DJI Avata 2 (native ducted 3" airframe) written into
- * <libfpv data>\presets\quad before libfpv starts whenever missing or differing.
+ * Custom presets: war drone (war_mode), DJI Avata 2 (native ducted 3" airframe) and DJI Mavic 3
+ * (camera mode, with its own motor, propeller and battery) written into <libfpv data>\presets before libfpv starts whenever missing or differing.
  * ------------------------------------------------------------------------------------------- */
 #define WAR_PRESET "leonidafpv-war-7"
 #define AVATA2_PRESET "dji-avata2"
+#define AVATA2_NAME "DJI Avata 2"
 /* libfpv's nomade-7.json (v1.5.4) with: frame mass 0.27 -> 0.505 kg (all-up 0.94 -> 1.175 kg, +25%),
  * invInertia / 1.25 (inertia up with the mass), its own name. */
 static const char WAR_PRESET_JSON[] =
@@ -3331,7 +3831,7 @@ static const char WAR_PRESET_JSON[] =
 static const char AVATA2_PRESET_JSON[] =
     "{\n"
     "    \"version\": 1,\n"
-    "    \"name\": \"DJI Avata 2\",\n"
+    "    \"name\": \"" AVATA2_NAME "\",\n"
     "    \"fileName\": \"" AVATA2_PRESET "\",\n"
     "    \"buildIn\": false,\n"
     "    \"description\": \"DJI Avata 2: 3\\\" ducted digital cinewhoop with native Avata 2 airframe, "
@@ -3376,15 +3876,162 @@ static const char AVATA2_PRESET_JSON[] =
     "    }\n"
     "}\n";
 
+/* The camera drone. Weight, size and battery are DJI's; its motors and props are estimates that carry
+ * it like the real one. Motor places are the 3D model's (tools/quad/bake_mavic3.py). */
+static const char MAVIC_PRESET_JSON[] =
+    "{\n"
+    "    \"version\": 1,\n"
+    "    \"name\": \"DJI Mavic 3\",\n"
+    "    \"fileName\": \"dji-mavic3\",\n"
+    "    \"buildIn\": false,\n"
+    "    \"description\": \"DJI Mavic 3 Cine, the drone Camera mode flies: 899 g, 380 mm across, 9.4 inch folding props and a 5000 mAh pack.\",\n"
+    "    \"frameDragArea\": {\n"
+    "        \"x\": 0.012,\n"
+    "        \"y\": 0.022,\n"
+    "        \"z\": 0.012\n"
+    "    },\n"
+    "    \"frameDragConstant\": 1.2,\n"
+    "    \"rotorDragFactor\": 0.6,\n"
+    "    \"electronicsPower\": 12.0,\n"
+    "    \"mass\": 0.4075,\n"
+    "    \"invInertia\": {\n"
+    "        \"x\": 170.0,\n"
+    "        \"y\": 105.0,\n"
+    "        \"z\": 190.0\n"
+    "    },\n"
+    "    \"gyroBaseNoiseAmp\": 0.003,\n"
+    "    \"gyrobaseNoiseFreq\": 120.0,\n"
+    "    \"frameHarmonic1Amp\": 0.004,\n"
+    "    \"frameHarmonic1Freq\": 100.0,\n"
+    "    \"frameHarmonic2Amp\": 0.001,\n"
+    "    \"frameHarmonic2Freq\": 200.0,\n"
+    "    \"minPropWashSpeed\": 1.0,\n"
+    "    \"maxPropWashSpeed\": 14.0,\n"
+    "    \"propWashAngleOfAttack\": 0.1,\n"
+    "    \"propWashFactor\": 0.8,\n"
+    "    \"maxGroundEffectDist\": 0.5,\n"
+    "    \"motor1Pos\": {\n"
+    "        \"x\": 0.12827,\n"
+    "        \"y\": 0.0,\n"
+    "        \"z\": -0.12131\n"
+    "    },\n"
+    "    \"motor2Pos\": {\n"
+    "        \"x\": 0.16157,\n"
+    "        \"y\": 0.0,\n"
+    "        \"z\": 0.12101\n"
+    "    },\n"
+    "    \"motor3Pos\": {\n"
+    "        \"x\": -0.12827,\n"
+    "        \"y\": 0.0,\n"
+    "        \"z\": -0.12131\n"
+    "    },\n"
+    "    \"motor4Pos\": {\n"
+    "        \"x\": -0.16157,\n"
+    "        \"y\": 0.0,\n"
+    "        \"z\": 0.12101\n"
+    "    },\n"
+    "    \"motorVariance\": {\n"
+    "        \"x\": 1.0,\n"
+    "        \"y\": 1.0,\n"
+    "        \"z\": 1.0,\n"
+    "        \"w\": 1.0\n"
+    "    },\n"
+    "    \"motor\": \"DJI Mavic 3 motor\",\n"
+    "    \"propeller\": \"DJI Mavic 3 9.4x5.3x2\",\n"
+    "    \"battery\": \"DJI Mavic 3 battery\",\n"
+    "    \"vtx\": \"HD 1080p VTX\",\n"
+    "    \"soundMaxRpm\": 16000.0,\n"
+    "    \"camera\": {\n"
+    "        \"model\": \"HD 1080p camera\",\n"
+    "        \"uptiltDeg\": 0.0,\n"
+    "        \"offset\": {\n"
+    "            \"x\": 0.0,\n"
+    "            \"y\": -0.008,\n"
+    "            \"z\": 0.12\n"
+    "        }\n"
+    "    },\n"
+    "    \"collision\": {\n"
+    "        \"bodyRadius\": 0.055,\n"
+    "        \"motorRadius\": 0.02,\n"
+    "        \"canopy\": {\n"
+    "            \"offset\": {\n"
+    "                \"x\": 0.0,\n"
+    "                \"y\": -0.005,\n"
+    "                \"z\": 0.112\n"
+    "            },\n"
+    "            \"radius\": 0.037\n"
+    "        }\n"
+    "    }\n"
+    "}\n";
+static const char MAVIC_MOTOR_JSON[] =
+    "{\n"
+    "    \"version\": 1,\n"
+    "    \"name\": \"DJI Mavic 3 motor\",\n"
+    "    \"fileName\": \"dji-mavic3\",\n"
+    "    \"buildIn\": false,\n"
+    "    \"description\": \"Estimated for the Mavic 3: turns 9.4 inch props slowly.\",\n"
+    "    \"motorKV\": 800.0,\n"
+    "    \"motorR\": 0.085,\n"
+    "    \"motorI0\": 0.4,\n"
+    "    \"motorRth\": 7.0,\n"
+    "    \"motorCth\": 22.0,\n"
+    "    \"motorMaxT\": 128.0,\n"
+    "    \"motorImbalance\": {\n"
+    "        \"x\": 4.0,\n"
+    "        \"y\": 3.0,\n"
+    "        \"z\": 2.0\n"
+    "    },\n"
+    "    \"mass\": 0.03\n"
+    "}\n";
+static const char MAVIC_PROP_JSON[] =
+    "{\n"
+    "    \"version\": 1,\n"
+    "    \"name\": \"DJI Mavic 3 9.4x5.3x2\",\n"
+    "    \"fileName\": \"dji-mavic3\",\n"
+    "    \"buildIn\": false,\n"
+    "    \"description\": \"Estimated for the Mavic 3's folding two-blade propeller.\",\n"
+    "    \"diameterInch\": 9.4,\n"
+    "    \"bladeCount\": 2,\n"
+    "    \"pitchInch\": 5.3,\n"
+    "    \"propMaxRpm\": 11000.0,\n"
+    "    \"propAudioPitch\": 0.6,\n"
+    "    \"propAFactor\": 6e-08,\n"
+    "    \"propTorqueFactor\": 0.0145,\n"
+    "    \"propInertia\": 3.5e-05,\n"
+    "    \"propThrustFactor\": {\n"
+    "        \"x\": 0.0,\n"
+    "        \"y\": 0.0,\n"
+    "        \"z\": 9.0\n"
+    "    },\n"
+    "    \"propHarmonic1Amp\": 0.015,\n"
+    "    \"propHarmonic2Amp\": 0.03,\n"
+    "    \"mass\": 0.009,\n"
+    "    \"durability\": 9.0\n"
+    "}\n";
+static const char MAVIC_BATTERY_JSON[] =
+    "{\n"
+    "    \"version\": 1,\n"
+    "    \"name\": \"DJI Mavic 3 battery\",\n"
+    "    \"fileName\": \"dji-mavic3\",\n"
+    "    \"buildIn\": false,\n"
+    "    \"description\": \"The Mavic 3's 4S 5000 mAh, 77 Wh pack.\",\n"
+    "    \"maxVoltageSag\": 1.6,\n"
+    "    \"batCellCount\": 4,\n"
+    "    \"batCapacityCharged\": 5000.0,\n"
+    "    \"batCapacity\": 5000.0,\n"
+    "    \"mass\": 0.3355\n"
+    "}\n";
+
 /* Before libfpv starts (it reads its preset folder then): writes a built-in custom preset
- * into <libfpv data>\presets\quad when it is missing or differs. */
-static void write_custom_preset(const char *file_name, const char *json, size_t json_len) {
+ * into <libfpv data>\presets\<kind> when it is missing or differs. */
+static void write_custom_preset(const wchar_t *kind, const char *file_name, const char *json, size_t json_len) {
     wchar_t dir[MAX_PATH * 2], wname[128], path[MAX_PATH * 2];
     MultiByteToWideChar(CP_UTF8, 0, g_bridge.data_dir, -1, dir, MAX_PATH * 2);
     CreateDirectoryW(dir, NULL);
     wcscat(dir, L"\\presets");
     CreateDirectoryW(dir, NULL);
-    wcscat(dir, L"\\quad");
+    wcscat(dir, L"\\");
+    wcscat(dir, kind);
     CreateDirectoryW(dir, NULL);
     MultiByteToWideChar(CP_UTF8, 0, file_name, -1, wname, 128);
     _snwprintf(path, MAX_PATH * 2, L"%ls\\%ls.json", dir, wname);
@@ -3401,15 +4048,19 @@ static void write_custom_preset(const char *file_name, const char *json, size_t 
     if (f) {
         fwrite(json, 1, json_len, f);
         fclose(f);
-        logf_("preset: wrote %s.json", file_name);
+        logf_("preset: wrote %ls\\%s.json", kind, file_name);
     } else {
         logf_("preset: could not write %s.json", file_name);
     }
 }
 
 static void write_custom_presets(void) {
-    write_custom_preset(WAR_PRESET, WAR_PRESET_JSON, sizeof WAR_PRESET_JSON - 1);
-    write_custom_preset(AVATA2_PRESET, AVATA2_PRESET_JSON, sizeof AVATA2_PRESET_JSON - 1);
+    write_custom_preset(L"quad", WAR_PRESET, WAR_PRESET_JSON, sizeof WAR_PRESET_JSON - 1);
+    write_custom_preset(L"quad", AVATA2_PRESET, AVATA2_PRESET_JSON, sizeof AVATA2_PRESET_JSON - 1);
+    write_custom_preset(L"motor", MAVIC_PRESET, MAVIC_MOTOR_JSON, sizeof MAVIC_MOTOR_JSON - 1);
+    write_custom_preset(L"propeller", MAVIC_PRESET, MAVIC_PROP_JSON, sizeof MAVIC_PROP_JSON - 1);
+    write_custom_preset(L"battery", MAVIC_PRESET, MAVIC_BATTERY_JSON, sizeof MAVIC_BATTERY_JSON - 1);
+    write_custom_preset(L"quad", MAVIC_PRESET, MAVIC_PRESET_JSON, sizeof MAVIC_PRESET_JSON - 1);
 }
 
 /* The quad libfpv flies now: "preset" (its file name) in libfpv's settings.json. */
@@ -3425,13 +4076,26 @@ static void war_previous(char *out, size_t n) {
     if (!out[0] || strcmp(out, WAR_PRESET) == 0) snprintf(out, n, "freestyler-5");
 }
 
-/* The preset a new drone is created with: the war drone in war mode, the player's quad from before
- * once war mode is off, else NULL (libfpv's last choice). Keeps the player's quad when war mode
- * takes over. */
+static void sync_wing_controls(void) {
+    if (on_wing()) {
+        /* The explicit aircraft choice wins over the quad-only override. */
+        g_pending &= ~((1u << O_WAR_MODE) | (1u << O_PHYSICS) | (1u << O_RATES));
+        if (g_opt[O_WAR_MODE]) {
+            g_opt[O_WAR_MODE] = 0;
+            WritePrivateProfileStringW(L"settings", L"war_mode", L"0", g_ini);
+            publish_menu();
+        }
+        logf_("%s: INAV fixed-wing, arm at idle then 30%% throttle to launch", g_active_preset);
+    }
+    ui_publish_actions();
+}
+
+/* Prefer the selected wing. For a quad, preserve the previous war-mode override and restore behaviour. */
 static const char *war_spawn_preset(void) {
     static char name[128];
     char now[128] = "";
     int known = current_preset(now, sizeof now);
+    if (known && is_wing_preset(now)) return NULL;
     if (g_opt[O_WAR_MODE]) {
         if (known && strcmp(now, WAR_PRESET) != 0) {
             wchar_t wide[128];
@@ -3447,15 +4111,126 @@ static const char *war_spawn_preset(void) {
     return NULL;
 }
 
+/* ---------------------------------------------------------------------------------------------
+ * Camera mode flies one drone, the DJI Mavic 3, and gives the pilot's own quad back afterwards.
+ * Picking the Mavic turns camera mode on, so it is never the quad to give back.
+ * Another quad reboots Betaflight. libfpv arms a flying one again on the spot, and quad_swap holds
+ * it there until the pilot has it. Picking another quad ends camera mode. War mode's drone goes
+ * before this one.
+ * ------------------------------------------------------------------------------------------- */
+static int g_cam_placed;        /* the Mavic is in place: another quad now is the pilot's pick */
+static int g_cam_refused;       /* libfpv refused the swap: not again until the mode changes */
+
+
+static void camera_quad_remember(const char *name, const char *shown) {
+    wchar_t wide[128];
+    snprintf(g_cam_prev, sizeof g_cam_prev, "%s", name);
+    snprintf(g_cam_prev_shown, sizeof g_cam_prev_shown, "%s", shown);
+    MultiByteToWideChar(CP_UTF8, 0, g_cam_prev, -1, wide, 128);
+    WritePrivateProfileStringW(L"settings", L"camera_previous_preset", wide, g_ini);
+    MultiByteToWideChar(CP_UTF8, 0, g_cam_prev_shown, -1, wide, 128);
+    WritePrivateProfileStringW(L"settings", L"camera_previous_name", wide, g_ini);
+}
+
+static void camera_quad_show(const char *shown) {
+    if (g_pending & (1u << O_PRESET)) return; /* the pilot is stepping through the list */
+    for (int i = 0; i < opt_count(O_PRESET); i++) {
+        const char *name = preset_name(i);
+        if (!name || strcmp(name, shown) || g_opt[O_PRESET] == i) continue;
+        g_opt[O_PRESET] = i;
+        publish_menu();
+        return;
+    }
+}
+
+/* The quad camera mode wants flown, or the pilot's own one still to be put back; NULL: neither. */
+static const char *camera_quad(void) {
+    if (!g_cam_mode) return g_cam_prev[0] ? g_cam_prev : NULL;
+    if (!g_cam_prev[0]) {
+        char now[128] = "";
+        const char *shown = preset_name(g_opt[O_PRESET]);
+        if (g_preset_picked && shown) snprintf(now, sizeof now, "%s", shown);
+        else if (!current_preset(now, sizeof now) || !now[0]) snprintf(now, sizeof now, "%s", shown ? shown : DEFAULT_PRESET);
+        else if (strcmp(now, WAR_PRESET) == 0) war_previous(now, sizeof now);
+        if (!strcmp(now, MAVIC_PRESET) || !strcmp(now, MAVIC_NAME)) { /* picked in libfpv's window */
+            shown = g_fpv_shown[0] ? g_fpv_shown : DEFAULT_PRESET;
+            snprintf(now, sizeof now, "%s", shown);
+        }
+        camera_quad_remember(now, shown ? shown : now);
+    }
+    return MAVIC_PRESET;
+}
+
+/* The quad camera_quad asked for is the one flown now. */
+static void camera_quad_done(void) {
+    if (g_cam_mode) {
+        g_cam_placed = 1;
+        g_cam_after = -1;
+        camera_quad_show(MAVIC_NAME);
+        return;
+    }
+    if (!g_cam_prev[0]) return;
+    camera_quad_show(g_cam_prev_shown);
+    camera_quad_remember("", "");
+    g_cam_placed = 0;
+    if (g_swap_hold && g_cam_after >= 0) g_swap_after = g_cam_after;
+    else if (g_cam_after >= 0) cli_flight_mode(g_cam_after);
+    g_cam_after = -1;
+}
+
+/* The pilot picked quad `name` himself (NULL: in libfpv's window). */
+static void camera_quad_picked(const char *name) {
+    if (g_cam_mode && name && strcmp(name, MAVIC_NAME) == 0) return;
+    if (!g_cam_mode && !g_cam_prev[0]) return;
+    camera_quad_remember("", "");
+    g_cam_placed = 0;
+    g_cam_after = -1;
+    if (g_cam_mode) {
+        logf_("camera mode: another quad was picked, so it ends");
+        camera_set_mode(0);
+    }
+}
+
+/* When the mode changes and about ten times a second. */
+static void camera_quad_keep(void) {
+    static int mode = -1;
+    if (mode != g_cam_mode) mode = g_cam_mode, g_cam_refused = 0;
+    if (g_opt[O_WAR_MODE] || (!g_cam_mode && !g_cam_prev[0]) || g_cam_refused) return;
+    if (g_bridge.track.mode == REPLAY_GOGGLES || g_bridge.track.mode == REPLAY_FREE) return;
+    const char *want = camera_quad();
+    if (!g_drone) { /* the next take-off brings it */
+        camera_quad_show(g_cam_mode ? MAVIC_NAME : g_cam_prev_shown);
+        return;
+    }
+    char now[128];
+    if (!current_preset(now, sizeof now)) return;
+    int right = strcmp(now, want) == 0;
+    if (g_cam_mode && g_cam_placed) {
+        if (!right) camera_quad_picked(NULL);
+        return;
+    }
+    if (!right) {
+        fpv_result r = quad_swap(want);
+        logf_("camera mode %s: the drone is now \"%s\": %s", g_cam_mode ? "on" : "off", want, r == FPV_OK ? "ok" : fpv_last_error());
+        if (r != FPV_OK) {
+            g_cam_refused = 1;
+            return;
+        }
+    }
+    camera_quad_done();
+}
+
 /* War mode turned on or off, or the player picked another quad in libfpv's window while it is
  * on: the drone flying now becomes the right one. Without a drone, the next one is (spawn). */
 static void war_apply(void) {
-    const char *want = war_spawn_preset();
+    const char *want = war_spawn_preset(), *cam = g_opt[O_WAR_MODE] ? NULL : camera_quad();
+    if (cam) want = cam;
     if (!want || !g_drone) return;
-    fpv_result r = fpv_drone_set_preset(g_drone, want);
+    fpv_result r = quad_swap(want);
     logf_("war mode %s: the drone is now \"%s\": %s", g_opt[O_WAR_MODE] ? "on" : "off", want,
           r == FPV_OK ? "ok" : fpv_last_error());
     if (r == FPV_OK) note_preset_switched(want);
+    if (r == FPV_OK && cam) camera_quad_done();
 }
 
 static void sync_preset_rates(void) {
@@ -3464,7 +4239,9 @@ static void sync_preset_rates(void) {
     if (g_active_preset_known && strcmp(now, g_active_preset) == 0) return;
     int had_prev = g_active_preset_known;
     snprintf(g_active_preset, sizeof g_active_preset, "%s", now);
+    snprintf(g_bridge.active_preset, sizeof g_bridge.active_preset, "%s", now);
     g_active_preset_known = 1;
+    sync_wing_controls();
     if (had_prev) rates_on_switch();
 }
 
@@ -3546,6 +4323,7 @@ static int init_libfpv(void) {
     g_bridge.battery_drain = (uint32_t)(g_battery_drain != 0);
     g_bridge.wind_enabled = (uint32_t)(g_wind_enabled != 0);
     if (!g_bridge.presets_uptilt) g_bridge.presets_uptilt = 25.0f;
+    sync_wing_controls();
     refresh_configurator();
     /* libfpv's websocket now sends each reply whole (patches/betaflightext-0001), so the
      * Configurator connects straight to the address libfpv's window shows; the recording relay
@@ -3587,14 +4365,21 @@ static void spawn(void) {
     memcpy(desc.pilot_position, g_bridge.spawn, sizeof desc.pilot_position);
     memcpy(g_bridge.rotation, desc.rotation, sizeof g_bridge.rotation);
     desc.preset = LIBFPV_MENU ? (g_preset_picked && !g_opt[O_WAR_MODE] ? preset_name(g_opt[O_PRESET]) : war_spawn_preset()) : preset_name(g_opt[O_PRESET]); /* NULL: libfpv's last choice */
+    const char *cam = g_opt[O_WAR_MODE] ? NULL : camera_quad();
+    if (cam) desc.preset = cam;
     g_preset_picked = 0;
+    pad_remove();
+    if (g_bridge.race_in & 2) { /* before the drone: it must never fall */
+        float under[3] = {g_bridge.spawn[0], g_bridge.spawn[1], g_bridge.spawn[2] - 0.02f};
+        pad_place(under);
+    }
     /* FPVHOST_FAIL_SPAWN=1: every take-off fails, to test the mod's way back from it. */
     const char *fail = getenv("FPVHOST_FAIL_SPAWN");
     int forced = fail && atoi(fail) > 0;
     fpv_result r = forced ? FPV_ERROR_INVALID_ARGUMENT : fpv_drone_create(&desc, &g_drone);
     if (r != FPV_OK && !forced) {
         logf_("preset \"%s\" refused (%s); using the last or default preset", desc.preset, fpv_last_error());
-        desc.preset = NULL;
+        desc.preset = cam = NULL;
         r = fpv_drone_create(&desc, &g_drone);
     }
     if (r != FPV_OK) {
@@ -3612,6 +4397,10 @@ static void spawn(void) {
     if (LIBFPV_MENU) seed_new_quads();
     seed_craft_name();
     apply_airmode();
+    if (cam) {
+        note_preset_switched(NULL); /* the mod draws the quad this names */
+        camera_quad_done();
+    }
     g_armed_seconds = 0.0f;
     g_bridge.armed_seconds = 0.0f;
     if (!LIBFPV_MENU) fpv_set_view(g_opt[O_HEAR] ? FPV_VIEW_PILOT : FPV_VIEW_FPV);
@@ -3638,6 +4427,9 @@ static void park(void) {
     retire_track();
     if (!g_drone || g_parked) return;
     rth_set(0, "parked");
+    record_stop("parked");
+    camera_release();
+    if (g_cam_mode) camera_save();
     g_rth_disarm_hold = 0;
     g_parked = 1;
     logf_("drone parked at (%.2f, %.2f, %.2f): idle sticks, silent", g_bridge.position[0], g_bridge.position[1],
@@ -3666,11 +4458,16 @@ static void resume(void) {
 
 static void despawn(void) {
     retire_track();
+    pad_remove();
+    g_bridge.led_count = 0;
     g_parked = 0;
     g_rth_state = 0;
     g_rth_disarm_hold = 0;
     g_bridge.rth_state = 0;
     fpv_input_clear_channels();
+    record_stop("flight ended");
+    camera_release();
+    if (g_cam_mode) camera_save();
     if (g_drone) {
         fpv_drone_delete(g_drone);
         g_drone = NULL;
@@ -3736,10 +4533,17 @@ static DWORD WINAPI host_thread(void *arg) {
 
     /* B on an Xbox pad, Circle on a PlayStation one: flip upright, like F3. (libfpv's own
      * gamepad layout is patched to leave that button free; X / Square switches flight mode.) */
-    enum { CONTROL_FLIP = 1 };
-    fpv_control_desc controls[1] = {{sizeof(fpv_control_desc), CONTROL_FLIP, "leonidafpv.flip_upright", "Flip upright",
-                                     FPV_CONTROL_INSTANT, 0, FPV_GAMEPAD_EAST}};
-    if (fpv_controls_set(controls, 1) != FPV_OK) logf_("game controls: %s", fpv_last_error());
+    enum { CONTROL_FLIP = 1, CONTROL_TILT_UP, CONTROL_TILT_DOWN, CONTROL_RECORD, CONTROLS = 4 };
+    fpv_control_desc controls[CONTROLS] = {
+        {sizeof(fpv_control_desc), CONTROL_FLIP, "leonidafpv.flip_upright", "Flip upright",
+         FPV_CONTROL_INSTANT, 0, FPV_GAMEPAD_EAST},
+        {sizeof(fpv_control_desc), CONTROL_TILT_UP, "leonidafpv.tilt_up", "Camera mode: tilt up",
+         FPV_CONTROL_HOLD, 0, FPV_GAMEPAD_DPAD_UP},
+        {sizeof(fpv_control_desc), CONTROL_TILT_DOWN, "leonidafpv.tilt_down", "Camera mode: tilt down",
+         FPV_CONTROL_HOLD, 0, FPV_GAMEPAD_DPAD_DOWN},
+        {sizeof(fpv_control_desc), CONTROL_RECORD, "leonidafpv.record", "Record video",
+         FPV_CONTROL_INSTANT, 0, FPV_GAMEPAD_BACK}};
+    if (fpv_controls_set(controls, CONTROLS) != FPV_OK) logf_("game controls: %s", fpv_last_error());
 
     HANDLE timer = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
     if (!timer) timeBeginPeriod(1);
@@ -3765,6 +4569,15 @@ static DWORD WINAPI host_thread(void *arg) {
         uint32_t flips = 0;
         fpv_control_poll(CONTROL_FLIP, &flips);
         if (flips && g_drone && !g_parked) flip();
+        /* The menu uses the same pad buttons to move around. */
+        int menu_open = g_menu_mouse_open || (g_bridge.overlay_open & 1);
+        uint32_t takes = 0;
+        fpv_control_poll(CONTROL_RECORD, &takes);
+        if (takes && g_drone && !g_parked && !menu_open) record_toggle("gamepad");
+        pad_watch();
+        pilot_mode_watch(frame.flags);
+        g_cam_pad_tilt = menu_open ? 0 : fpv_control_poll(CONTROL_TILT_UP, NULL) - fpv_control_poll(CONTROL_TILT_DOWN, NULL);
+        record_poll();
         LONG opt = g_bridge.opt_request;
         if (opt != g_bridge.opt_done) {
             MemoryBarrier();
@@ -3783,6 +4596,7 @@ static DWORD WINAPI host_thread(void *arg) {
                 seed_new_quads();
                 sync_preset_rates();
             }
+            camera_quad_keep();
             log_input();
             if (idle_ticks % 500 == 0) war_keep();
         }
@@ -3791,6 +4605,7 @@ static DWORD WINAPI host_thread(void *arg) {
         QueryPerformanceCounter(&now);
         float dt = (float)(now.QuadPart - last.QuadPart) / (float)freq.QuadPart;
         last = now;
+        record_hold(g_drone && g_bridge.game_alive == 0); /* the pause menu only, not a stutter */
         /* The game's pause menu (or a loading screen) pauses the drone; it flies on after. */
         if (g_drone) {
             uint32_t alive = g_bridge.game_alive;
@@ -3835,8 +4650,9 @@ static DWORD WINAPI host_thread(void *arg) {
             }
             frame.struct_size = sizeof frame;
             if (!g_parked) rth_poll_and_drive(&frame, dt);
+            camera_drive(&frame, dt);
 #ifdef LEONIDA_PERSONAL_MACROS
-            if (!g_parked && !g_rth_state && !watching) personal_macros_poll_and_drive(&frame, dt);
+            if (!g_parked && !g_rth_state && !g_cam_mode && !watching) personal_macros_poll_and_drive(&frame, dt);
 #endif
             /* The first tick after a spawn can come back before the simulation has a pose. */
             int have_frame = fpv_drone_tick(g_drone, dt, &frame) == FPV_OK;
@@ -3871,6 +4687,8 @@ static DWORD WINAPI host_thread(void *arg) {
                 /* Only the displayed lens moves. The rigid prop projection, OSD,
                  * radio, collision and vehicle probes keep the live pose. */
                 fpv_camera display = on_frame;
+                camera_level(&display, &frame, dt);
+                if (g_cam_mode) cam_tilt = g_cam_tilt;
                 adjust_display_lens(&display, &frame, tick_us);
                 clear_camera(display.position);
                 write_camera(&display);
@@ -3888,8 +4706,8 @@ static DWORD WINAPI host_thread(void *arg) {
                 g_bridge.camera_tilt_deg = cam_tilt;
                 g_bridge.gimbal_live_deg = cam_tilt;
                 g_bridge.camera_fov_y = frame.camera.fov_y_degrees;
-                memcpy(g_bridge.cam_forward, frame.camera.forward, sizeof g_bridge.cam_forward);
-                memcpy(g_bridge.cam_right, frame.camera.right, sizeof g_bridge.cam_right);
+                memcpy(g_bridge.cam_forward, display.forward, sizeof g_bridge.cam_forward);
+                memcpy(g_bridge.cam_right, display.right, sizeof g_bridge.cam_right);
                 if ((frame.flags & FPV_DRONE_ARMED) && !(frame.flags & FPV_DRONE_PAUSED)) {
                     g_armed_seconds += dt;
                 }
@@ -3910,7 +4728,10 @@ static DWORD WINAPI host_thread(void *arg) {
                 }
                 g_bridge.rc_quality = rc_q;
                 poll_menu_sticks(&frame);
-                g_bridge.presets_uptilt = cam_tilt;
+                float own[4];
+                /* The stick display shows the pilot's hands, not what camera mode makes of them. */
+                if (g_cam_driving && fpv_input_get_pilot_sticks(own)) memcpy(g_bridge.rc_axes, own, sizeof own);
+                if (!g_cam_mode) g_bridge.presets_uptilt = cam_tilt;
                 memcpy(g_bridge.arming_disable, frame.arming_disable_text, sizeof g_bridge.arming_disable);
                 g_bridge.arming_disable[sizeof g_bridge.arming_disable - 1] = 0;
                 if (g_bridge.pilot_valid && ticks % 25 == 0) {
@@ -3924,10 +4745,20 @@ static DWORD WINAPI host_thread(void *arg) {
                 memcpy(g_bridge.rotation, frame.rotation, sizeof g_bridge.rotation);
                 memcpy(g_bridge.angular_velocity, frame.angular_velocity, sizeof g_bridge.angular_velocity);
                 g_bridge.cell_voltage = frame.battery.cell_voltage;
-                g_bridge.throttle = 0.25f * (frame.motors[0].command + frame.motors[1].command +
+                pad_tick(&frame);
+                LedLights leds;
+                led_lights(&frame, (int)g_bridge.led_color, &leds);
+                memcpy(g_bridge.led_at, leds.at, sizeof leds.at);
+                memcpy(g_bridge.led_rgb, leds.rgb, sizeof leds.rgb);
+                g_bridge.led_count = leds.count;
+                g_bridge.wing_mode = on_wing() ? (uint32_t)fpv_wing_get_mode() + 1u : 0u;
+                g_bridge.throttle = (frame.flags & FPV_DRONE_CHUPITO) ? frame.motors[0].command :
+                                    0.25f * (frame.motors[0].command + frame.motors[1].command +
                                              frame.motors[2].command + frame.motors[3].command);
                 for (uint32_t i = 0; i < frame.impact_count && i < FPV_MAX_IMPACTS; i++) {
-                    if (frame.impacts[i].speed > 2.5f) g_impact_count++;
+                    int tap = tap_kind(frame.rotation, &frame.impacts[i]);
+                    if (tap) g_bridge.tap = ((g_bridge.tap >> 2) + 1) << 2 | (uint32_t)tap;
+                    else if (frame.impacts[i].speed > 3.0f) g_impact_count++; /* a brush in a tight gap is no crash */
                     if (frame.impacts[i].speed > 3.0f)
                         logf_("impact %.1f m/s object %u surface %.1f m/s", frame.impacts[i].speed, frame.impacts[i].object_id,
                               surface_speed(frame.impacts[i].object_id));
@@ -3997,6 +4828,7 @@ __declspec(dllexport) FpvBridge *fpvhost_start(const wchar_t *folder) {
         }
     }
     g_bridge.version = BRIDGE_VERSION;
+    g_bridge.race_state = g_bridge.race_route = -1;
     g_bridge.state = STATE_STARTING;
     set_message("starting");
     g_bridge.magic = BRIDGE_MAGIC;
@@ -4011,5 +4843,10 @@ __declspec(dllexport) FpvBridge *fpvhost_start(const wchar_t *folder) {
     SetThreadPriority(t, THREAD_PRIORITY_ABOVE_NORMAL);
     CloseHandle(t);
     if (LIBFPV_MENU) start_ui();
+    HANDLE race = CreateThread(NULL, 0, race_thread, NULL, 0, NULL);
+    if (race) {
+        SetThreadPriority(race, THREAD_PRIORITY_BELOW_NORMAL);
+        CloseHandle(race);
+    }
     return &g_bridge;
 }

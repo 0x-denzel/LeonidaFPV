@@ -42,3 +42,6 @@ fpvhost/personal_macros.h
 # Code-signing certificates: never commit
 *.pfx
 *.p12
+# private profiles the host tests leave where they run
+/camera-mode-test-*/
+/replay-test-*/

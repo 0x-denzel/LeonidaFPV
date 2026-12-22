@@ -1,5 +1,5 @@
 diff --git a/cmake/SimITLCore.cmake b/cmake/SimITLCore.cmake
-index 732b317..3b0c9bb 100644
+index 3152a444a0aae451e28df5922ca49ea134ceb4d9..3c9a9ef82d173b9750645553068d893fe4cb98e9 100644
 --- a/cmake/SimITLCore.cmake
 +++ b/cmake/SimITLCore.cmake
 @@ -40,8 +40,13 @@ function(libfpv_apply_patches source_dir patch_dir)
