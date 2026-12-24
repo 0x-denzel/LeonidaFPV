@@ -82,7 +82,7 @@ Under the hood it runs a real Betaflight flight controller through `libfpv` and 
 ## Requirements & Install
 
 - **Game:** Grand Theft Auto VI on PC (Windows)
-- **Runner:** [Vodka](https://github.com/skuza-oss/vodka) 0.7.0 or later (recommended), or a compatible Larp / CNF runner (Larp, Darner, Victory, CNF)
+- **Launcher:** Works with existing Vodka installs (0.7.0 or later), AmericasLauncher, and compatible Larp-based launchers (Larp, Darner, Victory, CNF). Requires game build 1.0.2.1.
 - **Controller:** A USB-HID FPV radio (ExpressLRS, EdgeTX, DJI RC 3), or an Xbox / PlayStation gamepad
 
 > [!TIP]
