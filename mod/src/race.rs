@@ -21,10 +21,10 @@ const CAMERA_WAIT_MS: u64 = 3000;
 /// The game moves its drone itself between runs: further than this is a new start.
 const MOVED_M: f32 = 5.0;
 
-const FREEZE: (u64, usize) = (0x294e_68ab_8261_0485, 0x03c0_8a00);
+pub(crate) const FREEZE: (u64, usize) = (0x294e_68ab_8261_0485, 0x03c0_8a00);
 const SET_COORDS: (u64, usize) = (0x53e2_5c7a_dc65_ccae, 0x03c1_36d0);
 const SET_ROTATION: (u64, usize) = (0x0121_bbe1_6337_ceb2, 0x03c1_4d00);
-const SET_VISIBLE: (u64, usize) = (0x37b2_7ed0_e86b_4b03, 0x03c1_4f80);
+pub(crate) const SET_VISIBLE: (u64, usize) = (0x37b2_7ed0_e86b_4b03, 0x03c1_4f80);
 
 /// The race's drone with the player in it.
 #[derive(Clone, Copy)]
@@ -51,10 +51,10 @@ fn supported(game: &Game<'_>) -> bool {
     [FREEZE, SET_COORDS, SET_ROTATION, SET_VISIBLE].into_iter().all(|c| checked(game, c))
 }
 
-fn flag(game: &Game<'_>, command: (u64, usize), entity: ScriptHandle, on: bool) {
+pub(crate) fn flag(game: &Game<'_>, command: (u64, usize), entity: ScriptHandle, on: bool) {
     let mut a = Args::new();
     a.handle(entity).bool(on);
-    // SAFETY: (Handle entity, bool), checked in `supported` before any take-over.
+    // SAFETY: (Handle entity, bool), checked by the caller (`supported`, or gear.rs) before.
     let _ = unsafe { game.call_by_hash(command.0, &a, 0) };
 }
 

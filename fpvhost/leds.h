@@ -1,5 +1,4 @@
-/* The drone's LEDs as lights for the game: Betaflight's own strip, or one colour of the pilot's
- * choice. Ported from Vice City FPV (bwcon, GPL-3.0; led_color.h and drone.cpp).
+/* The drone's LEDs as lights for the game, in one colour of the pilot's choice. Ported from Vice City FPV (bwcon, GPL-3.0; led_color.h and drone.cpp).
  * Included by fpvhost.c and by race-led-test.c. */
 #ifndef LEONIDA_LEDS_H
 #define LEONIDA_LEDS_H
@@ -9,9 +8,10 @@
 #include <stdint.h>
 #include <string.h>
 
-enum { LED_OFF = 0, LED_BETAFLIGHT = 1, LED_CHOICES = 9, LED_LIGHTS = 4 };
+enum { LED_OFF = 0, LED_PINK = 2, LED_CHOICES = 9, LED_LIGHTS = 4 };
 
-/* The number is what leonidafpv.ini keeps (led_color): new ones go at the end. */
+/* The number is what leonidafpv.ini keeps (led_color): new ones go at the end. 1 was the colours of
+ * Betaflight's own LED setup and is pink now (led_choice). */
 static const uint8_t LED_COLOR[LED_CHOICES][3] = {
     {0, 0, 0},    {255, 0, 127}, {255, 0, 127}, {0, 255, 255}, {0, 0, 255},
     {255, 127, 0}, {0, 255, 0},  {255, 0, 0},   {127, 0, 255},
@@ -22,6 +22,8 @@ typedef struct {
     float at[LED_LIGHTS][3];  /* from the drone's centre: right, forward, up (m) */
     uint32_t rgb[LED_LIGHTS]; /* 0xRRGGBB */
 } LedLights;
+
+static int led_choice(int saved) { return saved == 1 || saved < 0 || saved >= LED_CHOICES ? LED_PINK : saved; }
 
 /* One light for each quarter of the drone that has a lit LED, so a long strip costs the game no
  * more than a short one. A quad with no strip in Betaflight gets a light on each arm. */
@@ -49,7 +51,7 @@ static void led_lights(const fpv_frame *f, int choice, LedLights *out) {
         if (c[0] + c[1] + c[2] < 24) continue; /* off, or blinking and dark now */
         int q = (g[0] >= 8 ? 1 : 0) | (g[1] >= 8 ? 2 : 0);
         for (int k = 0; k < 3; k++) {
-            uint8_t v = choice == LED_BETAFLIGHT ? c[k] : (uint8_t)(paint[k] * bright / 255);
+            uint8_t v = (uint8_t)(paint[k] * bright / 255);
             if (v > rgb[q][k]) rgb[q][k] = v;
         }
         at[q][0] += g[0];

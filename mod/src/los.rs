@@ -62,6 +62,13 @@ pub enum View {
     Chase,
 }
 
+impl Tracking {
+    /// The camera, while this is the chase view.
+    pub fn chase_camera(&self) -> Option<Camera> {
+        (self.view == View::Chase).then_some(self.cam)
+    }
+}
+
 // Look past one side of the actual drone at the pane. Keep the horizon level so the
 // direct and reflected silhouettes can be compared even with high FPV camera tilt.
 fn inspection_pose(drone: Vec3, nose: Vec3, kind: Airframe) -> Option<(Vec3, Vec3)> {

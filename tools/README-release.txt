@@ -19,12 +19,15 @@ CAMERA MODE
   holds its place, and the picture stays level. "Camera speed" picks Cine, Normal or Sport.
   Your own drone comes back when you pick Angle or Acro, also in the air: it holds its place
   until your throttle is about where it hovers, and the OSD says whether to raise or lower it.
-  Tilt the camera with Page Up / Page Down, the D-pad or your gimbal dial.
+  Tilt the camera with Page Up / Page Down, the D-pad's right and left, the triggers or your
+  gimbal dial. Zoom with + / - or the D-pad's up and down, up to 10x. F12 > RADIO > CONTROL
+  moves both to other buttons. F12 > CAMERA > Grid adds lines to frame a shot by, also in FPV
+  flying. They stay out of your videos.
 
 VIDEO
   V (or Back on the gamepad) starts and stops an MP4 with the game's sound. Videos go to
   Videos\LeonidaFPV. F12 > FLY > Recording settings has the OSD in the video, resolution,
-  frame rate, bitrate and folder.
+  frame rate, quality and folder.
 
 CHASE CAMERA
   Ctrl+F1 follows behind the drone. Press it again for the drone's camera.
@@ -85,8 +88,8 @@ You should end up with:
 Then start the game with Larp or Vodka as usual.
 
 CONTROLS (Both F-Keys and top-row 1-5 work simultaneously by default)
-  F2 or 1  tap: start flying; while flying, park the drone: it disarms and comes to rest
-           (tap again to fly on from there; F3 or 3 flips it upright if it lies upside down)
+  F2 or 1  tap: start flying; while flying, back to your character: the drone hovers
+           where it is (a wing comes down; on the ground it disarms). Tap again to fly on (F3 or 3 flips it upright if it lies upside down)
            hold: a fresh drone on solid ground in front of your character. If the ground hasn't
            loaded yet, wait a moment and try again.
   F12 or 2 open or close the LeonidaFPV mod menu (pick Numbers-only for Darner or bind custom
@@ -158,13 +161,20 @@ DRONE RACES
   races" in the FLY tab of the mod menu. Wings can't fly races.
 
 LED LIGHTS
-  The drone's LEDs light the world around it. "LED lights" in the FLY tab picks the colors set
-  up in Betaflight, one color, or Off.
+  The drone's LEDs light the world around it. "LED lights" in the FLY tab picks one of
+  seven colors, or Off.
 
 WINGS
   TBS Chupito and TBS Mojito GT fly on INAV. Arm at idle, then raise the throttle past 30% to
   launch. Flight mode offers Acro, Manual, Loiter and Home. R circles the launch point; it
   doesn't land and can't see buildings.
+
+WATER
+  Every drone splashes when it goes into the water. The DJI Mavic 3, DJI Avata 2 and both wings
+  sink and come back in the air a moment later. "Water damage" in the FLY tab turns that off.
+
+UPDATES
+  F12 > ABOUT > Check for updates says when a newer version is out and opens its download page.
 
 WIND
   Wind simulation starts off on new installs and upgrades from v0.11.0 or

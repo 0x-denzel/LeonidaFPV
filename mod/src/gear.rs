@@ -1,8 +1,9 @@
 //! Pilot gear: while the FPV view is on (pilot_gear On), the
 //! character wears a native visor and holds a Boxer. Keep the clothing path for legacy mode.
 //! A cap or glasses would stick through the visor, and nothing tells which items those are. The
-//! game knows: putting its own headset on drops what is in the way, so that is worn for a moment
-//! and taken off again. What is left is the outfit for the flight; the whole one comes back after.
+//! game knows: putting its own headset on drops what is in the way. The game also remembers it as the
+//! character's eyewear for good, so a hidden stand-in wears it, never the player. What it leaves is
+//! the outfit for the flight; the whole one comes back after.
 //! One serialized reconciler: at most one outfit apply is outstanding, and each next step is
 //! decided from what the ped wears and the last completed apply. Home thread only.
 
@@ -11,7 +12,9 @@ use core::cell::UnsafeCell;
 
 use zrox::appearance::{Item, Outfit};
 use zrox::commands::Args;
-use zrox::{Game, ScriptHandle};
+use zrox::{Game, ScriptHandle, Vec3};
+
+use crate::race::{flag, FREEZE, SET_VISIBLE};
 
 /// (hash, handler RVA the static reading found): bone index by bone hash.
 const BONE_INDEX: (u64, usize) = (0x3893_edb1_4535_7016, 0x03c0_9b00);
@@ -21,6 +24,10 @@ pub const PH_R_HAND: u32 = 0x81d2_d8be;
 const WORN_VARIANT: u32 = 1_155_669_136;
 /// gogglestech catalogue preset id: a black VR-style headset; the game drops the cap for it.
 const GOGGLES: u32 = 0xbea2_cbb6;
+/// Real glasses for when the game has the headset saved as the character's eyewear: the aviators
+/// each of them is seen in most (shadesaviators_fr1_001 and _mr1_009).
+const LUCIA_GLASSES: u32 = 0x7c0f_552b;
+const JASON_GLASSES: u32 = 0x7714_ce5e;
 /// Restore (and put-on) submissions per want phase before giving up.
 const TRIES: u8 = 3;
 
@@ -30,6 +37,8 @@ pub enum Op {
     /// The outfit without what the headset replaces.
     Bare,
     Restore,
+    /// Real glasses in place of the headset, on foot.
+    Glasses,
 }
 
 /// The outfit captured before the goggles went on: the only record of the cap.
@@ -43,15 +52,22 @@ struct Worn {
 struct Bare {
     /// (an outfit, what the headset left of it), so it is worn only once for each outfit.
     learned: Option<(Vec<Item>, Vec<Item>)>,
-    /// The headset has been on and was taken off again.
-    stripped: bool,
-    seen: Vec<Item>,
-    same: u8,
     since: u64,
     /// The next look at whether something came back on.
     look: u64,
     done: bool,
 }
+
+/// A hidden copy of the character, high above them, that tries the headset on.
+struct Stand {
+    ped: ScriptHandle,
+    addr: usize,
+    seen: Vec<Item>,
+    same: u8,
+}
+const STAND_UP: f32 = 25.0;
+/// The headset drops a cap and glasses. A copy missing more than this did not dress properly.
+const MOST_DROPPED: usize = 6;
 /// Updates an outfit must stay the same before it counts.
 const STEADY: u8 = 3;
 /// The goggles don't wait longer than this for the outfit.
@@ -59,7 +75,13 @@ const BARE_MS: u64 = 6_000;
 
 struct State {
     worn: Option<Worn>,
+    /// The player had the headset on: the restore dresses them without it even if nothing came off.
+    owed: bool,
+    /// On foot: the next look at what the player wears, and what it was at the last.
+    look: u64,
+    feet: Vec<Item>,
     bare: Bare,
+    stand: Option<Stand>,
     was_native: bool,
     /// Counts the applies: one that was given up on must not report on the next.
     serial: u32,
@@ -82,7 +104,11 @@ struct Slot(UnsafeCell<State>);
 unsafe impl Sync for Slot {}
 static STATE: Slot = Slot(UnsafeCell::new(State {
     worn: None,
-    bare: Bare { learned: None, stripped: false, seen: Vec::new(), same: 0, since: 0, look: 0, done: false },
+    owed: false,
+    look: 0,
+    feet: Vec::new(),
+    bare: Bare { learned: None, since: 0, look: 0, done: false },
+    stand: None,
     was_native: false,
     serial: 0,
     busy: None,
@@ -111,6 +137,12 @@ fn wearing(game: &Game<'_>, ped: &zrox::Ped<'_>) -> Option<Vec<Item>> {
     let v = o.items(game);
     o.release(game);
     Some(sorted(v))
+}
+
+/// `items` without the headset, which is never the character's own.
+fn own(mut items: Vec<Item>) -> Vec<Item> {
+    items.retain(|i| i.hash != GOGGLES);
+    items
 }
 
 fn checksum(items: &[Item]) -> u64 {
@@ -149,6 +181,9 @@ fn submit(game: &Game<'_>, s: &mut State, ped: &zrox::Ped<'_>, op: Op, items: &[
     zrox::log!("leonidafpv: gear: {op:?} submitted: {r:?}");
     if r.is_ok() {
         s.busy = Some(op);
+        if op == Op::PutOn {
+            s.owed = true;
+        }
     }
 }
 
@@ -156,6 +191,57 @@ fn submit(game: &Game<'_>, s: &mut State, ped: &zrox::Ped<'_>, op: Op, items: &[
 fn forget(s: &mut State) {
     s.serial = s.serial.wrapping_add(1);
     s.busy = None;
+}
+
+fn drop_stand(game: &Game<'_>, s: &mut State) {
+    if let Some(st) = s.stand.take() {
+        if let Some(p) = game.ped_from_handle(st.ped).filter(|p| p.address() == st.addr) {
+            let r = p.entity().delete();
+            zrox::log!("leonidafpv: gear: stand-in removed: {r:?}");
+        }
+    }
+}
+
+/// The stand-in appears and is dressed in `captured` with the headset.
+fn raise_stand(game: &Game<'_>, me: &zrox::Player<'_>, captured: &[Item]) -> zrox::Result<Stand> {
+    if ![FREEZE, SET_VISIBLE].into_iter().all(|c| checked(game, c)) {
+        return Err(zrox::Error::Refused("hiding is not verified in this game version"));
+    }
+    let ped = game.spawn_ped(me.model()?, me.position()? + Vec3::UP * STAND_UP, 0.0)?;
+    let dressed = ped.handle().and_then(|h| {
+        flag(game, SET_VISIBLE, h, false);
+        flag(game, FREEZE, h, true);
+
+        let o = Outfit::new(game)?;
+        let r = captured
+            .iter()
+            .try_for_each(|&i| o.add(game, i))
+            .and_then(|_| o.add(game, Item { hash: GOGGLES, variant: WORN_VARIANT }))
+            .and_then(|_| o.apply(game, &ped, |_, _| Ok(())));
+        o.release(game);
+        r.map(|_| Stand { ped: h, addr: ped.address(), seen: Vec::new(), same: 0 })
+    });
+    if dressed.is_err() {
+        let _ = ped.entity().delete();
+    }
+    dressed
+}
+
+/// What of `captured` the stand-in kept, once it stands still in the headset.
+fn stand_kept(game: &Game<'_>, st: &mut Stand, captured: &[Item]) -> Option<Vec<Item>> {
+    let ped = game.ped_from_handle(st.ped).filter(|p| p.address() == st.addr)?;
+    let wears = wearing(game, &ped)?;
+    if st.seen != wears {
+        st.seen = wears;
+        st.same = 0;
+        return None;
+    }
+    st.same = st.same.saturating_add(1);
+    if st.same < STEADY || ped.is_wearing(GOGGLES) != Ok(true) {
+        return None;
+    }
+    let kept: Vec<Item> = captured.iter().copied().filter(|i| st.seen.iter().any(|w| w.hash == i.hash)).collect();
+    (captured.len() - kept.len() <= MOST_DROPPED).then_some(kept)
 }
 
 /// The cap and glasses come off `me`, one step a tick, until `s.bare.done`.
@@ -183,24 +269,23 @@ fn bare_tick(game: &Game<'_>, s: &mut State, me: &zrox::Player<'_>) {
     let Some(wears) = wearing(game, me) else { return };
     if s.worn.is_none() {
         let Ok(ped) = me.handle() else { return };
-        zrox::log!("leonidafpv: gear: captured the outfit: {} items, sum {:#x}", wears.len(), checksum(&wears));
-        s.worn = Some(Worn { ped, addr: me.address(), captured: wears.clone() });
+        let captured = own(wears.clone());
+        zrox::log!("leonidafpv: gear: captured the outfit: {} items, sum {:#x}", captured.len(), checksum(&captured));
+        if captured.len() != wears.len() {
+            zrox::log!("leonidafpv: gear: the headset was still on; taking it off: {:?}", me.take_off(GOGGLES));
+            s.owed = true;
+        }
+        s.worn = Some(Worn { ped, addr: me.address(), captured });
         s.last = None;
         s.tries = 0;
-        s.bare = Bare { learned: s.bare.learned.take(), stripped: false, seen: Vec::new(), same: 0, since: now, look: 0, done: false };
+        s.bare = Bare { learned: s.bare.learned.take(), since: now, look: 0, done: false };
     }
     if now.saturating_sub(s.bare.since) > BARE_MS {
         zrox::log!("leonidafpv: gear: the outfit did not settle in time; the goggles go on over it");
         forget(s);
-        let _ = me.take_off(GOGGLES);
+        drop_stand(game, s);
         s.bare.done = true;
         return;
-    }
-    if s.bare.seen == wears {
-        s.bare.same = s.bare.same.saturating_add(1);
-    } else {
-        s.bare.seen = wears.clone();
-        s.bare.same = 0;
     }
     let captured = s.worn.as_ref().map(|w| w.captured.clone()).unwrap_or_default();
     if let Some((_, bare)) = s.bare.learned.as_ref().filter(|(of, _)| *of == captured) {
@@ -221,28 +306,59 @@ fn bare_tick(game: &Game<'_>, s: &mut State, me: &zrox::Player<'_>) {
         }
         return;
     }
-    let headset = me.is_wearing(GOGGLES) == Ok(true);
-    if headset && s.bare.same >= STEADY {
-        forget(s);
-        s.bare.stripped = true;
-        s.bare.same = 0;
-        zrox::log!("leonidafpv: gear: headset on, {} items; taking it off: {:?}", wears.len(), me.take_off(GOGGLES));
-    } else if !headset && s.bare.stripped && s.bare.same >= STEADY {
-        s.bare.learned = Some((captured, wears));
-        s.tries = 0;
-    } else if !headset && !s.bare.stripped && s.busy.is_none() {
-        if s.tries < TRIES {
-            s.tries += 1;
-            let mut v = captured;
-            v.push(Item { hash: GOGGLES, variant: WORN_VARIANT });
-            submit(game, s, me, Op::PutOn, &v);
-        } else {
-            zrox::log!("leonidafpv: gear: this character can't wear the headset; the goggles go on over the outfit");
-            for i in wears.iter() {
-                zrox::log!("leonidafpv: gear: wears {:#x} variant {}", i.hash, i.variant);
+    if let Some(st) = s.stand.as_mut() {
+        if let Some(kept) = stand_kept(game, st, &captured) {
+            for i in captured.iter().filter(|i| !kept.contains(i)) {
+                zrox::log!("leonidafpv: gear: in the way of the goggles: {:#x} variant {}", i.hash, i.variant);
             }
-            s.bare.done = true;
+            drop_stand(game, s);
+            s.bare.learned = Some((captured, kept));
+            s.tries = 0;
         }
+    } else if s.tries < TRIES {
+        s.tries += 1;
+        match raise_stand(game, me, &captured) {
+            Ok(st) => s.stand = Some(st),
+            Err(e) => zrox::log!("leonidafpv: gear: no stand-in: {e}"),
+        }
+    } else {
+        zrox::log!("leonidafpv: gear: the goggles go on over the outfit");
+        s.bare.done = true;
+    }
+}
+
+/// On foot: the headset is not the character's, but up to 1.2.0 a flight made the game remember it as
+/// their eyewear, in the save too, so it comes on when they ask for glasses. They get real ones: worn
+/// the same way the headset was, those are what the game remembers from then on.
+fn feet_tick(game: &Game<'_>, s: &mut State, me: &zrox::Player<'_>) {
+    if me.is_wearing(GOGGLES) == Ok(true) {
+        let now = wearing(game, me).map(own);
+        zrox::log!("leonidafpv: gear: the game put the headset on; taking it off: {:?}", me.take_off(GOGGLES));
+        let (Some(mut now), Some(lucia)) = (now, crate::boxer::is_lucia(me)) else { return };
+        // The headset drops a cap: it comes back with the glasses.
+        if now.iter().all(|i| s.feet.contains(i)) && s.feet.len() - now.len() <= MOST_DROPPED {
+            now.clone_from(&s.feet);
+        }
+        now.push(Item { hash: if lucia { LUCIA_GLASSES } else { JASON_GLASSES }, variant: WORN_VARIANT });
+        if s.busy.is_none() {
+            submit(game, s, me, Op::Glasses, &now);
+        }
+        return;
+    }
+    let at = game.now_ms();
+    if at < s.look {
+        return;
+    }
+    s.look = at + 500;
+    let Some(now) = wearing(game, me) else { return };
+    if now != s.feet {
+        // A handful of changes is a cap or glasses, more is another outfit.
+        let new: Vec<&Item> = now.iter().filter(|i| !s.feet.contains(i)).collect();
+        if !s.feet.is_empty() && new.len() <= 3 {
+            let gone = s.feet.iter().filter(|i| !now.contains(i)).map(|i| i.hash).collect::<Vec<_>>();
+            zrox::log!("leonidafpv: gear: on foot: on {:x?}, off {gone:x?}", new.iter().map(|i| i.hash).collect::<Vec<_>>());
+        }
+        s.feet = now;
     }
 }
 
@@ -264,14 +380,15 @@ pub fn tick(game: &Game<'_>, want: bool, paused: bool, tracking: bool) {
         // Back in the air before the outfit was whole again: go on from the one kept.
         s.last = None;
         s.bare.done = false;
-        s.bare.stripped = false;
-        s.bare.same = 0;
         s.bare.since = game.now_ms();
     }
     // Another character's outfit is given back first.
     let ours = native && (s.worn.is_none() || dressed);
     if ours && !paused && !game.cutscene_active() {
         bare_tick(game, s, &me);
+    }
+    if !ours {
+        drop_stand(game, s);
     }
     let ready = ours && s.bare.done;
     let wait = paused || s.busy.is_some();
@@ -286,12 +403,18 @@ pub fn tick(game: &Game<'_>, want: bool, paused: bool, tracking: bool) {
         s.tries = 0;
         s.gave_up = false;
     }
+    if s.worn.is_none() && !want {
+        if !paused && !game.cutscene_active() {
+            feet_tick(game, s, &me);
+        }
+        return;
+    }
     if s.busy.is_some() {
         return;
     }
     if want {
         if s.worn.is_none() {
-            let (Some(captured), Ok(h)) = (wearing(game, &me), me.handle()) else { return };
+            let (Some(captured), Ok(h)) = (wearing(game, &me).map(own), me.handle()) else { return };
             zrox::log!("leonidafpv: gear: captured the outfit: {} items, sum {:#x}", captured.len(), checksum(&captured));
             s.worn = Some(Worn { ped: h, addr: me.address(), captured });
         }
@@ -327,7 +450,7 @@ pub fn tick(game: &Game<'_>, want: bool, paused: bool, tracking: bool) {
         s.worn = None;
         return;
     };
-    if s.last.is_none() && wearing(game, &ped).as_ref() == Some(&w.captured) {
+    if s.last.is_none() && !s.owed && wearing(game, &ped).as_ref() == Some(&w.captured) {
         s.worn = None; // nothing had to come off
     } else if s.last == Some((Op::Restore, true)) {
         let now = wearing(game, &ped);
@@ -337,6 +460,7 @@ pub fn tick(game: &Game<'_>, want: bool, paused: bool, tracking: bool) {
             now.as_ref().map_or(0, |v| v.len())
         );
         s.worn = None;
+        s.owed = false;
     } else if s.tries < TRIES {
         s.tries += 1;
         let items = w.captured.clone();
@@ -366,6 +490,7 @@ pub fn bone_index(game: &Game<'_>, entity: ScriptHandle, bone: u32) -> Option<i3
 
 /// Remove our prop and stop only our animation before unloading.
 pub fn unload(game: &Game<'_>) {
+    drop_stand(game, state());
     state().radio.unload(game);
     state().visor.unload(game);
 }

@@ -17,7 +17,7 @@ mod bridge {
         pub cam_forward: [f32; 3], pub cam_right: [f32; 3], pub armed_seconds: f32,
         pub rc_quality: i32, pub arming_disable: String, pub signal_strength: f32,
         pub video_noise: f32, pub speed_kmh: f32, pub position: [f32; 3], pub velocity: [f32; 3],
-        pub rotation: [f32; 4], pub camera_mode: Option<u32>, pub rec_seconds: Option<u32>,
+        pub rotation: [f32; 4], pub camera_mode: Option<u32>, pub rec_seconds: Option<u32>, pub zoom: Option<f32>,
     }
     pub const FLAG_ARMED: u32 = 1 << 0;
     pub const FLAG_FAILSAFE: u32 = 1 << 1;
@@ -60,6 +60,7 @@ fn base_telem() -> DjiTelemetry {
         rotation: [0.0, 0.0, 0.0, 1.0],
         camera_mode: None,
         rec_seconds: Some(84),
+        zoom: None,
     }
 }
 
@@ -92,7 +93,8 @@ fn avata2_fields_home_and_ground_distance() {
     assert_eq!(tag, "dji");
     assert_eq!(alerts, "");
     let f: Vec<&str> = payload.split('\t').collect();
-    assert_eq!(f.len(), 22);
+    assert_eq!(f.len(), 23);
+    assert_eq!(f[22], "", "no zoom outside camera mode");
     assert_eq!(f[0], "avata2");
     assert_eq!(f[1], "N");
     assert_eq!(f[2], "3.2m");
@@ -400,6 +402,16 @@ fn camera_mode_letters_and_recording_time() {
 }
 
 #[test]
+fn zoom_reads_like_a_dji() {
+    for (zoom, text) in [(1.0, "1x"), (1.04, "1x"), (2.44, "2.4x"), (6.96, "7x"), (10.0, "10x")] {
+        assert_eq!(dji::zoom_text(Some(zoom)), text);
+        let mut t = base_telem();
+        t.zoom = Some(zoom);
+        assert_eq!(a1_text(base_a1_input(&t)).1.split('\t').nth(27), Some(text));
+    }
+}
+
+#[test]
 fn a1_freemotion_vs_fpv_and_player_marker_dedup() {
     // Angle mode -> FreeMotion theme, [N], OA ok, home_str populated when player_marker == false
     let mut t = base_telem();
@@ -407,7 +419,8 @@ fn a1_freemotion_vs_fpv_and_player_marker_dedup() {
     let (tag, payload, alerts) = a1_text(base_a1_input(&t));
     assert_eq!(tag, "a1");
     let f: Vec<&str> = payload.split('\t').collect();
-    assert_eq!(f.len(), 27);
+    assert_eq!(f.len(), 28);
+    assert_eq!(f[27], "", "no zoom outside camera mode");
     assert_eq!(f[0], "freemotion");
     assert_eq!(f[1], "N");
     assert_eq!(f[4], "100m");

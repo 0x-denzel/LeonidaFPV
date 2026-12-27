@@ -75,6 +75,7 @@ class DjiOsd extends Sprite {
 	var storageAcStr:String = "15min";
 	var storageGogStr:String = "10min";
 	var homeStr:String = "L";
+	var zoomStr:String = "";
 
 	var infoText:String = "";
 	var statusSev:String = "";
@@ -89,6 +90,7 @@ class DjiOsd extends Sprite {
 	var tfRecTime:TextField;
 	var tfModeC:TextField;
 	var tfGimbalDeg:TextField;
+	var tfZoom:TextField;
 
 	var tfPromptInfo:TextField;
 	var tfPromptStatus:TextField;
@@ -139,6 +141,7 @@ class DjiOsd extends Sprite {
 		tfRecTime = makeTf(textShadow);
 		tfModeC = makeTf(textShadow);
 		tfGimbalDeg = makeTf(textShadow);
+		tfZoom = makeTf(textShadow);
 
 		tfPromptInfo = makeTf(null);
 		tfPromptInfo.multiline = true;
@@ -241,6 +244,7 @@ class DjiOsd extends Sprite {
 			storageAcStr = p[19];
 			storageGogStr = p[20];
 			homeStr = p[21];
+			zoomStr = p.length > 22 ? p[22] : "";
 		}
 		var a = alerts.split("\t");
 		infoText = a.length > 0 ? a[0] : "";
@@ -250,7 +254,7 @@ class DjiOsd extends Sprite {
 
 	function hideAllText() {
 		for (t in [
-			tfHomeH, tfStoAc, tfStoGog, tfRecTime, tfModeC, tfGimbalDeg,
+			tfHomeH, tfStoAc, tfStoGog, tfRecTime, tfModeC, tfGimbalDeg, tfZoom,
 			tfPromptInfo, tfPromptStatus,
 			tfVs, tfHLabel, tfHVal, tfHs, tfDLabel, tfDVal, tfGround,
 			tfO4Volts, tfBattPct, tfFlightTime, tfRcTag, tfHdTag,
@@ -301,6 +305,12 @@ class DjiOsd extends Sprite {
 		// ---- #3 Gimbal Slider (right-anchored, shown in all DJI modes when enabled) ----
 		if (gimbalOn) {
 			drawGimbal(g, rightEdge, topBase);
+		}
+		// Zoom, under the tilt scale (there without it too)
+		if (zoomStr != "") {
+			setText(tfZoom, zoomStr, fBi, s(29), COL_WHITE);
+			tfZoom.x = rightEdge - s(93) - tfZoom.textWidth * 0.5 - s(2);
+			tfZoom.y = topBase + s(850);
 		}
 
 		// ---- #5 Prompts (lower-right: right 128, bottom 132, width 564) ----

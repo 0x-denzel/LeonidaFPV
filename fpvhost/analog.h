@@ -15,6 +15,9 @@ typedef struct AnalogFeed {
 } AnalogFeed;
 typedef int (*AnalogPublish)(const AnalogFeed *);
 typedef AnalogPublish (*AnalogStart)(void (*log_line)(const char *, ...), int mode);
+// Framing lines over the picture: 0 none, 1 3x3, 2 diagonals, 3 both. Drawn after the recorder has
+// its copy, so never in a video. Call it every pass: they go when the calls stop.
+typedef void (*OverlayGrid)(int lines, int wide);
 // Video recording (recorder.h). Start and stop return at once; the file is
 // finished in the background, and poll says how it went.
 typedef struct RecorderStatus {

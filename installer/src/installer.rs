@@ -97,9 +97,16 @@ pub fn has_user_data(mods_dir: &Path) -> bool {
 }
 
 pub fn detect_runners() -> Vec<RunnerTarget> {
-    let base = local_app_data();
-    let known: [(&str, &str); 6] = [
-        ("Vodka", "larp"),
+    detect_runners_in(&local_app_data())
+}
+
+/// Vodka loads the mods folder beside its own vodka.exe, %LOCALAPPDATA%\VODKA. Larp and older Vodka
+/// versions use %LOCALAPPDATA%\larp.
+fn detect_runners_in(base: &Path) -> Vec<RunnerTarget> {
+    let has_vodka = base.join("VODKA").is_dir();
+    let known: [(&str, &str); 7] = [
+        ("Vodka", "VODKA"),
+        ("Larp / older Vodka", "larp"),
         ("Darner", "darner"),
         ("Victory", "victory"),
         ("CNF-Larp", "CNF-Larp"),
@@ -124,15 +131,15 @@ pub fn detect_runners() -> Vec<RunnerTarget> {
                 mods_dir,
                 runner_exists,
                 installed,
-                selected: installed || name == "Vodka",
+                selected: installed || folder == "VODKA" || (folder == "larp" && !has_vodka),
             });
         }
     }
 
-    // If no known runner folders were found at all, provide Vodka (%LOCALAPPDATA%\larp\mods)
+    // If no known runner folders were found at all, provide Vodka (%LOCALAPPDATA%\VODKA\mods)
     // as the default target so a fresh setup can still install with one click.
     if !any_exists && list.is_empty() {
-        let mods_dir = base.join("larp").join("mods");
+        let mods_dir = base.join("VODKA").join("mods");
         list.push(RunnerTarget {
             name: "Vodka (default)".to_string(),
             mods_dir,
@@ -464,6 +471,25 @@ mod tests {
         let dir = env::temp_dir().join(format!("leonida-fpv-installer-test-{tag}-{nanos}"));
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn vodka_and_larp_are_found_apart() {
+        let base = env::temp_dir().join(format!("leonida-runners-{}", std::process::id()));
+        let picked = |base: &Path| -> Vec<(PathBuf, bool)> {
+            detect_runners_in(base).into_iter().map(|r| (r.mods_dir, r.selected)).collect()
+        };
+        let (vodka, larp) = (base.join("VODKA").join("mods"), base.join("larp").join("mods"));
+        fs::create_dir_all(&base).unwrap();
+        assert_eq!(picked(&base), [(vodka.clone(), true)], "nothing installed yet");
+        fs::create_dir_all(base.join("larp")).unwrap();
+        assert_eq!(picked(&base), [(larp.clone(), true)], "Larp only");
+        fs::create_dir_all(base.join("VODKA")).unwrap();
+        assert_eq!(picked(&base), [(vodka.clone(), true), (larp.clone(), false)], "both");
+        fs::create_dir_all(&larp).unwrap();
+        fs::write(larp.join("LeonidaFPV.dll"), b"x").unwrap();
+        assert_eq!(picked(&base), [(vodka, true), (larp, true)], "an old copy in larp is updated too");
+        fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]

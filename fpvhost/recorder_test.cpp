@@ -6,7 +6,9 @@
 #include "analog.cpp"
 #include <cstdarg>
 #include <mmsystem.h>
+bool byQuality=false; // the encoder said so
 void report(const char *fmt,...) {
+    if(strstr(fmt,"steady quality")) byQuality=true;
     va_list v; va_start(v,fmt); vprintf(fmt,v); va_end(v); puts(""); fflush(stdout);
 }
 #define HR(expr) do { HRESULT hr_=(expr); if(FAILED(hr_)){report("FAIL line %d: %08lx %s",__LINE__,(unsigned long)hr_,#expr);return 1;} }while(0)
@@ -120,6 +122,7 @@ int main(int argc,char **argv) {
         HR(list->Close());
         ID3D12CommandList *ls[]={list.Get()};
         q->ExecuteCommandLists(1,ls);
+        overlay_grid(3,1); // on screen, over the places the video is checked at below
         HR(sc->Present(0,0));
         HR(q->Signal(sync.Get(),++value));
         return 0;
@@ -178,6 +181,7 @@ int main(int argc,char **argv) {
     report("state %d \"%s\"; %d frames shown, %.2f ms each, slowest %.1f; %u left out",st.state,st.text,frames,spent*1e-4/fmax(1,frames),slowest*1e-4,dropped);
     TEST(st.state==REC_OFF && strstr(st.text,".mp4"));
     TEST(!recording.load());
+    TEST(grid && !grid->broken && grid->submitted>UINT64(frames)/2);
     if(sounding) { waveOutReset(out); waveOutClose(out); }
 
     // Read it back.
@@ -196,7 +200,7 @@ int main(int argc,char **argv) {
     HR(stored->GetGUID(MF_MT_SUBTYPE,&codec)); stored->GetUINT32(MF_MT_TRANSFER_FUNCTION,&transfer);
     UINT64 shown=0; HR(stored->GetUINT64(MF_MT_FRAME_SIZE,&shown)); // a decoder may round the height up
     report("codec %.4s, transfer %u",reinterpret_cast<const char*>(&codec.Data1),transfer);
-    TEST(codec==MFVideoFormat_H264);
+    TEST(codec==MFVideoFormat_H264 && byQuality);
     if(argc>3) CopyFileW(path,L"kept.mp4",FALSE);
     int count=0; LONGLONG last=-1, gap=0; double travel=0; int lastBar=-1, still=0;
     for(;;) {

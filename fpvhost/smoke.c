@@ -139,7 +139,7 @@ _Static_assert(offsetof(Bridge, rth_aux_flags) == 9620, "bridge layout");
 _Static_assert(sizeof(Bridge) == 9624, "bridge layout");
 
 enum {
-    MAGIC = 0x56504C46, VERSION = 23,
+    MAGIC = 0x56504C46, VERSION = 26,
     CMD_SPAWN = 1, CMD_DESPAWN = 2,
     STATE_READY = 1, STATE_FLYING = 2,
     O_PRESET_INDEX = 0, O_OSD_INDEX = 3, O_RATES_INDEX = 6, O_NPC_REACTIONS_INDEX = 19
@@ -184,7 +184,7 @@ static int request(uint32_t command, int timeout_ms) {
 }
 
 /* The fields after `track`, by offset (bridge.rs asserts the same ones). */
-enum { CAMERA_MODE = 9876, CAMERA_SPEED = 9880, REC_STATE = 9888, REC_KIND = 9900, REC_INDEX = 9904, REC_MESSAGE = 9912, WING_MODE = 9984, LED_COLOR = 9988, LED_COUNT = 9992, LED_RGB = 10044, RACE_IN = 10060, RACE_STATE = 10064, RACE_PAD = 10080, RTH_STATE = 9608, REC_OSD = 10096, REC_HEIGHT = 10104, REC_FPS = 10108, REC_FOLDER = 10120 };
+enum { CAMERA_MODE = 9876, CAMERA_SPEED = 9880, REC_STATE = 9888, REC_KIND = 9900, REC_INDEX = 9904, REC_MESSAGE = 9912, WING_MODE = 9984, LED_COLOR = 9988, LED_COUNT = 9992, LED_RGB = 10044, RACE_IN = 10060, RACE_STATE = 10064, RACE_PAD = 10080, RTH_STATE = 9608, REC_OSD = 10096, REC_HEIGHT = 10104, REC_FPS = 10108, REC_FOLDER = 10120, ZOOM_INPUT = 10352, CAMERA_ZOOM = 10356, CAMERA_GRID = 10360, ZOOM_KIND = 10364, ZOOM_INDEX = 10372, TILT_KIND = 10384, TILT_INDEX = 10392, HOLD_FLAGS = 10400 };
 static uint32_t tail(size_t at) { return *(volatile uint32_t *)((char *)b + at); }
 
 static int host_command(uint32_t cmd, int32_t a, int32_t kind, int32_t index) {
@@ -471,7 +471,32 @@ int main(void) {
     CHECK(GetPrivateProfileIntW(L"settings", L"camera_mode", 0, ini_path) == 1 &&
           GetPrivateProfileIntW(L"settings", L"camera_speed", 9, ini_path) == 2 &&
           (int)GetPrivateProfileIntW(L"settings", L"camera_tilt", 9, ini_path) == -30, "camera mode was not saved\n");
+    /* The menu's number, zoom from the keyboard, the one field of view, the grid and the switches for it. */
+    CHECK(fabsf(b->gimbal_live_deg + 30.0f) < 0.6f, "the menu says %.1f degrees in camera mode, want -30\n", b->gimbal_live_deg);
+    float wide = cam[FOV], zoom;
+    *(volatile int32_t *)((char *)b + ZOOM_INPUT) = 1;
+    Sleep(1000);
+    *(volatile int32_t *)((char *)b + ZOOM_INPUT) = 0;
+    Sleep(800);
+    zoom = *(volatile float *)((char *)b + CAMERA_ZOOM);
+    float seen = tanf(wide * 0.5f * 0.01745329f) / tanf(cam[FOV] * 0.5f * 0.01745329f);
+    CHECK(zoom > 1.8f && zoom < 3.5f && fabsf(seen - zoom) < 0.03f, "zoom says %.2f, the picture is %.2f times closer\n", zoom, seen);
+    CHECK(host_command(35, 3, 0, 0) && tail(CAMERA_GRID) == 3 && host_command(35, 4, 0, 0) && tail(CAMERA_GRID) == 3 &&
+          GetPrivateProfileIntW(L"settings", L"camera_grid", 9, ini_path) == 3, "the grid is %u\n", tail(CAMERA_GRID));
+    CHECK(host_command(36, 1, 2, 7) && tail(ZOOM_KIND + 4) == 2 && tail(ZOOM_INDEX + 4) == 7 && host_command(36, 1, 0, -1) &&
+          tail(ZOOM_KIND + 4) == 0, "the zoom switch was not bound or cleared\n");
+    CHECK(host_command(36, 3, 1, 4) && tail(TILT_KIND + 4) == 1 && tail(TILT_INDEX + 4) == 4 && tail(ZOOM_KIND + 4) == 0 &&
+          (GetPrivateProfileIntW(L"settings", L"tilt_down_index", 9, ini_path) == 4 || /* a gamepad on this PC has its own */
+           GetPrivateProfileIntW(L"settings", L"pad_tilt_down_index", 9, ini_path) == 4) && host_command(36, 3, 0, -1) && tail(TILT_KIND + 4) == 0 &&
+          host_command(36, 4, 2, 1), "the tilt control was not bound or cleared\n");
+    int32_t fov = b->opt_values[5];
+    CHECK(fov >= 1 && opt_step(5, 2, 1000) && b->opt_values[5] == fov + 2 &&
+          (int32_t)GetPrivateProfileIntW(L"settings", L"fov", 0, ini_path) == fov + 2, "the field of view did not change in camera mode\n");
     CHECK(host_command(24, 0, 0, 0) && tail(CAMERA_MODE) == 0, "camera mode did not switch off\n");
+    CHECK(b->opt_values[5] == fov + 2 && *(volatile float *)((char *)b + CAMERA_ZOOM) == 0.0f, "out of camera mode the field of view is %d, zoom %.1f\n",
+          b->opt_values[5], *(volatile float *)((char *)b + CAMERA_ZOOM));
+    CHECK(opt_step(5, 50, 1000) && b->opt_values[5] == 9 && opt_step(5, -50, 1000) && b->opt_values[5] == 1 && opt_step(5, fov - 1, 1000) &&
+          b->opt_values[5] == fov, "the field of view does not stop at its ends\n");
     Sleep(1500);
     CHECK(!strcmp(b->active_preset, own) && !strcmp(b->opt_texts[O_PRESET_INDEX], own_text),
           "after camera mode the drone is \"%s\" (menu \"%s\"), want \"%s\" (\"%s\")\n", b->active_preset,

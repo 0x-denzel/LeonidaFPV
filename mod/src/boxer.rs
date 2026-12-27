@@ -37,6 +37,14 @@ pub(crate) fn native_visor(me: &Player<'_>) -> bool {
             .model()
             .is_ok_and(|m| matches!(m.hash(), pose::JASON | pose::LUCIA))
 }
+/// Lucia (true) or Jason (false); None for anyone else.
+pub(crate) fn is_lucia(me: &Player<'_>) -> Option<bool> {
+    match me.model().ok()?.hash() {
+        pose::LUCIA => Some(true),
+        pose::JASON => Some(false),
+        _ => None,
+    }
+}
 const RADIO: u64 = spin_files::FILES[spin_files::BOXER_INDEX].1;
 const SMALL_RADIO: u64 = spin_files::FILES[spin_files::SMALL_BOXER_INDEX].1;
 /// Lucia's own hold closes around less than half of the full-size radio.

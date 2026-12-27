@@ -1,0 +1,55 @@
+diff --git a/src/client/api_present.cpp b/src/client/api_present.cpp
+index ceb890e..95a4e30 100644
+--- a/src/client/api_present.cpp
++++ b/src/client/api_present.cpp
+@@ -312,6 +312,10 @@ static OsdCanvas frameCanvas(const fpv_frame *frame) {
+ FPV_API float fpv_camera_get_uptilt(void) {
+     Lib &L = lib();
+     std::lock_guard<std::recursive_mutex> lock(L.mutex);
++    if (L.initialized && L.uptiltUnsaved && std::chrono::steady_clock::now() - L.uptiltSetAt > std::chrono::milliseconds(500)) {
++        L.uptiltUnsaved = false;
++        saveSettings();
++    }
+     if (!L.droneExists) applyGimbalInput();
+     return L.settings.cameraUptilt > -900.0f ? L.settings.cameraUptilt : currentPreset().camera.uptiltDeg;
+ }
+@@ -322,13 +326,15 @@ FPV_API fpv_result fpv_camera_set_uptilt(float degrees) {
+     if (degrees < -90.0f) {
+         if (L.settings.cameraUptilt <= -900.0f) return FPV_OK;
+         L.settings.cameraUptilt = kCameraTiltPreset;
++        L.uptiltUnsaved = false;
+         saveSettings();
+         return FPV_OK;
+     }
+     if (!std::isfinite(degrees) || degrees < kGimbalMinDeg || degrees > kGimbalMaxDeg)
+         return setError(FPV_ERROR_INVALID_ARGUMENT, "camera uptilt %.1f outside -85..75", degrees);
+     L.settings.cameraUptilt = degrees;
+-    saveSettings();
++    L.uptiltUnsaved = true;
++    L.uptiltSetAt = std::chrono::steady_clock::now();
+     return FPV_OK;
+ }
+ 
+diff --git a/src/client/lib.h b/src/client/lib.h
+index fae7830..87c4933 100644
+--- a/src/client/lib.h
++++ b/src/client/lib.h
+@@ -2,6 +2,7 @@
+ // SPDX-License-Identifier: GPL-3.0-or-later OR MIT
+ #pragma once
+ 
++#include <chrono>
+ #include <map>
+ #include <memory>
+ #include <mutex>
+@@ -159,6 +160,10 @@ struct Lib {
+     // from the horizon) instead of the FPV camera's uptilt. Not saved here.
+     bool levelTiltOn = false;
+     float levelTilt = 0;
++    // The uptilt was set and is not in settings.json yet. Written once it has rested: a
++    // held control sets it 30 times a second, and each write takes milliseconds.
++    bool uptiltUnsaved = false;
++    std::chrono::steady_clock::time_point uptiltSetAt;
+     // The simulation: Betaflight, the flight model, the real-time loop
+     // (simapi/server.h). Never reached any other way. Split builds run it
+     // in libfpv-server, started on first use.

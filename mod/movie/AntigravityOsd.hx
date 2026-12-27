@@ -82,6 +82,7 @@ class AntigravityOsd extends Sprite {
 	var rollDeg:Float = 0;
 	var pitchDeg:Float = 0;
 	var homeStr:String = "";
+	var zoomStr:String = "";
 
 	// Parsed alert state
 	var statusState:String = "ok";
@@ -101,6 +102,7 @@ class AntigravityOsd extends Sprite {
 	var tfCamExp:TextField;
 	var tfCamEv:TextField;
 	var tfCamWb:TextField;
+	var tfZoom:TextField;
 	var tfDownward:TextField;
 	var tfRadarN:TextField;
 	var tfRadarH:TextField;
@@ -176,6 +178,7 @@ class AntigravityOsd extends Sprite {
 		tfCamExp = makeTf(this, textShadow);
 		tfCamEv = makeTf(this, textShadow);
 		tfCamWb = makeTf(this, textShadow);
+		tfZoom = makeTf(this, textShadow);
 		tfDownward = makeTf(this, textShadow);
 		tfRadarN = makeTf(this, textShadow);
 		tfRadarH = makeTf(this, null);
@@ -324,6 +327,7 @@ class AntigravityOsd extends Sprite {
 			pitchDeg = attP.length > 1 ? pf(attP[1]) : 0.0;
 
 			homeStr = p[26];
+			zoomStr = p.length > 27 ? p[27] : "";
 		}
 
 		var a = alerts.split("\t");
@@ -347,7 +351,7 @@ class AntigravityOsd extends Sprite {
 
 	function hideAll() {
 		for (t in [
-			tfStatus, tfRecAc, tfRecGog, tfCamRes, tfCamExp, tfCamEv, tfCamWb,
+			tfStatus, tfRecAc, tfRecGog, tfCamRes, tfCamExp, tfCamEv, tfCamWb, tfZoom,
 			tfDownward, tfRadarN, tfRadarH, tfNotifInfo, tfNotifCaution, tfNotifCrit, tfToast,
 			tfStoAc, tfStoGog, tfFlightTime, tfBattPct, tfGripBatt, tfGogBatt,
 			tfMode, tfDKey, tfDVal, tfHs, tfHKey, tfHVal, tfVs, tfGnss
@@ -632,6 +636,13 @@ class AntigravityOsd extends Sprite {
 		tfCamEv.y = y1 + (bhBadge - tfCamEv.textHeight) * 0.45;
 		tfCamWb.x = tfCamEv.x + tfCamEv.textWidth + gap;
 		tfCamWb.y = tfCamEv.y;
+
+		// Row 3: camera mode's zoom
+		if (zoomStr != "") {
+			setText(tfZoom, zoomStr, fCpB, s(15.0), COL_WHITE);
+			tfZoom.x = evX;
+			tfZoom.y = y1 + bhBadge + s(8.0) + (bhBadge - tfZoom.textHeight) * 0.45;
+		}
 	}
 
 	// ---- #3 Native Home Point (shown only when Player Marker is OFF) ----------------------------

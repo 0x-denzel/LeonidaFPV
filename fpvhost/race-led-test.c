@@ -14,6 +14,7 @@ static void leds(void) {
         f.motors[m].position[0] = m & 1 ? 0.08f : -0.08f;
         f.motors[m].position[1] = m & 2 ? 0.08f : -0.08f;
     }
+    CHECK(led_choice(0) == 0 && led_choice(1) == LED_PINK && led_choice(8) == 8 && led_choice(9) == LED_PINK);
     led_lights(&f, LED_OFF, &l);
     CHECK(l.count == 0);
     led_lights(&f, 3, &l);
@@ -23,15 +24,15 @@ static void leds(void) {
     f.led_grid[0][0] = 0; f.led_grid[0][1] = 0; f.led_rgb[0][0] = 200;
     f.led_grid[1][0] = 1; f.led_grid[1][1] = 0; f.led_rgb[1][2] = 100;
     f.led_grid[2][0] = 15; f.led_grid[2][1] = 15; /* dark */
-    led_lights(&f, LED_BETAFLIGHT, &l);
-    CHECK(l.count == 1 && l.rgb[0] == 0xC80064);
+    led_lights(&f, LED_PINK, &l);
+    CHECK(l.count == 1 && l.rgb[0] == 0xC80063);
     led_lights(&f, 7, &l); /* red keeps the strip's brightness */
     CHECK(l.count == 1 && l.rgb[0] == 0xC80000);
     f.led_count = 1000; /* never past the array */
-    led_lights(&f, LED_BETAFLIGHT, &l);
+    led_lights(&f, LED_PINK, &l);
     CHECK(l.count <= 4);
     f.flags = FPV_DRONE_CHUPITO;
-    led_lights(&f, LED_BETAFLIGHT, &l);
+    led_lights(&f, LED_PINK, &l);
     CHECK(l.count == 0);
 }
 

@@ -14,6 +14,10 @@
 // that plays up to its last moment. A recording that ends properly becomes a plain MP4 afterwards,
 // which every editor reads. Always H.264 in normal colours: an HDR picture is
 // converted (recorder.hlsl).
+//
+// The encoder holds a steady quality rather than a steady bitrate, so a calm shot takes a small
+// file and a busy one gets the bits it needs. `mbps` picks the quality; it is a bitrate only for
+// an encoder that refuses to work by quality.
 
 enum { REC_OFF, REC_ON, REC_SAVING, REC_FAILED };
 constexpr UINT REC_BACKLOG=20, SOUND_RATE=48000;
@@ -54,6 +58,10 @@ struct LoopbackParams { int type; DWORD pid; int mode; };
 constexpr wchar_t LOOPBACK_DEVICE[]=L"VAD\\Process_Loopback";
 
 // Not in every MinGW header set.
+constexpr GUID RATE_MODE={0x1c0608e9,0x370c,0x4710,{0x8a,0x58,0xcb,0x61,0x81,0xc4,0x24,0x23}}; // CODECAPI_AVEncCommonRateControlMode
+constexpr GUID RATE_QUALITY={0xfcbf57a3,0x7ea5,0x4b0c,{0x96,0x44,0x69,0xb4,0x0c,0x39,0xc3,0x91}}; // CODECAPI_AVEncCommonQuality
+constexpr GUID CODEC_API={0x901db4c7,0x31ce,0x41a2,{0x85,0xdc,0x8f,0xa0,0xbf,0x41,0xb8,0xda}}; // IID_ICodecAPI
+constexpr UINT32 BY_QUALITY=3; // eAVEncCommonRateControlMode_Quality
 constexpr GUID FRAGMENTED_MP4={0x9ba876f1,0x419f,0x4b77,{0xa1,0xe0,0x35,0x95,0x9d,0x9d,0x40,0x04}};
 
 struct SoundReady final : IActivateAudioInterfaceCompletionHandler, IAgileObject {
@@ -461,6 +469,31 @@ struct Recorder {
         return SUCCEEDED(writer.As(&ex)) && SUCCEEDED(ex->GetTransformForStream(videoStream,0,&kind,&encoder)) &&
                SUCCEEDED(encoder->GetAttributes(&a)) && a && SUCCEEDED(a->GetUINT32(MF_TRANSFORM_ASYNC,&async)) && async;
     }
+    // 1 to 100. On an RTX 3080 Ti and Intel Iris Xe at 1080p60: 70 takes 5 to 11 Mbit/s, 80 takes
+    // 7 to 17, 90 takes 13 to 34. Above 80 the gain is hard to see.
+    UINT32 quality() const { return mbps<30?70:mbps<60?80:90; }
+    bool keepsQuality() {
+        ComPtr<IMFSinkWriterEx> ex;
+        ComPtr<IMFTransform> encoder;
+        ComPtr<ICodecAPI> codec;
+        GUID kind{};
+        VARIANT v{};
+        return SUCCEEDED(writer.As(&ex)) && SUCCEEDED(ex->GetTransformForStream(videoStream,0,&kind,&encoder)) &&
+               SUCCEEDED(encoder->QueryInterface(CODEC_API,reinterpret_cast<void**>(codec.GetAddressOf()))) &&
+               SUCCEEDED(codec->GetValue(&RATE_MODE,&v)) && v.vt==VT_UI4 && v.ulVal==BY_QUALITY;
+    }
+    HRESULT open(bool hardware) {
+        HRESULT hr=open(hardware,true);
+        if(FAILED(hr)) {
+            trace("recorder: no encoding by quality (0x%08lx), trying by bitrate",(unsigned long)hr);
+            hr=open(hardware,false);
+        }
+        if(SUCCEEDED(hr)) {
+            if(keepsQuality()) trace("recorder: steady quality %u",quality());
+            else trace("recorder: steady bitrate, %u Mbit/s",mbps);
+        }
+        return hr;
+    }
     // Every other graphics chip first, then the game's own, then Windows' software encoder.
     HRESULT openBest() {
         ComPtr<IDXGIFactory1> factory;
@@ -490,8 +523,8 @@ struct Recorder {
         return hr;
     }
 
-    HRESULT open(bool hardware) {
-        ComPtr<IMFAttributes> a;
+    HRESULT open(bool hardware,bool byQuality) {
+        ComPtr<IMFAttributes> a,how;
         HRESULT hr=mf.attributes(&a,4);
 #define TRY(x) if(SUCCEEDED(hr)) hr=(x)
         TRY(a->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS,hardware));
@@ -522,7 +555,12 @@ struct Recorder {
         TRY(out->SetUINT32(MF_MT_MPEG2_PROFILE,100)); // High
         TRY(in->SetUINT32(MF_MT_DEFAULT_STRIDE,width));
         TRY(writer->AddStream(out.Get(),&videoStream));
-        TRY(writer->SetInputMediaType(videoStream,in.Get(),nullptr));
+        if(byQuality) {
+            TRY(mf.attributes(&how,2));
+            TRY(how->SetUINT32(RATE_MODE,BY_QUALITY));
+            TRY(how->SetUINT32(RATE_QUALITY,quality()));
+        }
+        TRY(writer->SetInputMediaType(videoStream,in.Get(),how.Get()));
         if(withSound) {
             ComPtr<IMFMediaType> aac,pcm;
             TRY(mf.type(&aac));

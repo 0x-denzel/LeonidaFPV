@@ -23,6 +23,8 @@ $sources = @{
 foreach ($s in $sources.GetEnumerator()) {
     if ($s.Value -ne $Version) { throw "$($s.Key) says version '$($s.Value)', not $Version" }
 }
+# The menu shows mod\Cargo.toml's version. One typed into the movie would go stale.
+if (Select-String -Path mod\movie\MenuPanel.hx -Pattern '"[^"]*V\d+\.\d+[^"]*"' -CaseSensitive) { throw 'mod\movie\MenuPanel.hx has a version typed in: use verStr' }
 $built = 'loader\target\release\LeonidaFPV.dll', 'build\fpvhost\fpvhost.dll', 'build\fpvhost\analog.dll', 'mod\target\x86_64-pc-windows-msvc\release\leonida_fpv.dll'
 foreach ($dll in $built) {
     $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Resolve-Path $dll)))

@@ -3,11 +3,11 @@
 #include <d3dcompiler.h>
 #include <cstdio>
 int main() {
-    const char *entry[] = {"vertex","sensor","receiver","display","vertex","luma","chroma"};
-    for (unsigned i=0; i<7; i++) {
-        const bool rec=i>=4;
+    const char *entry[] = {"vertex","sensor","receiver","display","vertex","luma","chroma","gridline","gridcolour"};
+    for (unsigned i=0; i<9; i++) {
+        const bool rec=i>=4 && i<7, vs=i==0 || i==4 || i==7;
         ID3DBlob *code=nullptr,*errors=nullptr;
-        HRESULT hr=D3DCompileFromFile(rec?L"recorder.hlsl":L"analog.hlsl",nullptr,nullptr,entry[i],i%4?"ps_5_0":"vs_5_0",
+        HRESULT hr=D3DCompileFromFile(rec?L"recorder.hlsl":L"analog.hlsl",nullptr,nullptr,entry[i],vs?"vs_5_0":"ps_5_0",
               D3DCOMPILE_OPTIMIZATION_LEVEL3|D3DCOMPILE_WARNINGS_ARE_ERRORS,0,&code,&errors);
         if(errors) { fprintf(stderr,"%s\n",(char*)errors->GetBufferPointer()); errors->Release(); }
         if(FAILED(hr)) return 1;

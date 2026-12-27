@@ -30,9 +30,9 @@
 #include "analog.h"
 
 #define BRIDGE_MAGIC 0x56504C46u /* "FLPV" */
-#define BRIDGE_VERSION 23u
+#define BRIDGE_VERSION 26u
 /* The release this is (tools/package.ps1 checks it against the Cargo.toml versions). */
-#define FPVHOST_VERSION "1.2.0"
+#define FPVHOST_VERSION "1.3.0"
 /* F4 opens libfpv's own settings window (ui.c) in place of the mod's menu. */
 #define LIBFPV_MENU 1
 #define MAX_SIGNAL_LINES 320  /* FPV_VIDEO_MAX_LINES */
@@ -262,7 +262,7 @@ typedef struct FpvBridge {
     uint32_t tap; /* belly touches on walls and ceilings: count << 2 | the last one's kind (1 wall, 2 ceiling) */
     uint32_t wing_mode; /* 0: not a wing, else 1 Acro, 2 Manual, 3 Loiter, 4 Return home */
     /* LED lights (leds.h), offsets from the drone's centre in its own axes */
-    uint32_t led_color; /* 0 off, 1 Betaflight's colours, 2.. one colour */
+    uint32_t led_color; /* 0 off, 2.. one colour (LED_COLOR) */
     uint32_t led_count;
     float led_at[4][3];
     uint32_t led_rgb[4];
@@ -283,6 +283,25 @@ typedef struct FpvBridge {
     uint32_t rec_mbps;
     uint32_t rec_ready;     /* 2: the folder window is open */
     char rec_folder[232];   /* UTF-8 */
+    /* Bridge v24: camera mode's zoom, the framing grid, and the update check */
+    int32_t zoom_input;     /* mod -> host: zoom key held, -1 out, 1 in */
+    float camera_zoom;      /* 1 to 10, 0 outside camera mode */
+    uint32_t camera_grid;   /* 0 off, 1 3x3, 2 diagonals, 3 both */
+    int32_t zoom_kind[2];   /* what zooms in and out on the device that flies */
+    int32_t zoom_index[2];
+    uint32_t update_state;  /* update.h: 0 not asked, 1 asking, 2 this is the latest, 3 failed, else the newer 0xMMmmpp */
+    /* Bridge v25: tilt can be bound like zoom */
+    int32_t tilt_kind[2];   /* what tilts up and down on the device that flies */
+    int32_t tilt_index[2];
+    uint32_t hold_flags;    /* bit 0 zoom in, 1 out, 2 tilt up, 3 down: that axis turned the other way */
+    /* Bridge v26: water (water.h) */
+    uint32_t water_state;   /* 0, 1 the drone sinks, 2 held in the air after it */
+    volatile LONG splash_seq; /* a splash each time it changes */
+    uint32_t splash_kind;   /* bit 0 with the jet, bit 1 the drone dies of it */
+    float splash_at[3];
+    float splash_velocity[3];
+    float splash_heading;   /* where it looked, for the place it comes back at */
+    uint32_t water_damage;  /* setting: water kills the drones that are not waterproof */
 } FpvBridge;
 
 _Static_assert(sizeof(WorldPlane) == 84, "bridge layout");
@@ -338,7 +357,10 @@ _Static_assert(offsetof(FpvBridge, led_color) == 9988, "bridge layout");
 _Static_assert(offsetof(FpvBridge, race_in) == 10060, "bridge layout");
 _Static_assert(offsetof(FpvBridge, race_image) == 10088, "bridge layout");
 _Static_assert(offsetof(FpvBridge, rec_osd) == 10096, "bridge layout");
-_Static_assert(sizeof(FpvBridge) == 10352, "bridge layout");
+_Static_assert(offsetof(FpvBridge, zoom_input) == 10352, "bridge layout");
+_Static_assert(offsetof(FpvBridge, tilt_kind) == 10384, "bridge layout");
+_Static_assert(offsetof(FpvBridge, water_state) == 10404, "bridge layout");
+_Static_assert(sizeof(FpvBridge) == 10448, "bridge layout");
 
 /* Script camera object fields (game build 1.0.2.1, from SET_CAM_COORD / SET_CAM_ROT /
  * SET_CAM_FOV): a 3x4 matrix of 16-byte rows. */
@@ -373,6 +395,8 @@ static FpvBridge g_bridge;
 static FILE *g_log;
 static fpv_drone *g_drone;
 static int g_parked; /* the drone is parked (STATE_PARKED): idle sticks, silent, not drawn into any camera */
+static int g_water_state; /* water.h: the drone sinks or has just come back */
+static int g_water_after = -1; /* MODE_... it goes back to then */
 static float g_ground;
 static int g_wait_for_world;
 static LONG g_before_stop;
@@ -766,26 +790,6 @@ static void update_riding_grip(const fpv_frame *f) {
     logf_("riding grip %.2f for %.0f mm props: %s", grip.friction, r * 2000.0f, res == FPV_OK ? "ok" : fpv_last_error());
 }
 
-/* Water is not solid: under the surface the drone is held back by a light drag (about 30 %
- * off its top speed at 0.6, doubled since) that never stops it flying. No prop damage, by the player's choice. */
-static void apply_water(const fpv_frame *f, float dt) {
-    static int was_in;
-    if (!g_has_water || dt <= 0.0f || dt > 0.1f) {
-        was_in = 0;
-        return;
-    }
-    int in = f->position[2] < g_water;
-    if (in != was_in) {
-        logf_("drone %s the water (surface %.2f, drone %.2f)", in ? "went into" : "came out of", g_water, f->position[2]);
-        was_in = in;
-    }
-    if (in) {
-        float k = 1.0f - expf(-WATER_DRAG * dt);
-        float dv[3] = {-f->velocity[0] * k, -f->velocity[1] * k, -f->velocity[2] * k};
-        fpv_drone_push(g_drone, dv, 0);
-    }
-}
-
 static void store_row(uintptr_t cam, int offset, const float v[3]) {
     float *p = (float *)(cam + offset);
     __m128 row = _mm_set_ps(p[3], v[2], v[1], v[0]); /* keep the game's w */
@@ -964,7 +968,7 @@ static DWORD WINAPI audio_thread(void *arg) {
         }
         for (int i = 0; i < AUDIO_BUFFERS; i++) {
             if (!(hdr[i].dwFlags & WHDR_DONE)) continue;
-            if (g_drone && !g_parked) {
+            if (g_drone && !g_parked && g_water_state != 1) { /* 1: it sinks, its motors are dead */
                 fpv_audio_read(samples[i], AUDIO_FRAMES);
                 shape(samples[i], AUDIO_FRAMES, &shaper, g_soft_tone);
             } else memset(samples[i], 0, sizeof samples[i]);
@@ -1016,7 +1020,7 @@ static const OptDesc OPTS[O_COUNT] = {
     {L"aspect", "Aspect ratio", 2, 1},
     {L"osd", "OSD", 6, 0},
     {L"camera_angle", "Camera angle", 34, 0},
-    {L"fov", "Field of view", 10, 0},
+    {L"fov", "Field of view", 10, 4}, /* 70 to 150 degrees; 0 was "Preset", 100 on every quad */
     {L"rates", "Rates", 6, 0},
     {L"throttle_expo", "Throttle expo", 5, 0},
     {L"hear_from", "Hear the drone from", 2, 0},
@@ -1108,10 +1112,18 @@ typedef struct HostBind {
     uint32_t flags;
 } HostBind;
 static HostBind g_rth_bind[2] = {{0, -1, 0}, {0, -1, 0}}, g_rec_bind[2] = {{0, -1, 0}, {0, -1, 0}};
+/* Held to zoom and to tilt. The gamepad's start on the D-pad: up and down zoom, right and left tilt. */
+enum { HOLDS = 4 };
+static const wchar_t *const HOLD_NAMES[HOLDS] = {L"zoom_in", L"zoom_out", L"tilt_up", L"tilt_down"};
+static const HostBind HOLD_FIRST[HOLDS][2] = {
+    {{0, -1, 0}, {2, 11, 0}}, {{0, -1, 0}, {2, 12, 0}}, {{0, -1, 0}, {2, 14, 0}}, {{0, -1, 0}, {2, 13, 0}}};
+static HostBind g_hold_bind[HOLDS][2];
 static int g_pad_flies;         /* the gamepad was the last of the two to fly */
 static int g_pad_flip = -1;     /* the gamepad button the mod uses to flip upright, saved */
 static int pad_in_menu(void);
-static int g_cam_pad_tilt; /* the pad's camera tilt buttons, -1, 0 or 1 */
+static int g_cam_tilting; /* held on the keyboard, the radio or the pad: -1, 0 or 1 */
+static int g_cam_zooming;
+static OverlayGrid overlay_grid;
 
 static void save_settings(void);
 static void host_bind_load(const wchar_t *name, HostBind bind[2]);
@@ -1119,6 +1131,7 @@ static void host_bind_load(const wchar_t *name, HostBind bind[2]);
 #include "race_state.h"
 #include "camera_mode.h"
 #include "record.h"
+#include "update.h"
 
 /* The shared libfpv setting used to default to on even when the host supplied
  * no wind. Only an explicit choice in this installation should enable it. */
@@ -1154,14 +1167,21 @@ static void start_analog(const wchar_t *folder) {
     /* Keep the module resident for the lifetime of the translator. */
     if (start) analog_publish = start(logf_, mode);
     if (analog_publish) record_connect(dll);
+    proc = GetProcAddress(dll, "overlay_grid");
+    if (analog_publish && proc) memcpy(&overlay_grid, &proc, sizeof overlay_grid);
     else logf_("analog: incompatible receiver, reinstall the matching analog.dll");
+}
+
+/* The player looks through the drone's camera, with no menu over it. */
+static int picture_shown(void) {
+    return !g_bridge.view && !(g_bridge.overlay_open & 1) && !g_menu_mouse_open && g_bridge.state == STATE_FLYING &&
+           g_bridge.camera && !g_parked && !fpv_is_paused();
 }
 
 static int send_analog(const fpv_frame *frame) {
     const fpv_video_feed *v = frame ? &frame->video_feed : NULL;
     static int previous;
-    int on = v && g_opt[O_VIDEO] == 0 && !g_bridge.view && !(g_bridge.overlay_open & 1) && !g_menu_mouse_open &&
-             g_bridge.state == STATE_FLYING && g_bridge.camera && !g_parked && !fpv_is_paused();
+    int on = v && g_opt[O_VIDEO] == 0 && picture_shown();
     if (on != previous) {
         previous = on;
         logf_("analog: %s", on ? "FPV active" : "bypass");
@@ -1268,8 +1288,7 @@ static void opt_text(int i, char *out, size_t n) {
         else snprintf(out, n, "%d\xC2\xB0", -85 + (v - 1) * 5);
         break;
     case O_FOV:
-        if (v == 0) snprintf(out, n, "Preset");
-        else snprintf(out, n, "%d\xC2\xB0", 60 + v * 10);
+        snprintf(out, n, "%d\xC2\xB0", 60 + v * 10);
         break;
     case O_RATES: snprintf(out, n, "%s", RATE_NAMES[v]); break;
     case O_THR_EXPO: snprintf(out, n, "%s", EXPO_NAMES[v]); break;
@@ -1612,32 +1631,47 @@ static void note_preset_switched(const char *preset_file) {
     refresh_live_rates(1);
 }
 
+/* About the throttle that carries it, to start from. */
+static float quad_hover(const char *name) {
+    return !strcmp(name, MAVIC_PRESET) || !strcmp(name, MAVIC_NAME) ? 0.43f : strstr(name, "eteor75") ? 0.50f : 0.25f;
+}
+
+static void rth_set(int active, const char *reason);
+static void trail_add(const float *at);
+#include "water.h"
+
 /* Puts quad `name` in place of the one there. In the air the assist has it at once: camera mode
  * flies on with it, otherwise it holds its place until the pilot takes over. */
 static fpv_result quad_swap(const char *name) {
-    int armed = (g_bridge.flags & FPV_DRONE_ARMED) != 0 && !on_wing() && !g_parked && !g_rth_state;
+    if (g_water_state == WATER_SINKS) water_respawn(); /* the new one starts in the air */
+    g_water_after = -1;
+    int armed = (g_bridge.flags & FPV_DRONE_ARMED) != 0 && !on_wing() && (!g_parked || g_hover) && !g_rth_state;
     int air = armed && !(g_bridge.flags & (FPV_DRONE_ON_GROUND | FPV_DRONE_TURTLE));
     /* About where it hovers; the assist learns the rest. The Mavic and the Meteor75 need the most. */
-    float hover = !strcmp(name, MAVIC_PRESET) || !strcmp(name, MAVIC_NAME) ? 0.43f : strstr(name, "eteor75") ? 0.50f : 0.25f;
+    float hover = quad_hover(name);
     float wait[4] = {0.0f, 0.0f, air ? hover * 2.0f - 1.0f : -1.0f, 0.0f};
-    if (armed) fpv_input_set_assist(wait);
+    if (armed) assist_fly(wait);
     fpv_result r = fpv_drone_set_preset(g_drone, name);
     if (r != FPV_OK) {
         if (armed && !g_cam_driving) fpv_input_clear_assist();
         return r;
     }
-    if (armed) fpv_input_set_assist(wait);
+    if (armed) assist_fly(wait);
     note_preset_switched(NULL);
+    g_water_wing = on_wing();
     if (!armed) return r;
     if (on_wing()) {
+        g_hover = 0;
         fpv_input_clear_assist();
         return r;
     }
     cli_flight_mode(MODE_SWITCH); /* a quad fixed on Acro would not hear the assist's Angle */
-    fpv_input_set_assist(wait);
+    assist_fly(wait);
     g_cam_driving = 0; /* start over with this quad */
     g_bridge.throttle = hover; /* camera_drive starts from it */
-    if (!g_cam_mode && air) {
+    if (g_hover) {
+        /* camera_drive has it from here */
+    } else if (!g_cam_mode && air) {
         g_swap_hold = 1;
         g_swap_s = g_swap_side = 0.0f;
         g_swap_after = -1;
@@ -1678,7 +1712,7 @@ static void apply_option(int i, int changed) {
             snprintf(g_bridge.active_preset, sizeof g_bridge.active_preset, "%s", preset_name(v));
         }
         break;
-    case O_FOV: fpv_camera_set_fov(v ? 60.0f + 10.0f * v : 0.0f); break;
+    case O_FOV: fpv_camera_set_fov(60.0f + 10.0f * v); break;
     case O_TILT:
         if (changed) fpv_camera_set_uptilt(v == 0 ? -999.0f : (float)(-85 + (v - 1) * 5));
         break;
@@ -1756,6 +1790,7 @@ static void save_settings(void) {
     WritePrivateProfileStringW(L"settings", L"drone_model", model, g_ini);
     host_bind_save(L"rth", g_rth_bind);
     host_bind_save(L"record", g_rec_bind);
+    for (int i = 0; i < HOLDS; i++) host_bind_save(HOLD_NAMES[i], g_hold_bind[i]);
 }
 
 static void rth_sync_bridge(void);
@@ -1814,7 +1849,7 @@ static void load_settings(void) {
     for (int i = 0; i < O_COUNT; i++) {
         int def = i == O_NPC_REACTIONS ? reactions_default() : OPTS[i].def;
         int v = (int)GetPrivateProfileIntW(L"settings", OPTS[i].key, def, g_ini);
-        if (v < 0 || v >= opt_count(i)) v = def;
+        if (v < (i == O_FOV) || v >= opt_count(i)) v = def;
         g_opt[i] = v;
     }
     g_saved_rates = g_opt[O_RATES];
@@ -1841,9 +1876,9 @@ static void load_settings(void) {
     rth_use_binding();
     camera_load();
     record_load();
-    g_bridge.led_color = GetPrivateProfileIntW(L"settings", L"led_color", LED_BETAFLIGHT, g_ini);
-    if (g_bridge.led_color >= LED_CHOICES) g_bridge.led_color = LED_BETAFLIGHT;
+    g_bridge.led_color = (uint32_t)led_choice((int)GetPrivateProfileIntW(L"settings", L"led_color", LED_PINK, g_ini));
     g_bridge.race_takeover = GetPrivateProfileIntW(L"settings", L"race_takeover", 1, g_ini) != 0;
+    g_bridge.water_damage = GetPrivateProfileIntW(L"settings", L"water_damage", 1, g_ini) != 0;
     wchar_t wide[128];
     char name[256];
     GetPrivateProfileStringW(L"settings", L"preset", L"", wide, 128, g_ini);
@@ -2180,7 +2215,8 @@ static void change_option(int i, int delta) {
     }
     if (delta == 0) delta = 1;
     int n = opt_count(i);
-    g_opt[i] = ((g_opt[i] + delta) % n + n) % n;
+    if (i == O_FOV) g_opt[i] = (int)clampf((float)(g_opt[i] + delta), 1.0f, (float)(n - 1));
+    else g_opt[i] = ((g_opt[i] + delta) % n + n) % n;
     if (i == O_NPC_REACTIONS) g_reactions_changed = 1;
     char text[64];
     opt_text(i, text, sizeof text);
@@ -2508,7 +2544,8 @@ static void poll_menu_sticks(const fpv_frame *f) {
         g_bridge.gimbal_inverted = (uint32_t)(g_inv != 0);
         g_bridge.gimbal_analog = (uint32_t)(g_ana != 0);
         g_bridge.gimbal_step_deg = fpv_camera_get_gimbal_step();
-        g_bridge.gimbal_live_deg = fpv_camera_get_uptilt();
+        float uptilt = fpv_camera_get_uptilt(); /* also saves one that has rested */
+        g_bridge.gimbal_live_deg = g_cam_mode ? fpv_camera_get_level_tilt() : uptilt;
     }
     {
         static fpv_raw_radio rr_cache;
@@ -2612,7 +2649,143 @@ static void wing_rth_toggle(const char *reason) {
     logf_("wing return home %s (%s)", now == 3 ? "off" : "on", reason);
 }
 
+/* The way it flew here, newest last, so Return home can go back out of a place it cannot see a way out of. */
+#define TRAIL_MAX 160
+#define TRAIL_STEP 0.75f
+static float g_trail[TRAIL_MAX][3];
+static int g_trail_n;
+
+static float gap3(const float *a, const float *b) {
+    float d[3] = {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
+    return sqrtf(dot3(d, d));
+}
+
+/* Something solid over the climb, like a bridge: fly out from under it towards home, then climb. */
+static struct {
+    int out;                        /* flying out */
+    int back;                       /* going back the way it came */
+    float z, go;                    /* the height it keeps meanwhile, and that with the room there is */
+    float found[3];                 /* where the roof was */
+    float slow, clear, still, turned; /* seconds: not climbing, nothing above, not moving, since the last turn */
+    int turns, tried;               /* which way: home, to its right, to its left, away; and how often it changed */
+} g_rth_roof;
+
+static void trail_add(const float *at) {
+    if (g_rth_state == 1 && g_rth_roof.out && g_rth_roof.back) return; /* it is being flown back */
+    if (g_trail_n && gap3(at, g_trail[g_trail_n - 1]) < TRAIL_STEP) return;
+    if (g_trail_n && gap3(at, g_trail[g_trail_n - 1]) > 6.0f) g_trail_n = 0; /* put somewhere else */
+    if (g_trail_n == TRAIL_MAX) memmove(g_trail, g_trail + 1, sizeof g_trail - sizeof *g_trail), g_trail_n--;
+    memcpy(g_trail[g_trail_n++], at, sizeof *g_trail);
+}
+
+/* How far the surface that way is, or -1 with none within reach. */
+static float rth_look(const float *at, float x, float y, float z, float reach) {
+    float o[3] = {at[0], at[1], at[2]}, d[3] = {x, y, z};
+    fpv_raycast_hit hit;
+    memset(&hit, 0, sizeof hit);
+    return cast(o, d, reach, &hit) >= 0 ? hit.distance : -1.0f;
+}
+
+/* Back along the trail: 0 at its end. */
+static int rth_back(const float *p, float way[2]) {
+    while (g_trail_n) {
+        const float *to = g_trail[g_trail_n - 1];
+        float level = hypotf(to[0] - p[0], to[1] - p[1]);
+        if ((level < 0.5f && fabsf(to[2] - p[2]) < 0.5f) || (g_trail_n > 1 && gap3(p, g_trail[g_trail_n - 2]) < gap3(p, to)) || g_rth_roof.still > 4.0f) {
+            g_trail_n--;
+            g_rth_roof.still = 0.0f;
+            continue;
+        }
+        int over = to[2] < p[2] && level > 0.15f; /* above where it came up: over there first, not down onto a beam */
+        float speed = fminf(2.5f, level * 2.0f) * (over ? 1.0f : fmaxf(0.25f, 1.0f - fabsf(to[2] - p[2])));
+        way[0] = level > 0.01f ? (to[0] - p[0]) / level * speed : 0.0f;
+        way[1] = level > 0.01f ? (to[1] - p[1]) / level * speed : 0.0f;
+        g_rth_roof.go = to[2];
+        if (over) { /* level, and off the deck: pressed against it, it would not slide */
+            float floor = rth_look(p, 0.0f, 0.0f, -1.0f, 1.0f), roof = rth_look(p, 0.0f, 0.0f, 1.0f, 1.0f);
+            g_rth_roof.go = p[2] + (roof < 0.0f ? 0.0f : floor >= 0.0f ? 0.5f * (roof - floor) : fminf(0.0f, roof - 0.5f));
+        }
+        return 1;
+    }
+    return 0;
+}
+
+/* While climbing: 1 to fly out instead, with the level velocity for it. `home`: the bearing home. */
+static int rth_roof(const fpv_frame *f, float dt, float home, float way[2]) {
+    static const float WAYS[4] = {0.0f, 1.5708f, -1.5708f, 3.1416f};
+    const float *p = f->position, *v = f->velocity;
+    if (!g_rth_roof.out) {
+        g_rth_roof.slow = v[2] < 0.3f ? g_rth_roof.slow + dt : 0.0f;
+        if (rth_look(p, 0.0f, 0.0f, 1.0f, 2.5f) < 0.0f && g_rth_roof.slow < 2.0f) return 0;
+        int back = g_rth_roof.back;
+        memset(&g_rth_roof, 0, sizeof g_rth_roof);
+        g_rth_roof.out = 1;
+        g_rth_roof.back = back && g_trail_n > 1;
+        g_rth_roof.z = p[2] - 1.0f;
+        memcpy(g_rth_roof.found, p, sizeof g_rth_roof.found);
+        logf_("rth: something overhead at %.1f m, flying out from under it%s", p[2], g_rth_roof.back ? ", further back the way it came" : "");
+    }
+    float floor = rth_look(p, 0.0f, 0.0f, -1.0f, 3.0f), roof = rth_look(p, 0.0f, 0.0f, 1.0f, 14.0f);
+    float low = floor >= 0.0f ? p[2] - floor + 1.5f : -1e9f, high = roof >= 0.0f ? p[2] + roof - 0.8f : 1e9f;
+    g_rth_roof.go = low > high ? 0.5f * (low + high) : fminf(high, fmaxf(low, g_rth_roof.z));
+    /* The mod's probes reach about 4 m up: from further below, the same roof only looks gone. */
+    int seen = g_rth_roof.found[2] - p[2] < 3.0f || hypotf(p[0] - g_rth_roof.found[0], p[1] - g_rth_roof.found[1]) > 12.0f;
+    g_rth_roof.clear = roof >= 0.0f || !seen ? 0.0f : g_rth_roof.clear + dt;
+    if (g_rth_roof.clear > 1.2f) {
+        int back = g_rth_roof.back;
+        memset(&g_rth_roof, 0, sizeof g_rth_roof);
+        g_rth_roof.back = back; /* under it again: on from here */
+        logf_("rth: clear above, climbing");
+        return 0;
+    }
+    g_rth_roof.still = dot3(v, v) < 0.25f ? g_rth_roof.still + dt : 0.0f;
+    g_rth_roof.turned += dt;
+    int stuck = g_rth_roof.still > 2.0f, was = g_rth_roof.turns;
+    int shut = 0; /* boxed in: looking for a way would only wedge it */
+    for (int k = 0; k < 4; k++) shut += rth_look(p, sinf(home + WAYS[k]), cosf(home + WAYS[k]), 0.0f, 2.5f) >= 0.0f;
+    if (!g_rth_roof.back && g_trail_n > 1 && (stuck || shut == 4 || g_rth_roof.tried >= 3)) {
+        g_rth_roof.back = 1;
+        g_rth_roof.still = 0.0f;
+        logf_("rth: no way out in sight, going back the way it came (%d points)", g_trail_n);
+    }
+    if (g_rth_roof.back) {
+        if (rth_back(p, way)) return 1;
+        g_rth_roof.back = g_rth_roof.tried = 0;
+        g_rth_roof.z = p[2];
+        logf_("rth: back at the start of the way it came");
+        stuck = 0;
+    }
+    float most = -1.0f;
+    for (int i = 0; i < (stuck ? 3 : 4); i++) {
+        /* Home again as soon as nothing is in the way there, else on as it goes, else another way. */
+        int k = i == 0 && g_rth_roof.turned > 2.5f && !stuck ? 0 : (was + i + stuck) % 4;
+        float x = sinf(home + WAYS[k]), y = cosf(home + WAYS[k]);
+        if (i == 0 && k != was && rth_look(p, x, y, 0.0f, 5.0f) >= 0.0f) k = was, x = sinf(home + WAYS[k]), y = cosf(home + WAYS[k]);
+        float room = rth_look(p, x, y, 0.0f, 2.5f);
+        if (room >= 0.0f) {
+            if (stuck && room > most) most = room, g_rth_roof.turns = k; /* the widest, with none free */
+            continue;
+        }
+        g_rth_roof.turns = k;
+        break;
+    }
+    if (g_rth_roof.turns != was || stuck) {
+        g_rth_roof.still = g_rth_roof.turned = 0.0f;
+        g_rth_roof.tried++;
+        logf_("rth: %s, going way %d", stuck ? "stuck" : "round something", g_rth_roof.turns);
+    }
+    way[0] = way[1] = 0.0f;
+    for (int k = 0; k < 4; k++) { /* and keep off whatever is close on any side */
+        float x = sinf(home + WAYS[k]), y = cosf(home + WAYS[k]), near_by = rth_look(p, x, y, 0.0f, 3.0f);
+        float speed = (k == g_rth_roof.turns ? 4.0f : 0.0f) - (near_by >= 0.0f ? (3.0f - near_by) * 1.5f : 0.0f);
+        way[0] += x * speed;
+        way[1] += y * speed;
+    }
+    return 1;
+}
+
 static void rth_set(int active, const char *reason) {
+    if (active && g_water_state) return; /* once it flies again */
     if (on_wing()) {
         if (active) wing_rth_toggle(reason);
         return;
@@ -2628,6 +2801,7 @@ static void rth_set(int active, const char *reason) {
             flip();
         }
         g_rth_state = 1;
+        memset(&g_rth_roof, 0, sizeof g_rth_roof);
         g_rth_started_us = qpc_us();
         float px = (g_bridge.pilot_valid && finite3(g_bridge.pilot)) ? g_bridge.pilot[0] : g_bridge.spawn[0];
         float py = (g_bridge.pilot_valid && finite3(g_bridge.pilot)) ? g_bridge.pilot[1] : g_bridge.spawn[1];
@@ -2854,7 +3028,13 @@ static void rth_poll_and_drive(const fpv_frame *f, float dt) {
     float vz_des = 0.0f;
     float roll_cmd = 0.0f, pitch_cmd = 0.0f, yaw_cmd = 0.0f;
     int use_acro = 0;
-    if (g_rth_state == 1) {
+    float way[2];
+    if (g_rth_state == 1 && rth_roof(f, dt, atan2f(dx, dy), way)) {
+        /* Level flight that way without turning first, so it also gets off a wall it touches. */
+        pitch_cmd = fminf(0.45f, fmaxf(-0.45f, (way[0] * fx + way[1] * fy - v_fwd) * 0.22f));
+        roll_cmd = fminf(0.45f, fmaxf(-0.45f, (way[0] * rx + way[1] * ry - v_right) * 0.22f));
+        vz_des = fminf(2.0f, fmaxf(-2.0f, (g_rth_roof.go - f->position[2]) * 0.8f));
+    } else if (g_rth_state == 1) {
         vz_des = fminf(5.5f, fmaxf(1.5f, (g_rth_target_z - f->position[2]) * 0.80f));
         pitch_cmd = fminf(0.22f, fmaxf(-0.22f, -v_fwd * 0.08f));
         roll_cmd = fminf(0.22f, fmaxf(-0.22f, -v_right * 0.08f));
@@ -2977,7 +3157,8 @@ static void set_flight_mode(int acro) {
     /* A mode button can simply be put where the menu wants it, so the next press goes on from there. */
     if (fpv_input_set_pilot_mode(!acro)) how = MODE_SWITCH;
     g_mode_quiet_us = qpc_us() + 100000.0;
-    if (g_swap_hold) g_swap_after = how; /* the hold flies on Angle: once the pilot has it */
+    if (g_water_state) g_water_after = how;
+    else if (g_swap_hold) g_swap_after = how; /* the hold flies on Angle: once the pilot has it */
     else cli_flight_mode(how);
     if (g_cam_prev[0]) g_cam_after = how; /* each quad keeps its own: again once it is back */
     logf_("flight mode: %s (from menu)", acro ? "ACRO" : "ANGLE");
@@ -3230,16 +3411,17 @@ static void handle_host_cmd(void) {
         save_settings();
         logf_("rth binding: kind %d idx %d flags %u", g_rth_aux_kind, g_rth_aux_index, g_rth_aux_flags);
     } else if (cmd == 21) {
-        static const wchar_t *const ABOUT_URLS[6] = {
+        static const wchar_t *const ABOUT_URLS[7] = {
             L"https://ko-fi.com/derafpv",
             L"https://derafpv.com/",
             L"https://www.youtube.com/@derafpv",
             L"https://www.instagram.com/derafpv/",
             L"https://www.tiktok.com/@derafpv0",
             L"https://x.com/derafpv",
+            L"https://github.com/0x-denzel/LeonidaFPV/releases/latest",
         };
         int idx = g_bridge.host_cmd_a;
-        if (idx >= 0 && idx < 6) {
+        if (idx >= 0 && idx < 7) {
             ShellExecuteW(NULL, L"open", ABOUT_URLS[idx], NULL, NULL, SW_SHOWNORMAL);
             logf_("about: opened link %d", idx);
         }
@@ -3272,6 +3454,7 @@ static void handle_host_cmd(void) {
         int choice = g_bridge.host_cmd_a;
         if (choice >= 0 && choice < LED_CHOICES) {
             wchar_t text[16];
+            choice = led_choice(choice);
             g_bridge.led_color = (uint32_t)choice;
             swprintf(text, 16, L"%d", choice);
             WritePrivateProfileStringW(L"settings", L"led_color", text, g_ini);
@@ -3290,6 +3473,35 @@ static void handle_host_cmd(void) {
         g_pad_flip = g_bridge.host_cmd_a;
         _snwprintf(text, 16, L"%d", g_pad_flip);
         WritePrivateProfileStringW(L"settings", L"pad_flip_button", text, g_ini);
+    } else if (cmd == 35) { /* the framing grid */
+        camera_set_grid(g_bridge.host_cmd_a);
+    } else if (cmd == 36) { /* what zooms (0 in, 1 out) and tilts (2 up, 3 down) */
+        if (g_bridge.host_cmd_a >= 0 && g_bridge.host_cmd_a < HOLDS)
+            hold_bind(g_bridge.host_cmd_a, g_bridge.host_cmd_b, g_bridge.host_cmd_c, g_bridge.host_cmd_flags);
+    } else if (cmd == 38) { /* the radio's gimbal dial, or -1 for none; the sticks keep their calibration */
+        int ax = -1, inv = 0, ana = 0;
+        fpv_radio_calibration cal;
+        memset(&cal, 0, sizeof cal);
+        cal.struct_size = sizeof cal;
+        fpv_input_get_gimbal_info(&ax, &inv, &ana);
+        for (int k = 0; k < 4; k++) cal.stick_axes[k] = -2;
+        cal.set_gimbal = 1;
+        cal.gimbal_axis = g_bridge.host_cmd_a >= 0 && g_bridge.host_cmd_a < 8 ? g_bridge.host_cmd_a : -1;
+        cal.gimbal_inverted = inv;
+        cal.gimbal_analog = ana;
+        cal.gimbal_min = -1.0f;
+        cal.gimbal_max = 1.0f;
+        fpv_result dial = fpv_input_apply_calibration(&cal);
+        poll_menu_sticks(NULL);
+        logf_("gimbal dial binding: axis %d: %s", cal.gimbal_axis, dial == FPV_OK ? "ok" : fpv_last_error());
+    } else if (cmd == 40) { /* water damage */
+        g_bridge.water_damage = g_bridge.host_cmd_a != 0;
+        WritePrivateProfileStringW(L"settings", L"water_damage", g_bridge.water_damage ? L"1" : L"0", g_ini);
+        logf_("water damage -> %s", g_bridge.water_damage ? "on" : "off");
+    } else if (cmd == 39) { /* where a drone that sinks comes back */
+        water_place(g_bridge.host_cmd_f);
+    } else if (cmd == 37) {
+        update_check();
     }
     InterlockedExchange(&g_bridge.host_cmd_done, req);
 }
@@ -3354,6 +3566,7 @@ static void pad_watch(void) {
             g_pad_flies = pad;
             rth_use_binding();
             record_use_binding();
+            hold_use_binding();
             sync_radio_flags_bridge();
         }
     }
@@ -3365,11 +3578,16 @@ static void pad_watch(void) {
     if (g_rth_bind[1].kind == 2 && g_rth_bind[1].index >= 0) reserved |= 1u << (g_rth_bind[1].index & 31);
     if (g_rec_bind[1].kind == 2 && g_rec_bind[1].index >= 0) reserved |= 1u << (g_rec_bind[1].index & 31);
     if (g_pad_flip >= 0) reserved |= 1u << (g_pad_flip & 31);
+    for (int i = 0; i < HOLDS; i++) /* zoom only in Camera mode; a control with another job keeps that */
+        if ((g_cam_mode || i >= 2) && g_pad_flies && g_hold_bind[i][1].kind == 2 && g_hold_bind[i][1].index >= 0 &&
+            !bind_elsewhere(g_bridge.aux_kind, g_bridge.aux_index, 2, g_hold_bind[i][1].index))
+            reserved |= 1u << (g_hold_bind[i][1].index & 31);
     if (g_pad_flies) /* one that is also held for something else has to reach it */
         for (int k = 0; k < 6; k++)
             if (g_bridge.aux_kind[k] == 2 && (g_bridge.aux_flags[k] & 4u)) reserved &= ~(1u << (g_bridge.aux_index[k] & 31));
-    int own = !g_drone || g_parked || g_rth_disarm_hold; /* the pad is the character's, or must arm anew */
-    fpv_input_set_pad_muted(own ? 2 : g_menu_mouse_open || (g_bridge.overlay_open & 1) || fpv_is_paused(), reserved);
+    int own = !g_drone || (g_parked && !g_hover) || g_rth_disarm_hold; /* the pad is the character's, or must arm anew */
+    /* Hovering, it is the character's too but stays armed for the way back. */
+    fpv_input_set_pad_muted(own ? 2 : g_hover || g_menu_mouse_open || (g_bridge.overlay_open & 1) || fpv_is_paused(), reserved);
 }
 
 /* Logs which device flies whenever it changes (libfpv logs each device it finds, with its guid). */
@@ -4337,8 +4555,10 @@ static int init_libfpv(void) {
 }
 
 static void spawn(void) {
+    water_clear();
     retire_track();
-    g_parked = 0;
+    camera_zoom_reset();
+    g_parked = g_hover = 0;
     g_rth_state = 0;
     g_rth_disarm_hold = 0;
     g_bridge.rth_state = 0;
@@ -4414,26 +4634,43 @@ static void spawn(void) {
 
 /* Upright where it is, at its current heading, lifted a little clear of what it lay on. */
 static void flip(void) {
-    if (!g_drone || g_bridge.track.mode == REPLAY_GOGGLES || g_bridge.track.mode == REPLAY_FREE) return;
+    if (!g_drone || g_water_state || g_bridge.track.mode == REPLAY_GOGGLES || g_bridge.track.mode == REPLAY_FREE) return;
     float at[3] = {g_bridge.position[0], g_bridge.position[1], g_bridge.position[2] + 0.3f};
     InterlockedIncrement(&g_bridge.hazard_seq);
     fpv_result r = fpv_drone_reset(g_drone, at, NULL);
     logf_("flipped upright at (%.2f, %.2f, %.2f): %s", at[0], at[1], at[2], r == FPV_OK ? "ok" : fpv_last_error());
 }
 
-/* F2 tapped in flight: the drone disarms on idle sticks (see host_thread), goes silent and falls
- * to rest, until it flies on. */
+/* F2 tapped in flight: in the air the drone stays there, hovering (camera_drive), until it flies on.
+ * On the ground, or a wing, it disarms on idle sticks (see host_thread) and comes to rest. */
 static void park(void) {
     retire_track();
     if (!g_drone || g_parked) return;
+    int wet = g_water_state != 0;
+    if (g_water_state == WATER_SINKS) water_respawn(); /* it waits in the air, not under the water */
+    int hover = (g_bridge.flags & FPV_DRONE_ARMED) && (wet || !(g_bridge.flags & (FPV_DRONE_ON_GROUND | FPV_DRONE_TURTLE))) &&
+                !on_wing() && !g_rth_disarm_hold;
+    if (hover) {
+        /* A mode fixed in the menu would not hear the assist's Angle: back to it afterwards. */
+        int pilot = fpv_input_get_pilot_mode(), angle = (g_bridge.flags & FPV_DRONE_MODE_ANGLE) != 0;
+        g_hover_after = wet ? g_water_after : g_swap_hold ? g_swap_after : -1;
+        if (!g_cam_mode && !wet && !g_swap_hold && !g_rth_state && pilot >= 0 && angle != (pilot & 1))
+            g_hover_after = angle ? MODE_ANGLE : MODE_ACRO;
+        if (!g_cam_mode && (g_hover_after >= 0 || g_rth_state)) cli_flight_mode(MODE_SWITCH);
+    }
     rth_set(0, "parked");
     record_stop("parked");
     camera_release();
+    if (g_swap_hold) {
+        g_swap_hold = 0;
+        sync_radio_flags_bridge();
+    }
     if (g_cam_mode) camera_save();
     g_rth_disarm_hold = 0;
     g_parked = 1;
-    logf_("drone parked at (%.2f, %.2f, %.2f): idle sticks, silent", g_bridge.position[0], g_bridge.position[1],
-          g_bridge.position[2]);
+    g_hover = hover;
+    logf_("drone parked at (%.2f, %.2f, %.2f): %s, silent", g_bridge.position[0], g_bridge.position[1],
+          g_bridge.position[2], hover ? "hovering" : "idle sticks");
     set_message("parked");
     InterlockedExchange(&g_bridge.state, STATE_PARKED);
 }
@@ -4442,9 +4679,20 @@ static void park(void) {
  * there. The pilot's radio is back: it arms as its arm switch says. */
 static void resume(void) {
     if (!g_drone || !g_parked) return;
+    int hover = g_hover;
     g_parked = 0;
+    g_hover = 0;
     g_rth_disarm_hold = 0;
     fpv_input_clear_channels();
+    if (hover) { /* no gap in what flies it; outside camera mode it is held until the pilot has it */
+        assist_fly(g_cam_out);
+        if (!g_cam_mode) {
+            g_swap_hold = 1;
+            g_swap_s = g_swap_side = 0.0f;
+            g_swap_after = g_hover_after;
+            sync_radio_flags_bridge();
+        }
+    }
     g_have_world = 0;
     g_base_count = 0;
     read_world();
@@ -4457,10 +4705,11 @@ static void resume(void) {
 }
 
 static void despawn(void) {
+    water_clear();
     retire_track();
     pad_remove();
     g_bridge.led_count = 0;
-    g_parked = 0;
+    g_parked = g_hover = 0;
     g_rth_state = 0;
     g_rth_disarm_hold = 0;
     g_bridge.rth_state = 0;
@@ -4533,14 +4782,10 @@ static DWORD WINAPI host_thread(void *arg) {
 
     /* B on an Xbox pad, Circle on a PlayStation one: flip upright, like F3. (libfpv's own
      * gamepad layout is patched to leave that button free; X / Square switches flight mode.) */
-    enum { CONTROL_FLIP = 1, CONTROL_TILT_UP, CONTROL_TILT_DOWN, CONTROL_RECORD, CONTROLS = 4 };
+    enum { CONTROL_FLIP = 1, CONTROL_RECORD, CONTROLS = 2 };
     fpv_control_desc controls[CONTROLS] = {
         {sizeof(fpv_control_desc), CONTROL_FLIP, "leonidafpv.flip_upright", "Flip upright",
          FPV_CONTROL_INSTANT, 0, FPV_GAMEPAD_EAST},
-        {sizeof(fpv_control_desc), CONTROL_TILT_UP, "leonidafpv.tilt_up", "Camera mode: tilt up",
-         FPV_CONTROL_HOLD, 0, FPV_GAMEPAD_DPAD_UP},
-        {sizeof(fpv_control_desc), CONTROL_TILT_DOWN, "leonidafpv.tilt_down", "Camera mode: tilt down",
-         FPV_CONTROL_HOLD, 0, FPV_GAMEPAD_DPAD_DOWN},
         {sizeof(fpv_control_desc), CONTROL_RECORD, "leonidafpv.record", "Record video",
          FPV_CONTROL_INSTANT, 0, FPV_GAMEPAD_BACK}};
     if (fpv_controls_set(controls, CONTROLS) != FPV_OK) logf_("game controls: %s", fpv_last_error());
@@ -4576,7 +4821,8 @@ static DWORD WINAPI host_thread(void *arg) {
         if (takes && g_drone && !g_parked && !menu_open) record_toggle("gamepad");
         pad_watch();
         pilot_mode_watch(frame.flags);
-        g_cam_pad_tilt = menu_open ? 0 : fpv_control_poll(CONTROL_TILT_UP, NULL) - fpv_control_poll(CONTROL_TILT_DOWN, NULL);
+        if (menu_open) update_menu_seen();
+        camera_controls(menu_open);
         record_poll();
         LONG opt = g_bridge.opt_request;
         if (opt != g_bridge.opt_done) {
@@ -4630,7 +4876,7 @@ static DWORD WINAPI host_thread(void *arg) {
             /* Parked: idle sticks, arm switch off, fresher than libfpv's 0.5 s, so the radio or
              * pad cannot reach the drone. Count 0: every channel at its idle value. */
             static const float idle[1] = {0.0f};
-            if (g_parked) fpv_input_set_channels(idle, 0);
+            if (g_parked && !g_hover) fpv_input_set_channels(idle, 0);
             /* Surface and riding state belongs to the paused live drone.
              * Do not advance it for the duration of a recording. */
             int watching = g_bridge.track.mode == REPLAY_GOGGLES || g_bridge.track.mode == REPLAY_FREE;
@@ -4650,7 +4896,7 @@ static DWORD WINAPI host_thread(void *arg) {
             }
             frame.struct_size = sizeof frame;
             if (!g_parked) rth_poll_and_drive(&frame, dt);
-            camera_drive(&frame, dt);
+            if (!water_drive(&frame, dt)) camera_drive(&frame, dt);
 #ifdef LEONIDA_PERSONAL_MACROS
             if (!g_parked && !g_rth_state && !g_cam_mode && !watching) personal_macros_poll_and_drive(&frame, dt);
 #endif
@@ -4688,12 +4934,16 @@ static DWORD WINAPI host_thread(void *arg) {
                  * radio, collision and vehicle probes keep the live pose. */
                 fpv_camera display = on_frame;
                 camera_level(&display, &frame, dt);
+                fpv_pad_tilt(dt);
                 if (g_cam_mode) cam_tilt = g_cam_tilt;
                 adjust_display_lens(&display, &frame, tick_us);
                 clear_camera(display.position);
                 write_camera(&display);
                 publish_osd(&frame);
                 int gpu_signal = analog_publish && send_analog(&frame);
+                /* The movie draws the grid, below the OSD. While recording that would be in the video:
+                 * then it goes on top of the finished picture, after the recorder took it. */
+                if (overlay_grid) overlay_grid(!watching && g_bridge.rec_state == 1 && picture_shown() ? (int)g_bridge.camera_grid : 0, g_opt[O_ASPECT] != 0);
                 publish_signal(&frame, gpu_signal);
                 publish_props(&frame, &on_frame);
                 g_bridge.flags = frame.flags;
@@ -4705,7 +4955,7 @@ static DWORD WINAPI host_thread(void *arg) {
                 g_bridge.capacity_mah = frame.battery.capacity_mah;
                 g_bridge.camera_tilt_deg = cam_tilt;
                 g_bridge.gimbal_live_deg = cam_tilt;
-                g_bridge.camera_fov_y = frame.camera.fov_y_degrees;
+                g_bridge.camera_fov_y = display.fov_y_degrees;
                 memcpy(g_bridge.cam_forward, display.forward, sizeof g_bridge.cam_forward);
                 memcpy(g_bridge.cam_right, display.right, sizeof g_bridge.cam_right);
                 if ((frame.flags & FPV_DRONE_ARMED) && !(frame.flags & FPV_DRONE_PAUSED)) {
@@ -4784,7 +5034,7 @@ static DWORD WINAPI host_thread(void *arg) {
         LARGE_INTEGER end;
         QueryPerformanceCounter(&end);
         LONGLONG wait_100ns;
-        if (g_drone && !g_parked) {
+        if (g_drone && (!g_parked || g_hover)) {
             /* Flying: a fixed clock of g_camera_hz, not a fixed wait after the work. */
             LONGLONG period = freq.QuadPart / g_camera_hz;
             next_due += period;

@@ -8,7 +8,7 @@ use core::sync::atomic::{AtomicI32, AtomicI64, Ordering};
 use zrox::{Error, Result, Vec3};
 
 const MAGIC: u32 = 0x5650_4C46;
-const VERSION: u32 = 23;
+const VERSION: u32 = 26;
 pub const MAX_SIGNAL_LINES: usize = 320;
 pub const SIGNAL_BYTES: usize = 5;
 pub const MAX_OPTIONS: usize = 20;
@@ -222,7 +222,7 @@ pub struct Bridge {
     tap: u32,
     /// 0 when it is not a wing, else 1 Acro, 2 Manual, 3 Loiter, 4 Return home.
     wing_mode: u32,
-    /// The LED colour chosen: 0 off, 1 Betaflight's, then one colour (LED_NAMES).
+    /// The LED colour chosen: 0 off, then one colour (LED_NAMES). 1 is no longer a choice.
     led_color: u32,
     led_count: u32,
     led_at: [[f32; 3]; 4],
@@ -247,9 +247,34 @@ pub struct Bridge {
     /// 2: the folder window is open.
     rec_ready: u32,
     rec_folder: [u8; 232],
+    // Bridge v24
+    zoom_input: i32,
+    /// 1 to 10 in camera mode, 0 outside it.
+    camera_zoom: f32,
+    /// 0 off, 1 3x3, 2 diagonals, 3 both.
+    camera_grid: u32,
+    /// What zooms in and out on the device that flies.
+    zoom_kind: [i32; 2],
+    zoom_index: [i32; 2],
+    /// 0 not asked, 1 asking, 2 this is the latest, 3 failed, else the newer version, 0xMMmmpp.
+    update_state: u32,
+    // Bridge v25
+    /// What tilts up and down on the device that flies.
+    tilt_kind: [i32; 2],
+    tilt_index: [i32; 2],
+    /// Bit 0 zoom in, 1 zoom out, 2 tilt up, 3 tilt down: that axis turned the other way.
+    hold_flags: u32,
+    // Bridge v26: water (water.h)
+    water_state: u32,
+    splash_seq: AtomicI32,
+    splash_kind: u32,
+    splash_at: [f32; 3],
+    splash_velocity: [f32; 3],
+    splash_heading: f32,
+    water_damage: u32,
 }
 
-pub const LED_NAMES: [&str; 9] = ["Off", "Betaflight", "Pink", "Cyan", "Blue", "Orange", "Green", "Red", "Purple"];
+pub const LED_NAMES: [&str; 9] = ["Off", "", "Pink", "Cyan", "Blue", "Orange", "Green", "Red", "Purple"];
 
 pub const REC_ON: u32 = 1;
 pub const REC_SAVING: u32 = 2;
@@ -337,6 +362,8 @@ pub struct DjiTelemetry {
     pub camera_mode: Option<u32>,
     /// The length of the video being recorded.
     pub rec_seconds: Option<u32>,
+    /// Camera mode's zoom, 1 to 10.
+    pub zoom: Option<f32>,
 }
 
 /// One coherent snapshot for the recorded aircraft. No member participates
@@ -544,8 +571,12 @@ const _: () = {
     assert!(core::mem::offset_of!(Bridge, race_in) == 10060);
     assert!(core::mem::offset_of!(Bridge, race_image) == 10088);
     assert!(core::mem::offset_of!(Bridge, rec_osd) == 10096);
-    assert!(core::mem::size_of::<Bridge>() == 10352);
+    assert!(core::mem::offset_of!(Bridge, zoom_input) == 10352);
+    assert!(core::mem::offset_of!(Bridge, water_state) == 10404);
+    assert!(core::mem::size_of::<Bridge>() == 10448);
 };
+
+pub const WATER_SINKS: u32 = 1;
 
 static mut BRIDGE: usize = 0;
 
@@ -940,6 +971,7 @@ impl Bridge {
                 rotation: read_volatile(addr_of!(self.rotation)),
                 camera_mode: self.camera_mode(),
                 rec_seconds: (self.rec_state() == REC_ON).then(|| read_volatile(addr_of!(self.rec_seconds))),
+                zoom: self.camera_zoom(),
             }
         }
     }
@@ -1192,6 +1224,36 @@ impl Bridge {
         self.send_host_cmd_args(31, on as i32, 0, 0, 0, [0.0; 4]);
     }
 
+    /// WATER_SINKS while a drone that water killed goes down, 2 while it is held in the air after.
+    pub fn water_state(&self) -> u32 {
+        unsafe { read_volatile(addr_of!(self.water_state)) }
+    }
+
+    pub fn splash_seq(&self) -> i32 {
+        self.splash_seq.load(Ordering::Acquire)
+    }
+
+    /// The last splash: where, the drone's velocity and heading, with the jet, and whether water killed it.
+    pub fn splash(&self) -> (Vec3, Vec3, f32, bool, bool) {
+        unsafe {
+            let v = |p: *const [f32; 3]| { let [x, y, z] = read_volatile(p); Vec3::new(x, y, z) };
+            let kind = read_volatile(addr_of!(self.splash_kind));
+            (v(addr_of!(self.splash_at)), v(addr_of!(self.splash_velocity)), read_volatile(addr_of!(self.splash_heading)), kind & 1 != 0, kind & 2 != 0)
+        }
+    }
+
+    pub fn water_place(&self, at: Vec3, heading: f32) {
+        self.send_host_cmd_args(39, 0, 0, 0, 0, [at.x, at.y, at.z, heading]);
+    }
+
+    pub fn water_damage(&self) -> bool {
+        unsafe { read_volatile(addr_of!(self.water_damage)) != 0 }
+    }
+
+    pub fn set_water_damage(&self, on: bool) {
+        self.send_host_cmd_args(40, on as i32, 0, 0, 0, [0.0; 4]);
+    }
+
     pub fn race_go_to(&self, at: Vec3, heading: f32) {
         self.send_host_cmd_args(30, 0, 0, 0, 0, [at.x, at.y, at.z, heading]);
     }
@@ -1217,6 +1279,56 @@ impl Bridge {
     /// The camera tilt keys, while held: -1 down, 1 up.
     pub fn set_tilt_input(&self, way: i32) {
         unsafe { write_volatile(addr_of!(self.tilt_input).cast_mut(), way) };
+    }
+
+    /// The camera zoom keys, while held: -1 out, 1 in.
+    pub fn set_zoom_input(&self, way: i32) {
+        unsafe { write_volatile(addr_of!(self.zoom_input).cast_mut(), way) };
+    }
+
+    /// 1 to 10 while camera mode is on.
+    pub fn camera_zoom(&self) -> Option<f32> {
+        Some(unsafe { read_volatile(addr_of!(self.camera_zoom)) }).filter(|&z| z >= 1.0)
+    }
+
+    /// 0 zooms in, 1 out.
+    /// What is held to zoom (0 in, 1 out) and tilt (2 up, 3 down): kind, index, and 1 for an axis
+    /// turned the other way.
+    pub fn hold_binding(&self, which: usize) -> (i32, i32, u32) {
+        let (kind, index) = if which < 2 {
+            unsafe { (read_volatile(addr_of!(self.zoom_kind)), read_volatile(addr_of!(self.zoom_index))) }
+        } else {
+            unsafe { (read_volatile(addr_of!(self.tilt_kind)), read_volatile(addr_of!(self.tilt_index))) }
+        };
+        let flags = unsafe { read_volatile(addr_of!(self.hold_flags)) };
+        (kind[which & 1], index[which & 1], flags >> which & 1)
+    }
+
+    pub fn bind_hold(&self, which: usize, kind: i32, index: i32, flags: u32) {
+        self.send_host_cmd_args(36, which as i32, kind, index, flags, [0.0; 4]);
+    }
+
+    /// The radio's gimbal dial, or -1 for none.
+    pub fn bind_dial(&self, axis: i32) {
+        self.send_host_cmd_args(38, axis, 0, 0, 0, [0.0; 4]);
+    }
+
+    /// The framing lines: 0 off, 1 3x3, 2 diagonals, 3 both.
+    pub fn camera_grid(&self) -> i32 {
+        unsafe { read_volatile(addr_of!(self.camera_grid)) as i32 }
+    }
+
+    /// See `update_state`.
+    pub fn update_state(&self) -> u32 {
+        unsafe { read_volatile(addr_of!(self.update_state)) }
+    }
+
+    pub fn check_for_update(&self) {
+        self.send_host_cmd(37);
+    }
+
+    pub fn set_camera_grid(&self, lines: i32) {
+        self.send_host_cmd_args(35, lines, 0, 0, 0, [0.0; 4]);
     }
 
     pub fn rec_state(&self) -> u32 {

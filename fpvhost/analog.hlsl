@@ -20,6 +20,35 @@ Vertex vertex(uint i : SV_VertexID) {
     v.position = float4(v.uv * float2(2,-2) + float2(-1,1),0,1);
     return v;
 }
+// The framing grid. Lines 0-3 are the thirds, 4-5 the diagonals; six corners each, no vertex buffer.
+cbuffer Grid : register(b2) {
+    float2 screen;              // pixels
+    float gridWidth, halfLine;  // the picture's share of the screen's width, and pixels
+    uint firstLine;
+    float gridWhite;            // the code for white: 1, less when HDR
+};
+struct Line { float4 position : SV_Position; noperspective float off : TEXCOORD0; };
+Line gridline(uint i : SV_VertexID) {
+    const float2 ends[12] = {{1/3.,0},{1/3.,1},{2/3.,0},{2/3.,1},{0,1/3.},{1,1/3.},{0,2/3.},{1,2/3.},{0,0},{1,1},{0,1},{1,0}};
+    uint n = firstLine + i/6, corner = i%6;
+    float2 area = screen*float2(gridWidth,1), from = float2((screen.x-area.x)/2,0);
+    float2 a = from+ends[n*2]*area, b = from+ends[n*2+1]*area;
+    // The thirds sit on whole pixels: between two they would be half as bright.
+    if (n<2) a.x = b.x = floor(a.x)+.5;
+    else if (n<4) a.y = b.y = floor(a.y)+.5;
+    float2 along = normalize(b-a);
+    bool far = corner==1 || corner==2 || corner==4, right = corner>=2 && corner<=4;
+    Line v;
+    v.off = (right?1:-1)*(halfLine*2+1);
+    float2 at = (far?b:a)+float2(-along.y,along.x)*v.off;
+    v.position = float4(at/screen*float2(2,-2)+float2(-1,1),0,1);
+    return v;
+}
+// White with a soft dark edge, so it shows on sky and street alike. Premultiplied.
+float4 gridcolour(Line v) : SV_Target {
+    float light = .55*saturate(halfLine+.5-abs(v.off)), dark = .22*saturate(halfLine*2+1-abs(v.off));
+    return float4((gridWhite*light).xxx,light+dark*(1-light));
+}
 float3 fetch(float2 uv) { return picture.SampleLevel(bilinear,uv,0).rgb; }
 float noise(float2 p) {
     float3 q = frac(float3(p.xyx) * float3(.1031,.1030,.0973));

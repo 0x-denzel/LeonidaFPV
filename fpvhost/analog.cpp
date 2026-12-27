@@ -8,6 +8,7 @@
 #include <cmath>
 #include <atomic>
 #include <new>
+#include <utility>
 #include <cstdio>
 #include <cstdint>
 #include <mfapi.h>
@@ -20,6 +21,7 @@
 #include <d3d10.h>
 #include <d3d11.h>
 #include <mftransform.h>
+#include <strmif.h>
 #include "analog.h"
 #include "analog_shader.h"
 using Microsoft::WRL::ComPtr;
@@ -241,12 +243,135 @@ struct Renderer {
 // A new target waits for old private textures to retire by bypassing, never blocking.
 Renderer *renderer;
 #include "recorder.h"
+// The framing grid. On its own, not part of Renderer: it also shows over a clean digital picture.
+std::atomic<unsigned> gridWanted{0}; // lines | wide<<2
+std::atomic<ULONGLONG> gridAsked{0};
+bool drawable(const D3D12_RESOURCE_DESC &d) {
+    return d.Dimension==D3D12_RESOURCE_DIMENSION_TEXTURE2D && d.SampleDesc.Count==1 && d.DepthOrArraySize==1 &&
+        d.MipLevels==1 && (d.Flags&D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET) &&
+        (d.Format==DXGI_FORMAT_R8G8B8A8_UNORM || d.Format==DXGI_FORMAT_B8G8R8A8_UNORM || d.Format==DXGI_FORMAT_R10G10B10A2_UNORM);
+}
+struct Grid {
+    ComPtr<ID3D12Device> device;
+    ComPtr<ID3D12CommandQueue> queue;
+    ComPtr<ID3D12Fence> fence;
+    ComPtr<ID3D12RootSignature> root;
+    ComPtr<ID3D12DescriptorHeap> rtv;
+    ComPtr<ID3D12PipelineState> pipeline;
+    struct { ComPtr<ID3D12CommandAllocator> pool; ComPtr<ID3D12GraphicsCommandList> list; UINT64 completed=0; } frames[N];
+    UINT64 submitted=0;
+    DXGI_FORMAT format=DXGI_FORMAT_UNKNOWN;
+    bool broken=false;
+    bool ready() const {return !submitted || fence->GetCompletedValue()>=submitted;}
+    bool check(HRESULT hr,int line) {
+        if(SUCCEEDED(hr)) return true;
+        trace("grid: GPU step %d failed 0x%08lx; off",line,(unsigned long)hr);
+        broken=true; return false;
+    }
+#define CHECK(x) do {if(!check((x),__LINE__)) return false;} while(0)
+    bool init(ID3D12CommandQueue *q,DXGI_FORMAT f) {
+        queue=q; format=f;
+        CHECK(q->GetDevice(IID_PPV_ARGS(&device)));
+        CHECK(device->CreateFence(0,D3D12_FENCE_FLAG_NONE,IID_PPV_ARGS(&fence)));
+        D3D12_ROOT_PARAMETER arg{};
+        arg.ParameterType=D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+        arg.Constants={2,0,6};
+        arg.ShaderVisibility=D3D12_SHADER_VISIBILITY_ALL;
+        D3D12_ROOT_SIGNATURE_DESC desc{1,&arg,0,nullptr,D3D12_ROOT_SIGNATURE_FLAG_NONE};
+        ComPtr<ID3DBlob> blob;
+        auto proc=GetProcAddress(GetModuleHandleW(L"d3d12.dll"),"D3D12SerializeRootSignature");
+        decltype(&D3D12SerializeRootSignature) serialize=nullptr;
+        memcpy(&serialize,&proc,sizeof(proc));
+        if(!serialize) return false;
+        CHECK(serialize(&desc,D3D_ROOT_SIGNATURE_VERSION_1,&blob,nullptr));
+        CHECK(device->CreateRootSignature(0,blob->GetBufferPointer(),blob->GetBufferSize(),IID_PPV_ARGS(&root)));
+        D3D12_DESCRIPTOR_HEAP_DESC heap{D3D12_DESCRIPTOR_HEAP_TYPE_RTV,N,D3D12_DESCRIPTOR_HEAP_FLAG_NONE,0};
+        CHECK(device->CreateDescriptorHeap(&heap,IID_PPV_ARGS(&rtv)));
+        D3D12_GRAPHICS_PIPELINE_STATE_DESC p{};
+        p.pRootSignature=root.Get();
+        p.VS={fx_gridline,sizeof(fx_gridline)}; p.PS={fx_gridcolour,sizeof(fx_gridcolour)};
+        p.SampleMask=UINT_MAX; p.SampleDesc.Count=1; p.NumRenderTargets=1; p.RTVFormats[0]=format;
+        p.RasterizerState.FillMode=D3D12_FILL_MODE_SOLID;
+        p.RasterizerState.CullMode=D3D12_CULL_MODE_NONE;
+        p.RasterizerState.DepthClipEnable=TRUE;
+        p.PrimitiveTopologyType=D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+        auto &blend=p.BlendState.RenderTarget[0];
+        blend.BlendEnable=TRUE;
+        blend.SrcBlend=D3D12_BLEND_ONE; blend.DestBlend=D3D12_BLEND_INV_SRC_ALPHA;
+        blend.SrcBlendAlpha=D3D12_BLEND_ZERO; blend.DestBlendAlpha=D3D12_BLEND_ONE;
+        blend.BlendOp=blend.BlendOpAlpha=D3D12_BLEND_OP_ADD;
+        blend.LogicOp=D3D12_LOGIC_OP_NOOP;
+        blend.RenderTargetWriteMask=D3D12_COLOR_WRITE_ENABLE_ALL;
+        CHECK(device->CreateGraphicsPipelineState(&p,IID_PPV_ARGS(&pipeline)));
+        for(auto &fr:frames) {
+            CHECK(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&fr.pool)));
+            CHECK(device->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,fr.pool.Get(),nullptr,IID_PPV_ARGS(&fr.list)));
+            CHECK(fr.list->Close());
+        }
+        return true;
+    }
+    bool draw(ID3D12Resource *back,unsigned lines,bool wide,bool pq) {
+        const UINT idx=submitted%N;
+        auto &f=frames[idx];
+        const UINT64 done=fence->GetCompletedValue();
+        if(done==UINT64_MAX) {broken=true; return false;}
+        if(done<f.completed) return true; // never wait: this picture goes without
+        const auto d=back->GetDesc();
+        const float w=float(d.Width),h=float(d.Height);
+        CHECK(f.pool->Reset());
+        auto *cmd=f.list.Get();
+        CHECK(cmd->Reset(f.pool.Get(),nullptr));
+        D3D12_RESOURCE_BARRIER b{};
+        b.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        b.Transition={back,D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,D3D12_RESOURCE_STATE_PRESENT,D3D12_RESOURCE_STATE_RENDER_TARGET};
+        cmd->ResourceBarrier(1,&b);
+        auto rt=rtv->GetCPUDescriptorHandleForHeapStart();
+        rt.ptr+=idx*device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
+        device->CreateRenderTargetView(back,nullptr,rt);
+        cmd->OMSetRenderTargets(1,&rt,FALSE,nullptr);
+        const D3D12_VIEWPORT vp{0,0,w,h,0,1};
+        const D3D12_RECT clip{0,0,LONG(d.Width),LONG(d.Height)};
+        cmd->RSSetViewports(1,&vp); cmd->RSSetScissorRects(1,&clip);
+        cmd->SetGraphicsRootSignature(root.Get());
+        cmd->SetPipelineState(pipeline.Get());
+        cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        struct { float w,h,width,half; UINT first; float white; } c{w,h,wide?1.f:fminf(1.f,4.f*h/(3.f*w)),
+            fmaxf(.5f,h/1440.f),lines&1?0u:4u,pq?.58f:1.f};
+        cmd->SetGraphicsRoot32BitConstants(0,6,&c,0);
+        cmd->DrawInstanced(6*((lines&1?4:0)+(lines&2?2:0)),1,0,0);
+        std::swap(b.Transition.StateBefore,b.Transition.StateAfter);
+        cmd->ResourceBarrier(1,&b);
+        CHECK(cmd->Close());
+        ID3D12CommandList *lists[]={cmd};
+        queue->ExecuteCommandLists(1,lists);
+        f.completed=++submitted;
+        CHECK(queue->Signal(fence.Get(),submitted));
+        return true;
+    }
+#undef CHECK
+};
+Grid *grid;
+unsigned gridNow() {
+    const unsigned want=gridWanted.load();
+    return want&3 && GetTickCount64()-gridAsked.load()<150 ? want : 0;
+}
+void drawGrid(ID3D12CommandQueue *q,ID3D12Resource *back,unsigned want,bool pq) {
+    const auto d=back->GetDesc();
+    if(!drawable(d) || (grid && grid->broken)) return;
+    if(grid && (grid->queue.Get()!=q || grid->format!=d.Format)) {
+        if(!grid->ready()) return;
+        delete grid; grid=nullptr;
+    }
+    if(!grid) {
+        grid=new(std::nothrow) Grid;
+        if(!grid) return;
+        if(!grid->init(q,d.Format)) {grid->broken=true;return;}
+    }
+    grid->draw(back,want&3,want&4,pq && d.Format==DXGI_FORMAT_R10G10B10A2_UNORM);
+}
 void process(ID3D12CommandQueue *q, ID3D12Resource *back, const AnalogFeed &v) {
     auto d=back->GetDesc();
-    if (d.Dimension!=D3D12_RESOURCE_DIMENSION_TEXTURE2D || d.SampleDesc.Count!=1 ||
-        d.DepthOrArraySize!=1 || d.MipLevels!=1 || !(d.Flags&D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET) ||
-        (d.Format!=DXGI_FORMAT_R8G8B8A8_UNORM && d.Format!=DXGI_FORMAT_B8G8R8A8_UNORM &&
-         d.Format!=DXGI_FORMAT_R10G10B10A2_UNORM)) return;
+    if(!drawable(d)) return;
     if(renderer && renderer->broken) return;
     if(renderer && (renderer->queue.Get()!=q || renderer->width!=d.Width || renderer->height!=d.Height ||
                      renderer->format!=d.Format || renderer->lines!=v.height)) {
@@ -298,14 +423,17 @@ void renderChain(IDXGISwapChain *chain) {
     AnalogFeed v{};
     const bool receive=mode==2 && readFeed(v);
     Recorder *take=recording.load();
-    if(!receive && !take) return;
+    const unsigned lines=gridNow();
+    if(!receive && !take && !lines) return;
     ComPtr<IDXGISwapChain3> sc;
     if(FAILED(chain->QueryInterface(IID_PPV_ARGS(&sc)))) return;
     ComPtr<ID3D12Resource> buffer;
     if(FAILED(sc->GetBuffer(sc->GetCurrentBackBufferIndex(),IID_PPV_ARGS(&buffer)))) return;
     if(receive) process(q.Get(),buffer.Get(),v);
-    // Last, so the video has the analog picture and the OSD as the player sees them.
-    if(take) take->capture(q.Get(),buffer.Get(),colourSpace==DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020);
+    const bool pq=colourSpace==DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+    // The video has the analog picture and the OSD as the player sees them, but not the grid.
+    if(take) take->capture(q.Get(),buffer.Get(),pq);
+    if(lines) drawGrid(q.Get(),buffer.Get(),lines,pq);
 }
 // DXGI can't be asked which colour space is in use, only told: remember what the game says.
 HRESULT STDMETHODCALLTYPE space(IDXGISwapChain3 *chain,DXGI_COLOR_SPACE_TYPE type) {
@@ -362,6 +490,10 @@ extern "C" __declspec(dllexport) AnalogPublish analog_start_v2(Log log,int reque
     }
     trace("analog: watching for translator output, mode=%d receiver=" ANALOG_VERSION "",mode);
     return publish;
+}
+extern "C" __declspec(dllexport) void overlay_grid(int lines,int wide) {
+    gridWanted=unsigned(lines&3)|(wide?4u:0u);
+    gridAsked=GetTickCount64();
 }
 extern "C" __declspec(dllexport) int recorder_start_v3(const RecorderSettings *want) {
     if(!trace || !want || !want->path || lstrlenW(want->path)>=MAX_PATH*2 || !presents.load()) {

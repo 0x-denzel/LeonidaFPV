@@ -79,7 +79,7 @@ const DEFAULT_W: i32 = 960;
 const DEFAULT_H: i32 = 600;
 const MIN_W: i32 = 820;
 const MIN_H: i32 = 550;
-const MAX_VISIBLE_ROWS: usize = 4;
+const MAX_VISIBLE_ROWS: usize = 5;
 
 const fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
     (r as u32) | ((g as u32) << 8) | ((b as u32) << 16)
@@ -195,7 +195,7 @@ impl Layout {
 
     fn row(&self, idx: usize) -> RECT {
         let avail_h = (self.panel_bot - self.panel_top - 64).max(260);
-        let step = (avail_h / 5).clamp(52, 66);
+        let step = (avail_h / (MAX_VISIBLE_ROWS as i32 + 1)).clamp(50, 66);
         let row_h = step - 8;
         let top = self.panel_top + 50 + (idx as i32) * step;
         RECT {

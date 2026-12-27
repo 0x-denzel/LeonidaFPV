@@ -372,6 +372,10 @@ pub fn update(game: &Game<'_>, drone: Option<(Vec3, Vec3)>, reactions: Option<bo
             continue;
         }
         let Ok(pos) = p.position() else { continue };
+        let sent = s.people.iter().any(|q| q.address == e.address() && q.slot == e.slot() && q.walking.is_some());
+        if p.velocity().map_or(true, |v| v.length() > if sent { RIDING_FOR_SURE } else { RIDING }) {
+            continue;
+        }
         // Story and mission characters are left alone: a hit must not hurt them or break a mission.
         if !p.is_ambient().unwrap_or(false) {
             continue;
@@ -649,6 +653,13 @@ fn walk_away(game: &Game<'_>, s: &mut State, i: usize, p: &zrox::Ped<'_>, pos: V
     set_off(game, s, i, p, pos, drone, velocity, t.walk_away, gait, now + t.walk_away_ms, now, None);
 }
 
+/// Faster than this (m/s) without the mod having sent them running: they ride something, also where
+/// `Ped::vehicle` knows of none. A rider told to walk, and the walk called off again, is the last
+/// thing the game did before it crashed on that same person on 27 Dec 2026.
+const RIDING: f32 = 5.0;
+/// Faster than anyone sprints.
+const RIDING_FOR_SURE: f32 = 8.5;
+
 /// How far a person must get in `HEADWAY_MS` to count as getting somewhere (m).
 const HEADWAY_M: f32 = 0.5;
 const HEADWAY_MS: u64 = 2000;
@@ -693,6 +704,13 @@ fn tend(game: &Game<'_>, s: &mut State, i: usize, p: &zrox::Ped<'_>, now: u64) {
     let Some((task, until)) = person.walking else { return };
     let Ok(pos) = p.position() else { return };
     let flat = |v: Vec3| Vec3::new(v.x, v.y, 0.0);
+    if p.vehicle().ok().flatten().is_some() || p.velocity().map_or(true, |v| v.length() > RIDING_FOR_SURE) {
+        // They got on something meanwhile: what they do there is the game's, so nothing is called off.
+        zrox::log!("leonidafpv: ped {:#x}/{} rides now: left alone", person.address, person.slot);
+        s.people[i].walking = None;
+        s.people[i].escaping = false;
+        return;
+    }
     let escaping = person.escaping;
     let goal = if escaping { t.escape_distance } else { t.walk_away };
     let arrived = flat(pos - person.target).length() < ARRIVED_M;

@@ -179,6 +179,66 @@ int main(int argc,char**) {
             }
             dst->Unmap(0,nullptr);
         }
+        // The framing grid alone, over plain grey, also in the 4:3 picture of the second size.
+        publishFrame(nullptr);
+        std::vector<float> row(desc.Width);
+        auto grab=[&](int lines,UINT y,bool stale) -> int {
+            auto h=rt->GetCPUDescriptorHandleForHeapStart();
+            dev->CreateRenderTargetView(back.Get(),nullptr,h);
+            HR(alloc->Reset());HR(list->Reset(alloc.Get(),nullptr));
+            barrier(back.Get(),D3D12_RESOURCE_STATE_PRESENT,D3D12_RESOURCE_STATE_RENDER_TARGET);
+            const float gray[]={.2f,.2f,.2f,1};
+            list->ClearRenderTargetView(h,gray,0,nullptr);
+            barrier(back.Get(),D3D12_RESOURCE_STATE_RENDER_TARGET,D3D12_RESOURCE_STATE_PRESENT);
+            TEST(submit());
+            overlay_grid(lines,test!=1);
+            if(stale) Sleep(200);
+            renderChain(sc.Get());
+            D3D12_RESOURCE_DESC bd{};bd.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;
+            bd.Width=desc.Width*4;bd.Height=bd.DepthOrArraySize=bd.MipLevels=bd.SampleDesc.Count=1;
+            bd.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+            D3D12_HEAP_PROPERTIES props{};props.Type=D3D12_HEAP_TYPE_READBACK;
+            ComPtr<ID3D12Resource> dst;
+            HR(dev->CreateCommittedResource(&props,D3D12_HEAP_FLAG_NONE,&bd,D3D12_RESOURCE_STATE_COPY_DEST,nullptr,IID_PPV_ARGS(&dst)));
+            HR(alloc->Reset());HR(list->Reset(alloc.Get(),nullptr));
+            barrier(back.Get(),D3D12_RESOURCE_STATE_PRESENT,D3D12_RESOURCE_STATE_COPY_SOURCE);
+            D3D12_TEXTURE_COPY_LOCATION from{},to{};
+            from.pResource=back.Get();from.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+            to.pResource=dst.Get();to.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+            to.PlacedFootprint.Footprint={desc.Format,desc.Width,1,1,desc.Width*4};
+            D3D12_BOX box{0,y,0,desc.Width,y+1,1};
+            list->CopyTextureRegion(&to,0,0,0,&from,&box);
+            barrier(back.Get(),D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_PRESENT);
+            TEST(submit());
+            void *bytes=nullptr;HR(dst->Map(0,nullptr,&bytes));
+            const unsigned max=test?1023:255;
+            for(UINT i=0;i<desc.Width;i++) row[i]=float(((UINT*)bytes)[i]&max)/max;
+            dst->Unmap(0,nullptr);
+            return 0;
+        };
+        const float area=test==1?desc.Height*4/3.f:float(desc.Width), edge=(desc.Width-area)/2;
+        const UINT high=desc.Height/6; // between the lines across
+        auto lit=[&](float share) { // the brightest pixel near this place in the picture
+            float most=0; const int at=int(edge+share*area);
+            for(int i=at-2;i<=at+2;i++) if(i>=0 && i<int(desc.Width)) most=fmaxf(most,row[i]);
+            return most;
+        };
+        auto count=[&]() { int n=0; for(float v:row) n+=v>.35f; return n; };
+        if(grab(0,high,false)) return 1;
+        TEST(count()==0 && lit(1/3.f)<.21f);
+        if(grab(1,high,false)) return 1;
+        report("grid: thirds %.2f %.2f, %d lit in the row",lit(1/3.f),lit(2/3.f),count());
+        TEST(lit(1/3.f)>.5f && lit(2/3.f)>.5f && lit(.5f)<.21f && lit(1/6.f)<.21f && count()<=int(desc.Height/200));
+        if(grab(1,desc.Height/3,false)) return 1;
+        TEST(lit(.05f)>.4f && lit(.5f)>.4f && lit(.95f)>.4f && (test!=1 || (row[0]<.21f && row[desc.Width-1]<.21f)));
+        if(grab(2,high,false)) return 1;
+        report("grid: diagonals %.2f %.2f",lit(1/6.f),lit(5/6.f));
+        TEST(lit(1/6.f)>.45f && lit(5/6.f)>.45f && lit(1/3.f)<.21f && lit(2/3.f)<.21f);
+        if(grab(3,high,false)) return 1;
+        TEST(lit(1/6.f)>.45f && lit(1/3.f)>.5f && lit(2/3.f)>.5f && lit(5/6.f)>.45f);
+        if(grab(3,high,true)) return 1; // the host went quiet
+        TEST(count()==0 && !grid->broken && renderer->submitted==9);
+        overlay_grid(0,1);
         back.Reset();
         publishFrame(nullptr);HR(sc->Present(0,0));TEST(renderer->submitted==9);
         AnalogFeed a{test==1?576u:480u,15,test==1?0u:1u,205,52,.55f,{}};

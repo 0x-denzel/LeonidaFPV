@@ -35,15 +35,20 @@ static void record_stop(const char *why) {
  * recorder itself leaves out the menu's first moments. The game's blur fades out for up to 0.9 s
  * once it runs again, so the recording waits for that too. */
 static void record_hold(int on) {
-    static int held;
-    static double paused_us;
+    static int held, was;
+    static double paused_us, started_us;
+    int running = g_bridge.rec_state == 1;
+    if (running && !was) started_us = qpc_us();
+    was = running;
     if (on) paused_us = qpc_us();
     else if (held && qpc_us() - paused_us < 1050000.0) on = 1;
+    /* The game still shows the movie's grid for a frame or two: the video starts without it. */
+    if (running && g_bridge.camera_grid && qpc_us() - started_us < 250000.0) on = 1;
     if (!g_rec_pause || g_bridge.rec_state != 1) held = 0; /* each recording starts running */
     else if (on != held) {
         held = on;
         g_rec_pause(on);
-        logf_("recording: %s", on ? "held while the game is paused" : "goes on");
+        logf_("recording: %s", on ? "held" : "goes on");
     }
 }
 

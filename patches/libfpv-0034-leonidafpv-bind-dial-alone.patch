@@ -1,0 +1,66 @@
+diff --git a/src/client/input/input.cpp b/src/client/input/input.cpp
+index fb97507..0205425 100644
+--- a/src/client/input/input.cpp
++++ b/src/client/input/input.cpp
+@@ -1195,7 +1195,9 @@ bool InputManager::applyCalibration(const RadioCalibrationSpec &spec) {
+     if (!name.empty()) m.name = name;
+     if (m.guid.empty()) return false;
+ 
+-    for (int c = 0; c < 4; c++) {
++    // LeonidaFPV: four sticks on axis -2 stay as they are, to set the gimbal dial alone.
++    const bool sticks = std::any_of(std::begin(spec.stickAxes), std::end(spec.stickAxes), [](int a) { return a != -2; });
++    for (int c = 0; sticks && c < 4; c++) {
+         ChannelBinding &b = m.channels[c];
+         b = ChannelBinding{};
+         b.axis = spec.stickAxes[c];
+@@ -1205,7 +1207,7 @@ bool InputManager::applyCalibration(const RadioCalibrationSpec &spec) {
+         b.max = spec.stickMax[c];
+         if (b.max <= b.min + 0.05f) { b.min = -1.0f; b.max = 1.0f; }
+     }
+-    m.deadzone = std::clamp(spec.deadzone, 0.0f, 0.15f);
++    if (sticks) m.deadzone = std::clamp(spec.deadzone, 0.0f, 0.15f);
+     if (spec.setGimbal) {
+         m.gimbalTilt = ChannelBinding{};
+         m.gimbalTilt.axis = spec.gimbalAxis;
+@@ -1215,13 +1217,13 @@ bool InputManager::applyCalibration(const RadioCalibrationSpec &spec) {
+         m.gimbalTilt.min = std::min(-1.0f, spec.gimbalMin);
+         m.gimbalTilt.max = std::max(1.0f, spec.gimbalMax);
+     }
+-    m.complete = true;
++    if (sticks) m.complete = true;
+ 
+     auto it = std::find_if(m_mappings.begin(), m_mappings.end(), [&](const DeviceMapping &x) { return x.guid == m.guid; });
+     if (it != m_mappings.end()) *it = m;
+     else m_mappings.push_back(m);
+     m_activeGuid = m.guid;
+-    m_toggleGuid.clear();
++    if (sticks) m_toggleGuid.clear();
+     m_wizardActive = false;
+     saveMappings();
+     return true;
+diff --git a/tests/test_input.cpp b/tests/test_input.cpp
+index c15f3db..c4457b7 100644
+--- a/tests/test_input.cpp
++++ b/tests/test_input.cpp
+@@ -690,6 +690,21 @@ int main() {
+         RawRadioSnapshot snap;
+         CHECK(gim.rawRadioSnapshot(snap) && snap.complete && snap.auxKind[0] == 2 && snap.auxIndex[0] == 7 &&
+               std::fabs(snap.deadzone - 0.10f) < 1e-4f, "applyCalibration preserves AUX1 and deadzone");
++        // LeonidaFPV: the dial alone. Sticks on axis -2 keep their calibration, deadzone and switches.
++        spec.stickInverted[1] = true; spec.stickCenter[0] = 0.05f;
++        CHECK(gim.applyCalibration(spec), "calibrate with a turned stick");
++        RadioCalibrationSpec dial;
++        for (int &axis : dial.stickAxes) axis = -2;
++        dial.setGimbal = true; dial.gimbalAxis = -1;
++        DeviceMapping kept;
++        CHECK(gim.applyCalibration(dial) && gim.getMapping(radio.guid, kept) && kept.gimbalTilt.axis == -1, "the dial is cleared");
++        dial.gimbalAxis = 5;
++        CHECK(gim.applyCalibration(dial) && gim.getMapping(radio.guid, kept) && kept.gimbalTilt.axis == 5, "the dial is bound");
++        CHECK(kept.complete && kept.channels[1].axis == 1 && kept.channels[1].inverted && std::fabs(kept.channels[0].center - 0.05f) < 1e-5f &&
++              std::fabs(kept.deadzone - 0.10f) < 1e-4f && kept.channels[kAux1].button == 7, "binding the dial leaves the sticks alone");
++        spec.stickInverted[1] = false; spec.stickCenter[0] = 0.0f;
++        CHECK(gim.applyCalibration(spec), "calibrate again");
++
+         rc.axes = {0.06f, 0.0f, -1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+         devices = {rc};
+         t += 0.01; gim.update(t, 0.01f, out, lost);

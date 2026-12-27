@@ -2,7 +2,36 @@
 
 All notable changes to LeonidaFPV are documented in this file.
 
-## [Unreleased]
+## [1.3.0] - 2026-12-27
+
+### Added
+- **Zoom in Camera mode:** hold the D-pad's up or down, or `+` / `-`, to go from 1x to 10x. The OSD shows the level, such as `2.4x`, and turning and tilting slow down as you get closer. `Zoom in` and `Zoom out` can be bound to other controls in `RADIO`, and the keys keep working whatever you bind. Taking off or leaving Camera mode goes back to 1x.
+- **Framing grid:** `CAMERA → Grid` draws 3x3 lines, diagonals or both over the picture, in every flight mode. The lines stay out of your videos.
+- **Water splashes and water damage:** every drone makes a splash when it goes into water, bigger when it is heavy or fast. The DJI Mavic 3, DJI Avata 2 and the INAV wings now sink, and come back in the air a moment later. The other drones survive it as before. `Water damage` in `FLY` turns the sinking off.
+- **Update check:** `ABOUT → Check for updates` says when a newer version is out and opens its download page. The mod also asks GitHub once per session, when you first open the menu, and then shows a new version at the bottom left of the menu. The request has nothing about you in it.
+
+### Changed
+- On a gamepad the D-pad's right and left now tilt the camera up and down in every flight mode, Angle and Acro included. In Camera mode the right and left triggers do it too. `Tilt up` and `Tilt down` in `RADIO` move it to other controls, on a radio too, and `PgUp` / `PgDn` tilt in every mode.
+- `RADIO → CONTROL → Gimbal dial` binds the dial in place and can be cleared, instead of opening the calibration page. A dial or switch that already has a job is refused, and zoom or tilt can use the two ways of one dial.
+- **`F2` in the air leaves the drone hovering** where it is, with its props turning, instead of dropping it. Tap `F2` again to fly on. In Angle and Acro it holds its place until your throttle is about where it hovers. On the ground it still disarms, and a wing still comes down.
+- The LED light choice `Betaflight` is gone; pick one of the seven colors or Off. If you had it, your LEDs are now pink.
+- On a gamepad the `RADIO` tab names the triggers (`L2`, `R2`, `LT`, `RT`) instead of axis numbers.
+- **Smaller videos:** recordings now keep a steady quality instead of a steady 40 Mbps, so a calm shot takes far less space and a busy one still gets what it needs. At 1080p and 60 fps expect about 60 to 240 MB a minute instead of 300, depending on the flight. `Recording settings → Quality` (Smaller, Balanced or Best) replaces `Bitrate`; a bitrate you picked earlier becomes the matching choice.
+- `Field of view` is one setting from 70° to 150° for every drone and flight mode. `Preset` is gone; it was 100° on every quad, and that is the default now.
+
+### Fixed
+- Return home gets out from between the beams right under a bridge: boxed in, the drone goes back out the way it flew in, then climbs.
+- People riding past the drone are left alone. The mod could tell someone on a moving ride to walk away, which may have crashed the game.
+- Your character could be left with a VR headset on top of their head after a flight, most often after changing glasses, and got it back after every flight.
+- After a flight the game could save that headset in place of your character's glasses, so choosing glasses put the headset on. They now get aviators instead; pick your own again in a wardrobe or shop.
+- Return home under a bridge or a roof pushed up against it. The drone now flies out from under it first, then climbs.
+- Switching the OSD off in flight left an empty screen with no hint. It now says which control brings it back.
+- Setting up the gimbal dial on its own reset the direction, centre and range of the sticks.
+- Clicking on a slider in the menu moves it to that point, instead of one step.
+- In Camera mode the menu's `Camera tilt` could show the FPV drone's angle.
+- The drone's LED light flickered on the ground.
+- Setup now finds Vodka's own folder (`%LOCALAPPDATA%\VODKA`). It only knew the older `larp` folder, so the mod could end up where Vodka doesn't look.
+- The version in `ABOUT` was out of date. The menu now always shows the version it was built as.
 
 ## [1.2.0] - 2026-12-23
 

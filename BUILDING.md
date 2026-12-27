@@ -12,7 +12,7 @@ Rust (MSVC target, rust-lld), MinGW-w64 gcc and g++ with D3D12 headers, CMake, N
 
 ## 1. libfpv 1.10.0 (patched)
 
-LeonidaFPV uses [libfpv v1.10.0](https://github.com/hammerill/libfpv/releases/tag/v1.10.0) with the patches in `patches/`. Patches 0001 to 0023 come from LarpFPV; 0024 to 0032 are LeonidaFPV's own. 0028 (LED strip) is ported from [bwcon's libfpv fork](https://github.com/bwcon/libfpv).
+LeonidaFPV uses [libfpv v1.10.0](https://github.com/hammerill/libfpv/releases/tag/v1.10.0) with the patches in `patches/`. Patches 0001 to 0023 come from LarpFPV; 0024 to 0034 are LeonidaFPV's own. 0028 (LED strip) is ported from [bwcon's libfpv fork](https://github.com/bwcon/libfpv).
 
 ```powershell
 git clone --depth 1 --branch v1.10.0 --recurse-submodules --shallow-submodules https://github.com/hammerill/libfpv.git refs/libfpv
@@ -56,7 +56,7 @@ git clone --depth 1 --branch v1.2.3 https://github.com/JSBSim-Team/jsbsim.git re
 
 ```powershell
 .\fpvhost\build-analog.ps1 -Test
-gcc -O2 -Wall -Wextra -Wno-format-truncation -shared -o build\fpvhost\fpvhost.dll fpvhost\fpvhost.c -Irefs\libfpv\include -Lbuild\libfpv -lfpv -lwinmm -lshell32 -lole32 -lws2_32 -lgdi32 -luser32 -static-libgcc
+gcc -O2 -Wall -Wextra -Wno-format-truncation -shared -o build\fpvhost\fpvhost.dll fpvhost\fpvhost.c -Irefs\libfpv\include -Lbuild\libfpv -lfpv -lwinmm -lshell32 -lole32 -lws2_32 -lgdi32 -luser32 -lwinhttp -static-libgcc
 ```
 
 Never package an `fpvhost.dll` built with `-DLEONIDA_PERSONAL_MACROS=1`; `tools\package.ps1` refuses it.
@@ -97,16 +97,17 @@ Put `build\libfpv` on PATH and copy `libfpv.dll` next to `fpvhost.dll` in `build
 $env:PATH = "$PWD\build\libfpv;$env:PATH"
 Copy-Item build\libfpv\libfpv.dll build\fpvhost\
 gcc -O2 -o build\fpvhost\smoke.exe fpvhost\smoke.c
-$flags = '-Irefs\libfpv\include', '-Lbuild\libfpv', '-lfpv', '-lwinmm', '-lshell32', '-lole32', '-lws2_32', '-lgdi32', '-static-libgcc'
+$flags = '-Irefs\libfpv\include', '-Lbuild\libfpv', '-lfpv', '-lwinmm', '-lshell32', '-lole32', '-lws2_32', '-lgdi32', '-lwinhttp', '-static-libgcc'
 gcc -O2 -o build\fpvhost\rates-test.exe fpvhost\rates_test.c @flags
 gcc -O2 -o build\fpvhost\camera-step-test.exe fpvhost\camera_step_test.c @flags
 gcc -O2 -o build\fpvhost\replay-test.exe fpvhost\replay_test.c @flags
 gcc -O2 -o build\fpvhost\camera-mode-test.exe fpvhost\camera_mode_test.c @flags
 gcc -O2 -o build\fpvhost\record-test.exe fpvhost\record_test.c @flags
-cd build\fpvhost; .\smoke.exe; .\rates-test.exe; .\camera-step-test.exe; .\replay-test.exe; .\record-test.exe; .\camera-mode-test.exe freestyler-5; cd ..\..
+gcc -O2 -o build\fpvhost\update-test.exe fpvhost\update_test.c @flags
+cd build\fpvhost; .\smoke.exe; .\rates-test.exe; .\camera-step-test.exe; .\replay-test.exe; .\record-test.exe; .\update-test.exe; .\camera-mode-test.exe freestyler-5; cd ..\..
 ```
 
-`smoke.exe` ends with `PASS` or the first `FAIL`. The tests create private profiles in their working directory. `smoke.exe` needs the wings in `build\fpvhost\wing`. `camera-mode-test.exe` takes any number of quad presets, about 9 s each; run several copies side by side to fly them all.
+`smoke.exe` ends with `PASS` or the first `FAIL`. The tests create private profiles in their working directory. `smoke.exe` needs the wings in `build\fpvhost\wing`. `camera-mode-test.exe` takes any number of quad presets, about 9 s each; run several copies side by side to fly them all. `camera-mode-test.exe roof freestyler-5` flies Return home from under a bridge.
 
 `build-analog.ps1 -Test` also builds `recorder-test.exe`, which records a hidden window and a quiet tone, then reads the MP4 back. One run terminates a recording copy of itself and checks that its video plays. It needs a sound device for the sound checks, and the PC otherwise idle for the smoothness check.
 

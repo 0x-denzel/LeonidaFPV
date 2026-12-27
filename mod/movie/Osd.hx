@@ -106,6 +106,9 @@ class Overlay extends Sprite {
 	var sticks:Shape;
 	var sticksOn:Bool = false;
 	var stAx:Array<Float> = [0.0, 0.0, -1.0, 0.0];
+	// Framing lines below every OSD: bit 0 3x3, bit 1 diagonals
+	var guides:Shape;
+	var guideLines = 0;
 	// Center FPV aiming crosshair across all OSD modes
 	var crosshair:Shape;
 	var crosshairOn:Bool = false;
@@ -205,6 +208,8 @@ class Overlay extends Sprite {
 		lines = new Shape();
 		fx.addChild(lines);
 		addEventListener(Event.ENTER_FRAME, onFrame);
+		guides = new Shape();
+		addChild(guides);
 		grid = new Sprite();
 		addChild(grid);
 		for (i in 0...CELLS) {
@@ -368,6 +373,7 @@ class Overlay extends Sprite {
 		place(alt, TextFormatAlign.RIGHT, right - box.w * 0.3, y, box.w * 0.3, size, true);
 		if (dji != null) dji.setBox(box.x, box.y, box.w, box.h);
 		if (a1 != null) a1.setBox(box.x, box.y, box.w, box.h);
+		drawGuides();
 		drawSticks();
 		drawCrosshair();
 		drawNav();
@@ -1180,6 +1186,37 @@ class Overlay extends Sprite {
 		}
 	}
 
+	/** Apart from fpv_props_inner: a nullable Int in there makes GTA VI's Scaleform refuse the whole
+		function (TypeError #1014), and the props, sticks, radar and tricks go with it. */
+	function setGuides(lines:String):String {
+		guideLines = pint([lines], 0);
+		drawGuides();
+		apply();
+		return "ok";
+	}
+
+	/** White with a dark edge, so they show on sky and street alike. The picture's shape, not the OSD's. */
+	function drawGuides() {
+		if (guides == null) return;
+		var g = guides.graphics;
+		g.clear();
+		if (guideLines == 0 || w <= 10 || h <= 10) return;
+		var bw = wide ? w : Math.min(w, h * 4 / 3), x = (w - bw) / 2;
+		var t = Math.max(1.0, h / 1080.0 * 1.4);
+		for (pass in 0...2) {
+			if (pass == 0) g.lineStyle(t * 2.4, 0x000000, 0.22) else g.lineStyle(t, 0xFFFFFF, 0.55);
+			if (guideLines & 1 != 0) for (i in 1...3) {
+				g.moveTo(x + bw * i / 3, 0); g.lineTo(x + bw * i / 3, h);
+				g.moveTo(x, h * i / 3); g.lineTo(x + bw, h * i / 3);
+			}
+			if (guideLines & 2 != 0) {
+				g.moveTo(x, 0); g.lineTo(x + bw, h);
+				g.moveTo(x + bw, 0); g.lineTo(x, h);
+			}
+		}
+		g.lineStyle();
+	}
+
 	function drawCrosshair() {
 		if (crosshair == null) return;
 		var g = crosshair.graphics;
@@ -1874,6 +1911,9 @@ class Overlay extends Sprite {
 			propsPhase = "trick_draw"; drawTricks();
 			propsPhase = "trick_apply"; apply();
 			return "ok";
+		}
+		if (geometry.substr(0, 7) == "guides:") {
+			return setGuides(geometry.substr(7));
 		}
 		if (geometry == "crosshair:on" || geometry == "crosshair:off") {
 			crosshairOn = (geometry == "crosshair:on");

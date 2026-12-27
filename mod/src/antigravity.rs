@@ -249,8 +249,8 @@ pub fn a1_text_with_hotkeys(inp: A1OsdInput<'_>, hotkeys: [&str; 5]) -> (String,
                 let xc = dot3(d, right);
                 let yc = dot3(d, up);
                 let zc = dot3(d, fwd);
-                let half_v = (t.camera_fov_y.clamp(40.0, 140.0) * 0.5).to_radians();
-                let tan_v = tanf(half_v).max(0.05);
+                let half_v = (t.camera_fov_y.clamp(3.0, 140.0) * 0.5).to_radians();
+                let tan_v = tanf(half_v).max(0.02);
                 let aspect = if inp.wide { 16.0 / 9.0 } else { 4.0 / 3.0 };
                 let tan_h = tan_v * aspect;
                 if zc > 1.0 {
@@ -280,10 +280,11 @@ pub fn a1_text_with_hotkeys(inp: A1OsdInput<'_>, hotkeys: [&str; 5]) -> (String,
         String::new()
     };
 
-    // 26 tab-separated telemetry fields consumed by AntigravityOsd.hx::parsePayload.
+    // 28 tab-separated telemetry fields consumed by AntigravityOsd.hx::parsePayload.
     let payload = format!(
-        "{control_mode}\t{flight_mode}\t{alt_str}\t{vs_str}\t{dist_str}\t{hs_str}\t{downward_str}\t{downward_crit}\t{batt_pct}\t{batt_state}\t{flight_time_str}\t{grip_pct}%\t{goggles_pct}%\t{rc_level}\t{hd_level}\t{}\t{oa_state}\t{rec_str}\t{sto_ac}\t{sto_gog}\t{cam_res}\t{cam_exp}\t{cam_ev}\t{cam_wb}\t{hdg_deg:.0},{home_deg:.0},{home_dist:.0}\t{roll_deg:.1},{pitch_deg:.1}\t{home_str}",
-        inp.gnss_sats
+        "{control_mode}\t{flight_mode}\t{alt_str}\t{vs_str}\t{dist_str}\t{hs_str}\t{downward_str}\t{downward_crit}\t{batt_pct}\t{batt_state}\t{flight_time_str}\t{grip_pct}%\t{goggles_pct}%\t{rc_level}\t{hd_level}\t{}\t{oa_state}\t{rec_str}\t{sto_ac}\t{sto_gog}\t{cam_res}\t{cam_exp}\t{cam_ev}\t{cam_wb}\t{hdg_deg:.0},{home_deg:.0},{home_dist:.0}\t{roll_deg:.1},{pitch_deg:.1}\t{home_str}\t{}",
+        inp.gnss_sats,
+        crate::dji::zoom_text(t.zoom)
     );
 
     let armed = (flags & FLAG_ARMED) != 0;

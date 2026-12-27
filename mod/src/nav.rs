@@ -159,8 +159,8 @@ pub fn format_payload(inp: &NavInput) -> Option<String> {
             let zc = dot3(d, fwd);
             let xc = dot3(d, right);
             if dist_3d > 2.5 {
-                let half_y = (inp.fov_y_deg.clamp(40.0, 145.0) * 0.5) * 0.017453292;
-                let tan_y = tanf(half_y).max(0.05);
+                let half_y = (inp.fov_y_deg.clamp(3.0, 145.0) * 0.5) * 0.017453292; // zoomed in it is a few degrees
+                let tan_y = tanf(half_y).max(0.02);
                 let aspect = if inp.wide { 16.0 / 9.0 } else { 4.0 / 3.0 };
                 let tan_x = tan_y * aspect;
                 if zc > 1.2 {

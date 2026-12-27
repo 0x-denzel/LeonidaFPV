@@ -200,7 +200,7 @@ class MenuPanel extends Sprite {
 	var radAuxBind:Array<String> = ["-", "-", "-", "-", "-", "-"];
 	var radAuxTgl:Array<Int> = [0, 0, 0, 0, 0, 0];
 	var radDzPct:Int = 4;
-	var radGimbalInfo:Array<Int> = [-1, 0, 0, 5, 25];
+	var radGimbalInfo:Array<Int> = [-1, 0, 0, 5, 25, 0]; // the last: a gamepad, 1 PlayStation, 2 Xbox
 	var radStatusMsg:String = "";
 	var radCalSecs:Int = 5;
 	var radCalPilotLive:Bool = true;
@@ -266,6 +266,8 @@ class MenuPanel extends Sprite {
 	var chevHoverSlot:Int = -1;
 	var chevHoverDir:Int = 0;
 	var aboutHoverId:Int = 0;
+	var verStr:String = ""; // this build's, from Cargo.toml
+	var newVer:String = ""; // a newer release, or empty
 	var aboutSocUrl:String = "";
 	var loadedAboutSocUrl:String = "";
 	var ratesUiFocused:Bool = false;
@@ -499,7 +501,7 @@ class MenuPanel extends Sprite {
 		tfBrand = mkTf(stageRoot, fHeadBold, 74, COL_WHITE, TextFormatAlign.LEFT);
 		tfBrand.text = "LEONIDAFPV";
 		tfBadge = mkTf(stageRoot, fHeadSemi, 20, COL_WHITE, TextFormatAlign.CENTER);
-		tfBadge.text = "DRONE MOD V1.2";
+		tfBadge.text = "DRONE MOD";
 		tfSubBadge = mkTf(stageRoot, fHeadSemi, 20, COL_WHITE, TextFormatAlign.LEFT, 0.85);
 		tfSubBadge.text = "FPV SETTINGS";
 		tfAboutBtn = mkTf(stageRoot, fHeadSemi, 22, COL_WHITE, TextFormatAlign.CENTER);
@@ -526,7 +528,7 @@ class MenuPanel extends Sprite {
 		tfCaption.multiline = true;
 
 		tfFootLeft = mkTf(stageRoot, fHeadMed, 22, COL_WHITE, TextFormatAlign.LEFT, 0.75);
-		tfFootLeft.text = "LEONIDAFPV // V1.2";
+		tfFootLeft.text = "LEONIDAFPV";
 
 		for (i in 0...4) {
 			tfHintGlyphs.push(mkTf(stageRoot, fHeadSemi, 20, COL_WHITE, TextFormatAlign.CENTER));
@@ -795,6 +797,9 @@ class MenuPanel extends Sprite {
 				} else if (p.length >= 3 && p[0] == "CHEV") {
 					chevHoverSlot = safeInt(p[1], -1);
 					chevHoverDir = safeInt(p[2], 0);
+				} else if (p.length >= 3 && p[0] == "VER") {
+					verStr = "V" + safeStr(p[1]);
+					newVer = up(safeStr(p[2]));
 				} else if (p.length >= 2 && p[0] == "ABOUT_HOV") {
 					aboutHoverId = safeInt(p[1], 0);
 					aboutSocUrl = p.length > 2 ? safeStr(p[2]) : "";
@@ -1033,6 +1038,14 @@ class MenuPanel extends Sprite {
 		for (i in 0...dst.length) dst[i] = i < parts.length ? safeFloat(parts[i], def) : def;
 	}
 
+	/** An axis by its number, or a gamepad's trigger by its name. */
+	function axisName(ax:Int):String {
+		if (radGimbalInfo[5] > 0 && (ax == 4 || ax == 5)) {
+			return radGimbalInfo[5] == 1 ? (ax == 4 ? "L2" : "R2") : (ax == 4 ? "LT" : "RT");
+		}
+		return "AXIS " + (ax + 1);
+	}
+
 	function parseIntCsv(s:String, dst:Array<Int>, def:Int) {
 		var parts = safeStr(s).split(",");
 		for (i in 0...dst.length) dst[i] = i < parts.length ? safeInt(parts[i], def) : def;
@@ -1094,6 +1107,7 @@ class MenuPanel extends Sprite {
 		tfBrand.height = tfBrand.textHeight + 14;
 
 		var px = fx + tfBrand.textWidth + 22; // gap: 22px
+		tfBadge.text = "DRONE MOD " + verStr;
 		fmt(tfBadge, fHeadSemi, 20, COL_WHITE, TextFormatAlign.CENTER);
 		// .brand .pill b { font: 600 20px/1 var(--head); padding: 6px 10px; border-radius: 6px; }
 		var badgeW = tfBadge.textWidth + 24; // 10px L + 10px R + 4px gutter
@@ -1675,7 +1689,7 @@ class MenuPanel extends Sprite {
 			var axName = function(ch:Int):String {
 				return (ch >= 0 && ch < 4 && radStickAxes[ch] >= 0) ? ("AXIS " + (radStickAxes[ch] + 1)) : ("AXIS " + ([1, 2, 3, 4][ch]));
 			};
-			var gTxt = (radGimbalInfo[0] >= 0) ? ("AXIS " + (radGimbalInfo[0] + 1)) : "NONE";
+			var gTxt = (radGimbalInfo[0] >= 0) ? axisName(radGimbalInfo[0]) : "NONE";
 			var sumPairs = [
 				["STICK MODE", "MODE " + radStickMode],
 				["ROLL", axName(0)],
@@ -1944,7 +1958,7 @@ class MenuPanel extends Sprite {
 			tfRightTitle.x = px; tfRightTitle.y = top; tfRightTitle.width = pw - 190; tfRightTitle.height = tfRightTitle.textHeight + 10;
 
 			fmt(tfRadMeta[0], fHeadSemi, 20, COL_CYAN, TextFormatAlign.RIGHT);
-			tfRadMeta[0].visible = true; tfRadMeta[0].text = "V1.2 · DERAFPV";
+			tfRadMeta[0].visible = true; tfRadMeta[0].text = verStr + " · DERAFPV";
 			tfRadMeta[0].x = px + pw - 190; tfRadMeta[0].y = top + 12; tfRadMeta[0].width = 190; tfRadMeta[0].height = tfRadMeta[0].textHeight + 8;
 
 			fmt(tfRightSub, fHeadMed, 22, COL_WHITE, TextFormatAlign.LEFT, 0.65);
@@ -1991,7 +2005,7 @@ class MenuPanel extends Sprite {
 			fmt(tfAboutBody, fBody, 15, COL_WHITE, TextFormatAlign.LEFT, 0.85);
 			tfAboutBody.x = bx; tfAboutBody.y = cy + 58; tfAboutBody.width = bw; tfAboutBody.height = 80;
 
-			var kHov = aboutHoverId == 1 || selRow == 3;
+			var kHov = aboutHoverId == 1 || selRow == 4;
 			var ax = bx;
 			var ay = cy + 144.0 - (kHov ? 1.5 : 0.0);
 			if (kHov) {
@@ -2018,7 +2032,7 @@ class MenuPanel extends Sprite {
 			g.endFill();
 			var mPairs = [
 				["CREATOR", "DERAFPV"],
-				["VERSION", "V1.2"],
+				["VERSION", verStr],
 				["LANGUAGE", up(LANG_NAMES[langIdx])],
 			];
 			for (i in 0...3) {
@@ -2038,7 +2052,7 @@ class MenuPanel extends Sprite {
 			var iw = (pw - 48.0) / 5.0;
 			var ih = 58.0;
 			var iy = my + 84.0;
-			var creatorFocus = selRow == 2;
+			var creatorFocus = selRow == 3;
 			for (k in 0...5) {
 				var sHov = aboutHoverId == (2 + k);
 				var ix = px + k * (iw + 12.0);
@@ -3209,6 +3223,7 @@ class MenuPanel extends Sprite {
 				if (radStickAxes[1] == ax) return "PITCH";
 				if (radStickAxes[2] == ax) return "THR";
 				if (radStickAxes[3] == ax) return "YAW";
+				if (radGimbalInfo[5] > 0 && (ax == 4 || ax == 5)) return "TRIGGER";
 				if (radGimbalInfo[0] == ax) return "GIMBAL";
 				return "RAW";
 			};
@@ -3233,7 +3248,7 @@ class MenuPanel extends Sprite {
 					g.endFill();
 				}
 				tfRadRaw[i].visible = true;
-				tfRadRaw[i].text = "AXIS " + (i + 1) + " · " + role;
+				tfRadRaw[i].text = axisName(i) + " · " + role;
 				fmt(tfRadRaw[i], fHeadSemi, 18, driftWarn ? COL_AMBER : COL_WHITE, TextFormatAlign.LEFT, activeAx ? 0.92 : 0.35);
 				tfRadRaw[i].x = px; tfRadRaw[i].y = ay; tfRadRaw[i].width = 142; tfRadRaw[i].height = tfRadRaw[i].textHeight + 6;
 
@@ -3246,8 +3261,8 @@ class MenuPanel extends Sprite {
 
 			fmt(tfRightNote, fHeadMed, 20, radStatusMsg != "" ? COL_TEAL : COL_WHITE, TextFormatAlign.LEFT, 0.78);
 			tfRightNote.visible = true;
-			var gTxt = radGimbalInfo[0] >= 0 ? ("AXIS " + (radGimbalInfo[0] + 1) + (radGimbalInfo[2] == 1 ? " SLIDER" : " SCROLL")) : "UNBOUND";
-			tfRightNote.text = "GIMBAL DIAL: " + gTxt + (radStatusMsg != "" ? ("   ·   CLI: " + up(radStatusMsg)) : "");
+			var gTxt = radGimbalInfo[0] >= 0 ? (axisName(radGimbalInfo[0]) + (radGimbalInfo[2] == 1 ? " SLIDER" : " SCROLL")) : "UNBOUND";
+			tfRightNote.text = (radGimbalInfo[5] > 0 ? "" : "GIMBAL DIAL: " + gTxt) + (radStatusMsg != "" ? ("   ·   CLI: " + up(radStatusMsg)) : "");
 			tfRightNote.x = px; tfRightNote.y = ay + 16; tfRightNote.width = pw; tfRightNote.height = tfRightNote.textHeight + 8;
 		}
 	}
@@ -3336,7 +3351,9 @@ class MenuPanel extends Sprite {
 	function drawFooter(fx:Float, fy:Float, fw:Float) {
 		var cg = chrome.graphics;
 		var barH = 38.0;
-		fmt(tfFootLeft, fHeadMed, 22, COL_WHITE, TextFormatAlign.LEFT, 0.75);
+		// A new release is said here, on every tab
+		tfFootLeft.text = newVer != "" ? newVer + " IS OUT: SEE ABOUT" : "LEONIDAFPV // " + verStr;
+		fmt(tfFootLeft, fHeadMed, 22, newVer != "" ? COL_CYAN : COL_WHITE, TextFormatAlign.LEFT, newVer != "" ? 1.0 : 0.75);
 		tfFootLeft.x = fx + 4; tfFootLeft.width = 400;
 		centerTf(tfFootLeft, fy, barH);
 

@@ -11,8 +11,17 @@ use crate::math::{hypotf, tanf};
 
 pub const PAD_HOLDS: &str = "Disarm the drone to take over with the radio";
 pub const MODE_NAMES: [&str; 3] = ["Angle mode", "Acro mode", "Camera mode"];
+/// + or - was pressed in a mode without zoom.
+pub const ZOOM_HINT: &str = "Zoom works in Camera mode";
 /// The drone was swapped in the air and holds its place until the throttle is at its hover point.
 pub const SWAP_HOLDS: [&str; 2] = ["Raise the throttle to take over", "Lower the throttle to take over"];
+
+/// Camera mode's zoom as a DJI shows it, or nothing outside that mode.
+pub fn zoom_text(zoom: Option<f32>) -> String {
+    let Some(zoom) = zoom else { return String::new() };
+    let tenths = (zoom * 10.0 + 0.5) as u32;
+    if tenths % 10 == 0 { format!("{}x", tenths / 10) } else { format!("{}.{}x", tenths / 10, tenths % 10) }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum DjiVariant {
@@ -228,8 +237,8 @@ pub fn dji_text_with_hotkeys(inp: DjiOsdInput<'_>, hotkeys: [&str; 5]) -> (Strin
                 let xc = dot3(d, right);
                 let yc = dot3(d, up);
                 let zc = dot3(d, fwd);
-                let half_v = (t.camera_fov_y.clamp(40.0, 140.0) * 0.5).to_radians();
-                let tan_v = tanf(half_v).max(0.05);
+                let half_v = (t.camera_fov_y.clamp(3.0, 140.0) * 0.5).to_radians();
+                let tan_v = tanf(half_v).max(0.02);
                 let aspect = if inp.wide { 16.0 / 9.0 } else { 4.0 / 3.0 };
                 let tan_h = tan_v * aspect;
                 if zc > 1.0 {
@@ -265,11 +274,12 @@ pub fn dji_text_with_hotkeys(inp: DjiOsdInput<'_>, hotkeys: [&str; 5]) -> (Strin
         String::new()
     };
 
-    // Keep field count aligned with `bridge::DjiTelemetry` & `DjiOsd.hx::parsePayload` (22 fields).
+    // Keep field count aligned with `bridge::DjiTelemetry` & `DjiOsd.hx::parsePayload` (23 fields).
     let _ = bridge::OPT_OSD;
     let payload = format!(
-        "{variant}\t{mode}\t{alt_str}\t{vs_str}\t{dist_str}\t{hs_str}\t{ground_str}\t{batt_str}\t{batt_state}\t{batt_pct}\t{flight_time_str}\t{rc_level}\t{hd_level}\t{bitrate}\t{vision}\t{}\t{goggles_pct}%\t{gimbal_str}\t{rec_str}\t{sto_ac}\t{sto_gog}\t{home_str}",
-        inp.gnss_sats
+        "{variant}\t{mode}\t{alt_str}\t{vs_str}\t{dist_str}\t{hs_str}\t{ground_str}\t{batt_str}\t{batt_state}\t{batt_pct}\t{flight_time_str}\t{rc_level}\t{hd_level}\t{bitrate}\t{vision}\t{}\t{goggles_pct}%\t{gimbal_str}\t{rec_str}\t{sto_ac}\t{sto_gog}\t{home_str}\t{}",
+        inp.gnss_sats,
+        zoom_text(t.zoom)
     );
 
     let arm_reason = if (flags & FLAG_ARMED == 0) && !t.arming_disable.is_empty() {

@@ -32,6 +32,8 @@ pub struct Frame<'a> {
     /// Live gimbal stick overlay [roll, pitch, throttle, yaw] in -1..1.
     pub sticks: Option<[f32; 4]>,
     pub crosshair: bool,
+    /// Framing lines below the OSD: 0 none, 1 3x3, 2 diagonals, 3 both.
+    pub guides: i32,
     pub nav: Option<String>,
     pub trick: Option<String>,
     pub osd_warn: Option<String>,
@@ -59,6 +61,7 @@ struct State {
     rpm: Option<[i32; 4]>,
     sticks: Option<[i32; 4]>,
     crosshair: Option<bool>,
+    guides: Option<i32>,
     nav: Option<String>,
     trick: Option<String>,
     video: i32,
@@ -88,6 +91,7 @@ static STATE: Slot = Slot(UnsafeCell::new(State {
     rpm: None,
     sticks: None,
     crosshair: None,
+    guides: None,
     nav: None,
     trick: None,
     video: -2,
@@ -134,6 +138,7 @@ fn forget(s: &mut State) {
     s.rpm = None;
     s.sticks = None;
     s.crosshair = None;
+    s.guides = None;
     s.nav = None;
     s.trick = None;
     s.video = -2;
@@ -165,7 +170,7 @@ fn call_props(
         }
     };
     match &res {
-        Ok(zrox::MovieValue::Str(msg)) if msg.starts_with("err:") && *err_logs < 6 => {
+        Ok(zrox::MovieValue::Str(msg)) if msg.starts_with("err") && *err_logs < 6 => {
             zrox::log!("leonidafpv: fpv_props({arg}) returned {msg}");
             *err_logs += 1;
         }
@@ -187,7 +192,7 @@ pub fn update(game: &Game<'_>, f: Frame<'_>) {
     let notice_on = los_notice || !warn_txt.is_empty();
     let notice_msg = if !warn_txt.is_empty() { warn_txt } else { String::new() };
     let notice_key = (notice_on, notice_msg);
-    let visible = notice_on || f.simple.is_some() || f.grid.is_some() || f.props.is_some() || f.video.is_some() || f.sticks.is_some() || f.crosshair || f.nav.is_some() || f.trick.is_some() || f.menu.is_some();
+    let visible = notice_on || f.simple.is_some() || f.grid.is_some() || f.props.is_some() || f.video.is_some() || f.sticks.is_some() || f.crosshair || f.guides != 0 || f.nav.is_some() || f.trick.is_some() || f.menu.is_some();
     if !visible {
         if s.shown {
             let _ = movie.call(game, "root.fpv_notice", &[MovieArg::Bool(false), MovieArg::Str("")]);
@@ -196,6 +201,7 @@ pub fn update(game: &Game<'_>, f: Frame<'_>) {
             let _ = movie.call(game, "root.fpv_props", &[MovieArg::Bool(false), MovieArg::Str("")]);
             let _ = movie.call(game, "root.fpv_props", &[MovieArg::Bool(false), MovieArg::Str("sticks:off")]);
             let _ = movie.call(game, "root.fpv_props", &[MovieArg::Bool(false), MovieArg::Str("crosshair:off")]);
+            let _ = movie.call(game, "root.fpv_props", &[MovieArg::Bool(false), MovieArg::Str("guides:0")]);
             let _ = movie.call(game, "root.fpv_props", &[MovieArg::Bool(false), MovieArg::Str("nav:off")]);
             let _ = movie.call(game, "root.fpv_props", &[MovieArg::Bool(false), MovieArg::Str("trick:off")]);
             let _ = movie.call(game, "root.fpv_video", &[MovieArg::Bool(false), MovieArg::Num(0.0)]);
@@ -336,6 +342,13 @@ pub fn update(game: &Game<'_>, f: Frame<'_>) {
         let arg = if f.crosshair { "crosshair:on" } else { "crosshair:off" };
         if call_props(game, movie, f.crosshair, arg, &mut s.props_fallback_logged, &mut s.props_err_logs).is_ok() {
             s.crosshair = Some(f.crosshair);
+        }
+    }
+
+    if s.guides != Some(f.guides) {
+        let arg = alloc::format!("guides:{}", f.guides);
+        if call_props(game, movie, f.guides != 0, &arg, &mut s.props_fallback_logged, &mut s.props_err_logs).is_ok() {
+            s.guides = Some(f.guides);
         }
     }
 
