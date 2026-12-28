@@ -1,3 +1,4 @@
+// GPL-3.0-or-later, with additional terms on credit, names and logos: see NOTICE.md.
 //! Native Scaleform starter menu (F12 or M). Keep F4 free for libfpv's full ImGui setup/calibration window.
 
 use alloc::format;
@@ -422,7 +423,6 @@ enum RowTarget {
     AboutBack,
 }
 
-const OSD_HIDDEN: &str = "The OSD is hidden while you record, because OSD in video is off. It returns when the recording stops";
 /// The recording panel: at most this many rows, each this far below the last from REC_TOP.
 const REC_ROWS: usize = 7;
 const REC_TOP: f32 = 410.0;
@@ -4207,7 +4207,7 @@ impl Menu {
             label: "Record video",
             val: if rec == bridge::REC_ON { "1" } else { "0" }.into(),
             caption: match rec {
-                bridge::REC_ON if clean => OSD_HIDDEN,
+                bridge::REC_ON if clean => "Recording without the OSD, because OSD in video is off. You still see it",
                 bridge::REC_SAVING => "Finishing the last video",
                 bridge::REC_FAILED => "The last recording stopped early. Try again, or see fpvhost.log for the reason",
                 _ => "Save the flight with the game's sound. Press V in flight, or bind a switch in RADIO",
@@ -4224,7 +4224,7 @@ impl Menu {
             kind: RowKind::Toggle,
             label: "OSD in video",
             val: if r.osd { "1" } else { "0" }.into(),
-            caption: "The video shows what your screen shows, so Off also hides the OSD and warnings from you until the recording stops",
+            caption: "Off keeps the OSD out of the video. You still see it while you fly",
             target: RowTarget::RecSetting(RecSet::Osd),
         });
         v.push(RowDef {
@@ -4504,9 +4504,7 @@ impl Menu {
                     kind: RowKind::Value,
                     label: "OSD style",
                     val: self.txt(bridge::OPT_OSD, "DJI Avata 2"),
-                    caption: if bridge.is_some_and(|b| b.recording_clean()) {
-                        OSD_HIDDEN
-                    } else if bridge.is_some_and(|b| b.wing_mode().is_some()) {
+                    caption: if bridge.is_some_and(|b| b.wing_mode().is_some()) {
                         "A wing shows its own OSD. Simple and Off still work, and your layout returns with a quad"
                     } else {
                         "Switch live HUD layout: DJI Avata 2, DJI O4, Antigravity A1, Betaflight, Simple, or Off"
@@ -4589,7 +4587,7 @@ impl Menu {
                             kind: RowKind::Value,
                             label: "Camera tilt",
                             val: format!("{:.0}°", g_live + 0.0),
-                            caption: "Up and down from the horizon (PgUp / PgDn, D-pad, triggers or gimbal dial in flight · Enter to level)",
+                            caption: "Up and down from the horizon (PgUp / PgDn, D-pad or gimbal dial in flight · Enter to level)",
                             target: RowTarget::CameraTilt,
                         }
                     } else { RowDef {

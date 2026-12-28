@@ -30,7 +30,7 @@
 #include "analog.h"
 
 #define BRIDGE_MAGIC 0x56504C46u /* "FLPV" */
-#define BRIDGE_VERSION 26u
+#define BRIDGE_VERSION 28u
 /* The release this is (tools/package.ps1 checks it against the Cargo.toml versions). */
 #define FPVHOST_VERSION "1.3.0"
 /* F4 opens libfpv's own settings window (ui.c) in place of the mod's menu. */
@@ -302,6 +302,9 @@ typedef struct FpvBridge {
     float splash_velocity[3];
     float splash_heading;   /* where it looked, for the place it comes back at */
     uint32_t water_damage;  /* setting: water kills the drones that are not waterproof */
+    /* Bridge v28: mod -> host, the OSD the pilot sees while a video without it records */
+    volatile LONG pilot_seq; /* odd while the mod writes */
+    char pilot_osd[2044];    /* lib.rs pilot_osd() */
 } FpvBridge;
 
 _Static_assert(sizeof(WorldPlane) == 84, "bridge layout");
@@ -360,7 +363,8 @@ _Static_assert(offsetof(FpvBridge, rec_osd) == 10096, "bridge layout");
 _Static_assert(offsetof(FpvBridge, zoom_input) == 10352, "bridge layout");
 _Static_assert(offsetof(FpvBridge, tilt_kind) == 10384, "bridge layout");
 _Static_assert(offsetof(FpvBridge, water_state) == 10404, "bridge layout");
-_Static_assert(sizeof(FpvBridge) == 10448, "bridge layout");
+_Static_assert(offsetof(FpvBridge, pilot_seq) == 10448, "bridge layout");
+_Static_assert(sizeof(FpvBridge) == 12496, "bridge layout");
 
 /* Script camera object fields (game build 1.0.2.1, from SET_CAM_COORD / SET_CAM_ROT /
  * SET_CAM_FOV): a 3x4 matrix of 16-byte rows. */
@@ -1121,9 +1125,10 @@ static HostBind g_hold_bind[HOLDS][2];
 static int g_pad_flies;         /* the gamepad was the last of the two to fly */
 static int g_pad_flip = -1;     /* the gamepad button the mod uses to flip upright, saved */
 static int pad_in_menu(void);
-static int g_cam_tilting; /* held on the keyboard, the radio or the pad: -1, 0 or 1 */
-static int g_cam_zooming;
+static float g_cam_tilting; /* held on the keyboard, the radio or the pad: -1 to 1, less for a light press */
+static float g_cam_zooming;
 static OverlayGrid overlay_grid;
+static OverlayOsd overlay_osd;
 
 static void save_settings(void);
 static void host_bind_load(const wchar_t *name, HostBind bind[2]);
@@ -1170,12 +1175,35 @@ static void start_analog(const wchar_t *folder) {
     proc = GetProcAddress(dll, "overlay_grid");
     if (analog_publish && proc) memcpy(&overlay_grid, &proc, sizeof overlay_grid);
     else logf_("analog: incompatible receiver, reinstall the matching analog.dll");
+    proc = GetProcAddress(dll, "overlay_osd");
+    if (analog_publish && proc) memcpy(&overlay_osd, &proc, sizeof overlay_osd);
 }
 
 /* The player looks through the drone's camera, with no menu over it. */
 static int picture_shown(void) {
     return !g_bridge.view && !(g_bridge.overlay_open & 1) && !g_menu_mouse_open && g_bridge.state == STATE_FLYING &&
            g_bridge.camera && !g_parked && !fpv_is_paused();
+}
+
+/* The movie's OSD would be in the video. With OSD in video off, this goes over the picture instead. */
+static void send_pilot_osd(void) {
+    static char shown[sizeof g_bridge.pilot_osd];
+    if (!overlay_osd) return;
+    if (g_bridge.rec_state != 1 || g_bridge.rec_osd || (g_bridge.overlay_open & 1) || g_menu_mouse_open ||
+        g_bridge.state != STATE_FLYING || g_parked || fpv_is_paused()) {
+        overlay_osd(NULL);
+        return;
+    }
+    const LONG seq = g_bridge.pilot_seq;
+    if (!(seq & 1)) {
+        char now[sizeof shown];
+        MemoryBarrier();
+        memcpy(now, g_bridge.pilot_osd, sizeof now);
+        MemoryBarrier();
+        if (g_bridge.pilot_seq == seq) memcpy(shown, now, sizeof shown);
+    }
+    shown[sizeof shown - 1] = 0;
+    overlay_osd(shown);
 }
 
 static int send_analog(const fpv_frame *frame) {
@@ -4944,6 +4972,7 @@ static DWORD WINAPI host_thread(void *arg) {
                 /* The movie draws the grid, below the OSD. While recording that would be in the video:
                  * then it goes on top of the finished picture, after the recorder took it. */
                 if (overlay_grid) overlay_grid(!watching && g_bridge.rec_state == 1 && picture_shown() ? (int)g_bridge.camera_grid : 0, g_opt[O_ASPECT] != 0);
+                send_pilot_osd();
                 publish_signal(&frame, gpu_signal);
                 publish_props(&frame, &on_frame);
                 g_bridge.flags = frame.flags;

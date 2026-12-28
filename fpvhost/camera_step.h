@@ -20,8 +20,49 @@ static int lens_near_surface(const float pos[3], float reach) {
     return 0;
 }
 
+/* How the shown picture turns, radians a second, from the last few passes. */
+#define TURN_SAMPLES 16
+static void lens_turn(const fpv_camera *c, double now_us, float turn[3]) {
+    static struct { double us; float axes[3][3]; } seen[TURN_SAMPLES];
+    static int count, newest;
+    memset(turn, 0, 3 * sizeof *turn);
+    if (count && (now_us < seen[newest].us || now_us - seen[newest].us > 20000.0)) count = 0;
+    for (int back = count - 1; back >= 0; --back) { /* the oldest of the last 10 ms */
+        int i = (newest + TURN_SAMPLES - back) % TURN_SAMPLES;
+        double age = now_us - seen[i].us;
+        if (age > 10000.0) continue;
+        if (age < 2000.0) break;
+        const float *now[3] = {c->right, c->forward, c->up};
+        float sum[3] = {0};
+        for (int k = 0; k < 3; ++k) {
+            const float *a = seen[i].axes[k], *b = now[k];
+            sum[0] += a[1] * b[2] - a[2] * b[1];
+            sum[1] += a[2] * b[0] - a[0] * b[2];
+            sum[2] += a[0] * b[1] - a[1] * b[0];
+        }
+        float angle = 0.5f * sqrtf(dot3(sum, sum));
+        if (angle < 0.2f) /* more is a cut to another view, not a turn */
+            for (int k = 0; k < 3; ++k) turn[k] = 0.5f * sum[k] / (float)(age * 1e-6);
+        break;
+    }
+    newest = (newest + 1) % TURN_SAMPLES;
+    if (count < TURN_SAMPLES) ++count;
+    seen[newest].us = now_us;
+    memcpy(seen[newest].axes[0], c->right, sizeof c->right);
+    memcpy(seen[newest].axes[1], c->forward, sizeof c->forward);
+    memcpy(seen[newest].axes[2], c->up, sizeof c->up);
+}
+
+static void turn_axis(float v[3], const float axis[3], float angle) {
+    float s = sinf(angle), c = cosf(angle), along = dot3(axis, v) * (1.0f - c);
+    float x[3] = {axis[1] * v[2] - axis[2] * v[1], axis[2] * v[0] - axis[0] * v[2], axis[0] * v[1] - axis[1] * v[0]};
+    for (int i = 0; i < 3; ++i) v[i] = v[i] * c + x[i] * s + axis[i] * along;
+}
+
 static int adjust_display_lens(fpv_camera *display, const fpv_frame *frame, double now_us) {
     const CameraStep *s = &g_camera_step;
+    float turn[3];
+    lens_turn(display, now_us, turn);
     const float dt = s->seconds;
     if (!(dt >= 0.005f && dt < 0.080f) || !g_have_world || !g_world_us ||
         now_us < (double)g_world_us || now_us - (double)g_world_us > dt * 1e6 ||
@@ -57,5 +98,14 @@ static int adjust_display_lens(fpv_camera *display, const fpv_frame *frame, doub
     if (fabsf(shift) < 0.0001f) return 0;
     float scale = shift / speed;
     for (int i = 0; i < 3; ++i) pos[i] -= scale * v[i];
+    /* The lens is now where it was `scale` seconds ago, so it looks where it looked then. Moved
+     * without that, whatever an orbit circles shook sideways in the picture. */
+    float rate = sqrtf(dot3(turn, turn));
+    if (rate > 0.001f) {
+        float axis[3] = {turn[0] / rate, turn[1] / rate, turn[2] / rate};
+        turn_axis(display->right, axis, -rate * scale);
+        turn_axis(display->forward, axis, -rate * scale);
+        turn_axis(display->up, axis, -rate * scale);
+    }
     return 1;
 }

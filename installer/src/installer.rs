@@ -101,11 +101,13 @@ pub fn detect_runners() -> Vec<RunnerTarget> {
 }
 
 /// Vodka loads the mods folder beside its own vodka.exe, %LOCALAPPDATA%\VODKA. Larp and older Vodka
-/// versions use %LOCALAPPDATA%\larp.
+/// versions use %LOCALAPPDATA%\larp. AmericasLauncher keeps Tequila in %LOCALAPPDATA%\tequila-n.
 fn detect_runners_in(base: &Path) -> Vec<RunnerTarget> {
     let has_vodka = base.join("VODKA").is_dir();
-    let known: [(&str, &str); 7] = [
+    let known: [(&str, &str); 9] = [
         ("Vodka", "VODKA"),
+        ("Vodka Continued", "vodka-continued"),
+        ("Tequila", "tequila-n"),
         ("Larp / older Vodka", "larp"),
         ("Darner", "darner"),
         ("Victory", "victory"),
@@ -155,6 +157,8 @@ fn detect_runners_in(base: &Path) -> Vec<RunnerTarget> {
 pub fn detect_running_processes() -> Vec<String> {
     const WATCHED: &[&str] = &[
         "vodka.exe",
+        "vodka-continued.exe",
+        "tequila.exe",
         "larp.exe",
         "larp-image.exe",
         "darner.exe",
@@ -488,7 +492,15 @@ mod tests {
         assert_eq!(picked(&base), [(vodka.clone(), true), (larp.clone(), false)], "both");
         fs::create_dir_all(&larp).unwrap();
         fs::write(larp.join("LeonidaFPV.dll"), b"x").unwrap();
-        assert_eq!(picked(&base), [(vodka, true), (larp, true)], "an old copy in larp is updated too");
+        assert_eq!(picked(&base), [(vodka.clone(), true), (larp.clone(), true)], "an old copy in larp is updated too");
+        let (continued, tequila) = (base.join("vodka-continued").join("mods"), base.join("tequila-n").join("mods"));
+        fs::create_dir_all(base.join("vodka-continued")).unwrap();
+        fs::create_dir_all(base.join("tequila-n")).unwrap();
+        assert_eq!(
+            picked(&base),
+            [(vodka, true), (continued, false), (tequila, false), (larp, true)],
+            "Vodka Continued and Tequila are listed"
+        );
         fs::remove_dir_all(&base).unwrap();
     }
 

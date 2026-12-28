@@ -38,6 +38,7 @@ int main(void) {
     WaitForSingleObject(up, 5000);
     g_drone = (fpv_drone *)&g_drone; /* only asked whether there is one */
 
+    camera_load();
     record_load();
     CHECK(g_bridge.rec_osd == 1 && g_bridge.rec_mbps == 40);
     record_set(REC_SET_MBPS, 80); record_set(REC_SET_MBPS, 9000); record_set(77, 1);
@@ -88,6 +89,37 @@ int main(void) {
     g_pad_flies = 0;
     record_load();
     CHECK(g_rec_kind == 2 && g_rec_index == 5 && g_rec_bind[1].index == 9 && g_rec_bind[1].flags == 2);
+
+    /* Tilt starts on the D-pad alone. A trigger tilts only once the pilot binds it, and then instead. */
+    g_pad_flies = 1;
+    hold_use_binding();
+    fpv_raw_radio pad;
+    memset(&pad, 0, sizeof pad);
+    pad.axis_count = 6; pad.button_count = 16;
+    for (int k = 0; k < 6; k++) pad.aux_index[k] = -1;
+    pad.raw_axes[4] = pad.raw_axes[5] = 1.0f;
+    for (int k = 0; k < HOLDS; k++) CHECK(!hold_held(&pad, &g_hold_bind[k][1]));
+    pad.raw_buttons = 1u << 14 | 1u << 13;
+    CHECK(hold_held(&pad, &g_hold_bind[2][1]) && hold_held(&pad, &g_hold_bind[3][1]));
+    hold_bind(2, 1, 5, 0);
+    hold_bind(3, 1, 4, 0);
+    memset(g_hold_bind, 0, sizeof g_hold_bind);
+    camera_load();
+    CHECK(hold_held(&pad, &g_hold_bind[2][1]) && hold_held(&pad, &g_hold_bind[3][1]));
+    pad.raw_axes[4] = pad.raw_axes[5] = 0.0f;
+    CHECK(!hold_held(&pad, &g_hold_bind[2][1]) && !hold_held(&pad, &g_hold_bind[3][1]));
+    /* The further it is pressed, the more: nothing at rest, a little when touched, all at the end. */
+    float light, half;
+    pad.raw_axes[5] = 0.1f;
+    CHECK(hold_held(&pad, &g_hold_bind[2][1]) == 0.0f);
+    pad.raw_axes[5] = 0.3f; light = hold_held(&pad, &g_hold_bind[2][1]);
+    pad.raw_axes[5] = 0.6f; half = hold_held(&pad, &g_hold_bind[2][1]);
+    pad.raw_axes[5] = 0.98f;
+    CHECK(light > 0.03f && light < 0.15f && half > 0.25f && half < 0.5f && hold_held(&pad, &g_hold_bind[2][1]) == 1.0f);
+    HostBind dial[2] = {{1, 3, 0}, {1, 3, 1}}; /* the two ways of one dial */
+    pad.raw_axes[3] = -0.6f;
+    CHECK(hold_held(&pad, &dial[0]) == 0.0f && hold_held(&pad, &dial[1]) == half);
+    g_pad_flies = 0;
 
     /* Closing the game's window finishes the file first, then reaches the game. */
     SendMessageW(g_game, WM_CLOSE, 0, 0);

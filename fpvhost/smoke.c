@@ -139,7 +139,7 @@ _Static_assert(offsetof(Bridge, rth_aux_flags) == 9620, "bridge layout");
 _Static_assert(sizeof(Bridge) == 9624, "bridge layout");
 
 enum {
-    MAGIC = 0x56504C46, VERSION = 26,
+    MAGIC = 0x56504C46, VERSION = 28,
     CMD_SPAWN = 1, CMD_DESPAWN = 2,
     STATE_READY = 1, STATE_FLYING = 2,
     O_PRESET_INDEX = 0, O_OSD_INDEX = 3, O_RATES_INDEX = 6, O_NPC_REACTIONS_INDEX = 19

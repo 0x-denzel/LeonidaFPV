@@ -39,6 +39,12 @@ https://github.com/0x-denzel/LeonidaFPV. The source for each release is the matc
 | Chakra Petch | SIL OFL 1.1 | `mod/movie/ChakraPetch-OFL.txt` | `ChakraPetch-OFL.txt` |
 | Open Sans | SIL OFL 1.1 | `mod/movie/OpenSans-OFL.txt` | `OpenSans-OFL.txt` |
 
-## Trademarks
+## Additional terms: credit, names and logos
 
-The LeonidaFPV and DeraFPV names and logos are not licensed under the GPL (GPL-3.0 section 7(e)). Forks must use their own name and branding.
+These terms add to the GPL as its section 7 allows. They cover the material DeraFPV added to LeonidaFPV, including the menu. The work of others keeps its own terms.
+
+1. **Keep the credit (section 7(b)).** Copies and modified versions must keep the copyright notices and this file, and must keep this credit in their README and, if they have a menu, on its `ABOUT` page or the equivalent: "Based on LeonidaFPV by DeraFPV (Chidera Okonkwo), https://github.com/0x-denzel/LeonidaFPV".
+2. **Say that it is modified (section 7(c)).** A modified version must be clearly marked as different from LeonidaFPV, and must not be presented as the original, as official, or as the work of someone who did not make it.
+3. **Use your own name and logo (section 7(e)).** The LeonidaFPV and DeraFPV names, logos and wordmarks are not licensed under the GPL. A modified version must have its own name and branding, in the menu too. The names may be used to give the credit above and to say truthfully what a version is based on.
+
+The menu's code is under the GPL like the rest, so it may be reused and changed under these terms.

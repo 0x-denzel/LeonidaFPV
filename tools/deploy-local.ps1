@@ -2,6 +2,8 @@
 # vodka.exe. Vodka's own launcher and AmericasLauncher share one install since 22 Dec 2026:
 #   %LOCALAPPDATA%\VODKA\mods
 # %LOCALAPPDATA%\larp\mods is kept in step: a launcher that passes it as LARP_MODS_DIR makes it win.
+# Tequila (from AmericasLauncher) reads %LOCALAPPDATA%\tequila-n\mods, Vodka Continued
+# %LOCALAPPDATA%\vodka-continued\mods.
 # Replaced files are kept in dist\deploy-backup\<time>\. Settings, spots and scores are never
 # overwritten; a folder without them gets a copy of the ones in larp\mods.
 $ErrorActionPreference = 'Stop'
@@ -19,7 +21,7 @@ foreach ($w in Get-ChildItem "$root\build\wing\build\wing" -Recurse -File) {
     $build["LeonidaFPV\$rel"] = "build\wing\build\$rel"
 }
 foreach ($f in $build.Values) { if (-not (Test-Path "$root\$f")) { throw "Not built: $f" } }
-$running = Get-Process | Where-Object { $_.ProcessName -in 'vodka', 'larp', 'game_scarlett_master' }
+$running = Get-Process | Where-Object { $_.ProcessName -in 'vodka', 'vodka-continued', 'larp', 'tequila', 'game_scarlett_master' }
 if ($running) { throw "Close the game first: $($running.ProcessName -join ', ')" }
 
 $backup = "$root\dist\deploy-backup\$(Get-Date -Format yyyyMMdd-HHmmss)"
@@ -27,6 +29,8 @@ $bad = 0
 $runners = [ordered]@{
     larp  = "$env:LOCALAPPDATA\larp"
     VODKA = "$env:LOCALAPPDATA\VODKA"
+    tequila = "$env:LOCALAPPDATA\tequila-n"
+    'vodka-continued' = "$env:LOCALAPPDATA\vodka-continued"
 }
 foreach ($name in $runners.Keys) {
     if (-not (Test-Path $runners[$name])) { "SKIP $name (not installed)"; continue }

@@ -31,7 +31,6 @@ static int g_cam_speed = 1;
 static int g_cam_driving;       /* the assist flew the last tick */
 static float g_cam_tilt;        /* degrees from the horizon, as shown (smoothed) */
 static float g_cam_saved_tilt;
-static int g_pad_triggers = 1;  /* the pad's triggers tilt in Camera mode, ini pad_triggers_tilt */
 #define CAMERA_ZOOM_MOST 10.0f
 static float g_cam_zoom = 1.0f, g_cam_zoom_to = 1.0f; /* as shown (smoothed), and where it goes */
 static float g_cam_dial;        /* the tilt last seen: what the gimbal dial moves it from */
@@ -219,37 +218,34 @@ static void hold_bind(int which, int kind, int index, uint32_t flags) {
     logf_("%ls binding: kind %d idx %d%s", HOLD_NAMES[which], kind, index, flags & 1u ? ", the other way" : "");
 }
 
-static int hold_held(const fpv_raw_radio *rr, const HostBind *b) {
+/* How far it is held, 0 to 1. A button is all or nothing; a trigger, stick or dial counts from an
+ * eighth of its way, gently at first. */
+static float hold_held(const fpv_raw_radio *rr, const HostBind *b) {
     if (!b->kind || b->index < 0 || bind_elsewhere(rr->aux_kind, rr->aux_index, b->kind, b->index)) return 0;
     int inverted = (b->flags & 1u) != 0;
     if (b->kind == 2) return b->index < rr->button_count && b->index < 32 && (((rr->raw_buttons >> b->index) & 1u) != 0) != inverted;
     float v = b->index < rr->axis_count && b->index < 8 ? rr->raw_axes[b->index] : 0.0f;
-    return inverted ? v < -0.25f : v > 0.25f;
+    v = clampf(((inverted ? -v : v) - 0.12f) / 0.85f, 0.0f, 1.0f);
+    return v * (0.3f + 0.7f * v);
 }
 
 /* The keys win: a control that was held or left off centre when one was pressed counts again once it moves. */
-static int keys_first(int way, int key, int *stale) {
+static float keys_first(float way, int key, float *stale) {
     if (key) *stale = way;
-    else if (way != *stale) *stale = 0;
-    return key ? key : *stale ? 0 : way;
+    else if (way == 0.0f || fabsf(way - *stale) > 0.2f) *stale = 0.0f;
+    return key ? (float)key : *stale != 0.0f ? 0.0f : way;
 }
 
-/* Every host pass: what the pilot holds to zoom (Camera mode) and to tilt (every mode). In Camera mode
- * the pad's triggers tilt too, unless the pilot gave one another job. */
+/* Every host pass: what the pilot holds to zoom (Camera mode) and to tilt (every mode). */
 static void camera_controls(int menu_open) {
-    static int zoom_stale, tilt_stale;
-    int zoom = 0, tilt = 0;
+    static float zoom_stale, tilt_stale;
+    float zoom = 0.0f, tilt = 0.0f;
     fpv_raw_radio rr;
     memset(&rr, 0, sizeof rr);
     rr.struct_size = sizeof rr;
     if (!menu_open && !g_parked && g_drone && fpv_input_get_raw_radio(&rr)) {
-        int held[HOLDS];
+        float held[HOLDS];
         for (int i = 0; i < HOLDS; i++) held[i] = hold_held(&rr, &g_hold_bind[i][g_pad_flies]);
-        for (int t = 4; g_pad_triggers && g_cam_mode && g_pad_flies && t < 6; t++) { /* 4 left, 5 right */
-            int taken = bind_elsewhere(rr.aux_kind, rr.aux_index, 1, t);
-            for (int i = 0; i < HOLDS; i++) taken |= g_hold_bind[i][1].kind == 1 && g_hold_bind[i][1].index == t;
-            if (!taken && rr.raw_axes[t] > 0.5f) held[t == 4 ? 3 : 2] = 1;
-        }
         if (g_cam_mode) zoom = held[0] - held[1];
         tilt = held[2] - held[3];
     }
@@ -257,14 +253,21 @@ static void camera_controls(int menu_open) {
     g_cam_tilting = keys_first(tilt, g_bridge.tilt_input, &tilt_stale);
 }
 
-/* The FPV lens: whole degrees, 1 at once and then 30 a second while held. */
+/* The FPV lens. A button or key: whole degrees, 1 at once and then 30 a second while held. Pressed
+ * part of the way, it turns without steps, as fast as it is pressed. */
 static void fpv_pad_tilt(float dt) {
     static float part;
-    static int was;
-    int way = g_cam_mode || on_wing() ? 0 : g_cam_tilting;
-    if (way != was) part = 1.0f;
+    static int was, smooth;
+    float held = g_cam_mode || on_wing() ? 0.0f : g_cam_tilting;
+    int way = (held > 0.0f) - (held < 0.0f);
+    if (way != was) part = 1.0f, smooth = 0;
     was = way;
     if (!way) return;
+    if (fabsf(held) < 1.0f) smooth = 1;
+    if (smooth) {
+        fpv_camera_set_uptilt(clampf(fpv_camera_get_uptilt() + 30.0f * held * dt, -85.0f, 75.0f));
+        return;
+    }
     int step = (int)part;
     part += 30.0f * dt - (float)step;
     if (step) fpv_camera_set_uptilt(clampf(roundf(fpv_camera_get_uptilt()) + (float)(way * step), -85.0f, 75.0f));
@@ -312,7 +315,6 @@ static void camera_load(void) {
     g_cam_tilt = g_cam_saved_tilt;
     fpv_camera_set_level_tilt(g_cam_mode, g_cam_saved_tilt);
     g_cam_dial = g_cam_saved_tilt;
-    g_pad_triggers = GetPrivateProfileIntW(L"settings", L"pad_triggers_tilt", 1, g_ini) != 0;
     int grid = (int)GetPrivateProfileIntW(L"settings", L"camera_grid", 0, g_ini);
     g_bridge.camera_grid = grid >= 0 && grid <= 3 ? (uint32_t)grid : 0;
     for (int i = 0; i < HOLDS; i++) {
@@ -571,7 +573,7 @@ static void camera_level(fpv_camera *cam, const fpv_frame *f, float dt) {
     showing = 1;
 
     /* Zoom: the same ratio every moment, 1x to 10x in 2.5 s, easing in and out. */
-    if (g_cam_zooming) g_cam_zoom_to = clampf(g_cam_zoom_to * expf((g_cam_zooming > 0 ? 0.92f : -0.92f) * dt), 1.0f, CAMERA_ZOOM_MOST);
+    if (g_cam_zooming != 0.0f) g_cam_zoom_to = clampf(g_cam_zoom_to * expf(0.92f * g_cam_zooming * dt), 1.0f, CAMERA_ZOOM_MOST);
     g_cam_zoom *= powf(g_cam_zoom_to / g_cam_zoom, 1.0f - expf(-dt / 0.12f));
     if (fabsf(g_cam_zoom - g_cam_zoom_to) < 0.001f) g_cam_zoom = g_cam_zoom_to;
     g_bridge.camera_zoom = g_cam_zoom;
@@ -583,14 +585,14 @@ static void camera_level(fpv_camera *cam, const fpv_frame *f, float dt) {
     g_cam_dial = fpv_camera_get_level_tilt();
 
     static int was_held;
-    int held = g_cam_tilting;
+    int held = g_cam_tilting != 0.0f;
     if (held) {
-        /* Page Up and Down, a bound control or the pad's triggers, held: 30 degrees a second at 1x. */
-        camera_step_tilt((held > 0 ? 30.0f : -30.0f) / g_cam_zoom * dt);
+        /* Page Up and Down or a bound control, held: 30 degrees a second at 1x, less for a light press. */
+        camera_step_tilt(30.0f * g_cam_tilting / g_cam_zoom * dt);
     } else if (was_held) {
         camera_save();
     }
-    was_held = held != 0;
+    was_held = held;
     float to = fpv_camera_get_level_tilt();
     g_cam_tilt += (to - g_cam_tilt) * (1.0f - expf(-dt / 0.12f));
 

@@ -2,6 +2,21 @@
 
 All notable changes to LeonidaFPV are documented in this file.
 
+## [Unreleased]
+
+### Added
+- **Tequila and Vodka Continued:** both are supported now, and Setup finds them. Tequila's experimental native renderer has not been confirmed in the game yet.
+
+### Changed
+- On a gamepad only the D-pad's right and left tilt the camera by default. The triggers no longer tilt in Camera mode on their own; to use them, bind `Tilt up` and `Tilt down` to them in `RADIO → CONTROL`.
+- Tilt and zoom on a trigger, stick or dial follow how far you press it: a light press moves slowly, a full press as fast as before. Buttons and keys keep their full speed.
+- With `OSD in video` off you still see your whole OSD while you record, and the video has none of it. It works in every OSD style, with the sticks, crosshair, direction radar, tricks and warnings you have on. Before, it was hidden from you too.
+
+### Fixed
+- Circling something at an uneven frame rate no longer adds a shake to the picture. The correction for uneven frames moved the camera without turning it to match.
+- The mod looks for the game where Tequila's native renderer says it is, and recognises that renderer's copy of the game.
+- In Tequila and Vodka Continued the controller and the `V` key still reached the game while you flew: the D-pad opened its on-foot actions and `V` its pause menu.
+
 ## [1.3.0] - 2026-12-27
 
 ### Added

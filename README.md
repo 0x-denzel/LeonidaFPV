@@ -91,7 +91,7 @@ Under the hood it runs a real Betaflight flight controller through `libfpv` and 
 ## Requirements & Install
 
 - **Game:** Grand Theft Auto VI on PC (Windows)
-- **Launcher:** Works with existing Vodka installs (0.7.0 or later), AmericasLauncher, and compatible Larp-based launchers (Larp, Darner, Victory, CNF). Requires game build 1.0.2.1.
+- **Launcher:** Works with Vodka (0.7.0 or later), Vodka Continued, Tequila, and compatible Larp-based launchers (Larp, Darner, Victory, CNF), also when AmericasLauncher starts them. Requires game build 1.0.2.1. Vodka Continued and Tequila need the version after v1.3.0: in v1.3.0 the game also reacts to your controller while you fly. Tequila's experimental native renderer has not been confirmed yet.
 - **Controller:** A USB-HID FPV radio (ExpressLRS, EdgeTX, DJI RC 3), or an Xbox / PlayStation gamepad
 
 > [!TIP]
@@ -102,7 +102,7 @@ Under the hood it runs a real Betaflight flight controller through `libfpv` and 
 
 1. Close GTA VI and your runner.
 2. Download [`LeonidaFPV-v1.3.0.zip`](https://github.com/0x-denzel/LeonidaFPV/releases/download/v1.3.0/LeonidaFPV-v1.3.0.zip).
-3. Extract `LeonidaFPV.dll` and the `LeonidaFPV/` folder into your runner's `mods/` directory (e.g., `Larp\mods\` or the `mods\` folder beside `vodka.exe`).
+3. Extract `LeonidaFPV.dll` and the `LeonidaFPV/` folder into your runner's `mods/` directory (e.g., `Larp\mods\` or the `mods\` folder beside `vodka.exe`, `vodka-continued.exe` or `tequila.exe`).
 4. Start the game as usual.
 
 </details>
@@ -143,6 +143,10 @@ Under the hood it runs a real Betaflight flight controller through `libfpv` and 
 - **Community Races & Gates:** Shared race starts, Top Fun courses, timed FPV gates through Vice City and the Keys, ghost replays, and community lap leaderboards.
 - **PS5 Support:** Investigating PS5 runner compatibility and DualSense / USB radio workflows so console players can fly LeonidaFPV alongside PC pilots.
 
+## Contributing
+
+Bug reports, test flights and code are all welcome. [CONTRIBUTING.md](CONTRIBUTING.md) says how to help and where help is wanted.
+
 ## Support LeonidaFPV
 
 LeonidaFPV is 100% free and open source. If you enjoy flying across Leonida or it saved you setup time, consider leaving a tip to help fund ongoing updates, new airframe presets, and upcoming multiplayer & race features!
@@ -157,4 +161,4 @@ LeonidaFPV is made by **[DeraFPV](https://derafpv.com/)** (Chidera Okonkwo). It 
 
 LeonidaFPV is an independent fan project and is not affiliated with or endorsed by Rockstar Games, Take-Two Interactive, or DJI.
 
-Licensed under **GPL-3.0**. See [LICENSE](LICENSE), [NOTICE](NOTICE.md) for third-party licences, and [BUILDING](BUILDING.md) to build from source.
+Licensed under **GPL-3.0 or later**. A modified version must credit LeonidaFPV and use its own name and logo: [NOTICE](NOTICE.md) has those terms and the third-party licences. See [LICENSE](LICENSE) for the full licence, and [BUILDING](BUILDING.md) to build from source.

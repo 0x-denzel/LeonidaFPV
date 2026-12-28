@@ -661,7 +661,7 @@ int main(int argc, char **argv) {
     camera_step_tilt(80.0f);
     if (g_hold_bind[0][1].index != 11 || g_hold_bind[1][1].index != 12 || g_hold_bind[2][1].index != 14 || g_hold_bind[3][1].index != 13)
         puts("FAIL: the D-pad starts on other jobs"), failures++;
-    int stale = 0;
+    float stale = 0;
     if (keys_first(1, 0, &stale) != 1 || keys_first(1, -1, &stale) != -1 || keys_first(1, 0, &stale) != 0 ||
         keys_first(0, 0, &stale) != 0 || keys_first(1, 0, &stale) != 1)
         puts("FAIL: a control off centre works against the keys"), failures++;
@@ -678,6 +678,18 @@ int main(int argc, char **argv) {
     if (fpv_camera_get_uptilt() != 75.0f) printf("FAIL: the tilt ends at %.1f, want 75\n", fpv_camera_get_uptilt()), failures++;
     g_cam_tilting = 0;
     fpv_pad_tilt(0.001f);
+    /* A trigger pressed part of the way: slower, and without the jump of a tap. */
+    fpv_camera_set_uptilt(0.0f);
+    g_cam_tilting = 0.2f;
+    fpv_pad_tilt(0.001f);
+    if (fpv_camera_get_uptilt() > 0.05f) printf("FAIL: a light press jumps to %.2f\n", fpv_camera_get_uptilt()), failures++;
+    for (int i = 0; i < 1000; i++) fpv_pad_tilt(0.001f);
+    if (fabsf(fpv_camera_get_uptilt() - 6.0f) > 0.2f) printf("FAIL: a light press tilts to %.2f in a second, want 6\n", fpv_camera_get_uptilt()), failures++;
+    g_cam_tilting = 0;
+    fpv_pad_tilt(0.001f);
+    stale = 0; /* a trigger held still while a key was used stays out, however much it trembles */
+    keys_first(0.5f, 1, &stale);
+    if (keys_first(0.53f, 0, &stale) != 0 || keys_first(0.9f, 0, &stale) != 0.9f) puts("FAIL: a trembling trigger works against the keys"), failures++;
     fpv_camera_set_uptilt(25.0f);
     camera_set_mode(1);
 

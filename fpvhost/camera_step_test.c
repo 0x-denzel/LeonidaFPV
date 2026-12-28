@@ -42,7 +42,64 @@ static int apply(double now) {
     return changed;
 }
 
+/* A perfect orbit filmed at uneven moments: its centre has to stay where it is in the picture. */
+static void orbit(float speed, float yaw_deg, float zoom, float mean_ms, float jitter_ms) {
+    float w = yaw_deg * 0.01745329f, r = speed / w, f = 540.0f / tanf(50.0f * 0.01745329f) * zoom;
+    float last[3] = {0}, looked[3] = {0}, before = mean_ms * 0.001f, peak = 0, moved = 0;
+    unsigned seed = 7, used = 0;
+    double t = 1.0;
+    const int frames = 600;
+    for (int i = 0; i < frames; i++) {
+        seed = seed * 1664525u + 1013904223u;
+        float dt = (mean_ms + jitter_ms * ((float)(seed >> 8) / 8388608.0f - 1.0f)) * 0.001f;
+        setup(speed, before, 0);
+        float b = (float)fmod(w * t, 6.283185307);
+        g_camera_step.velocity[0] = -speed * cosf(b);
+        g_camera_step.velocity[1] = speed * sinf(b);
+        memcpy(g_camera_step.last_lens, last, sizeof last);
+        memcpy(g_camera_step.forward, looked, sizeof looked);
+        g_camera_step.fov = 2.0f * atanf(540.0f / f) * 57.29578f;
+        g_world_us = (uint64_t)(t * 1e6);
+        /* The game takes the picture a varying while after its scripts ran. */
+        int did = 0, passes = (int)(mean_ms * 0.4f + jitter_ms * ((float)(seed >> 4 & 1023) / 511.5f - 1.0f));
+        fpv_camera shot = {0};
+        for (int k = 1; k <= (int)(dt * 1000.0f); k++) { /* the host never waits for the game */
+            double now = t + 0.001 * k;
+            float a = (float)fmod(w * now, 6.283185307);
+            memset(&out, 0, sizeof out);
+            out.position[0] = -r * sinf(a), out.position[1] = -r * cosf(a), out.position[2] = 50;
+            out.forward[0] = sinf(a), out.forward[1] = cosf(a);
+            out.right[0] = cosf(a), out.right[1] = -sinf(a);
+            out.up[2] = 1;
+            out.fov_y_degrees = g_camera_step.fov;
+            sample.velocity[0] = -speed * cosf(a), sample.velocity[1] = speed * sinf(a), sample.velocity[2] = 0;
+            int moved_it = adjust_display_lens(&out, &sample, now * 1e6);
+            if (k == passes) shot = out, did = moved_it;
+        }
+        out = shot;
+        t += dt;
+        used += did;
+        moved = i > 1 ? fmaxf(moved, fabsf(hypotf(out.position[0] - last[0], out.position[1] - last[1]) - before * speed)) : 0;
+        float to[3] = {-out.position[0], -out.position[1], 0};
+        if (i > 1) peak = fmaxf(peak, fabsf(f * dot3(to, out.right) / dot3(to, out.forward)));
+        REQUIRE(fabsf(dot3(out.right, out.forward)) < 1e-4f && fabsf(dot3(out.forward, out.forward) - 1.0f) < 1e-4f);
+        memcpy(last, out.position, sizeof last);
+        memcpy(looked, out.forward, sizeof looked);
+        before = dt;
+    }
+    printf("orbit %4.1f m/s %4.1f deg/s zoom %2.0f, %.0f +-%.0f ms: corrected %3.0f%%, its centre moves %.2f px at most, a step is off by %.0f mm at most\n",
+           speed, yaw_deg, zoom, mean_ms, jitter_ms, 100.0f * used / frames, peak, moved * 1000.0f);
+    REQUIRE(used > (unsigned)frames / 2 && peak < 0.5f);
+}
+
 int main(void) {
+    static const float FRAMES[3][2] = {{16.7f, 4}, {25, 6}, {45, 8}};
+    for (int i = 0; i < 3; i++) {
+        orbit(5, 40, 1, FRAMES[i][0], FRAMES[i][1]);
+        orbit(5, 13, 3, FRAMES[i][0], FRAMES[i][1]);
+        orbit(10, 8, 10, FRAMES[i][0], FRAMES[i][1]);
+        orbit(12, 25, 1, FRAMES[i][0], FRAMES[i][1]);
+    }
     const float dt = 1.f / 30.f;
     for (int hz = 15; hz <= 180; hz += 15) {
         for (int sign = -1; sign <= 1; sign += 2) {

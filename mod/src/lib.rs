@@ -1485,8 +1485,13 @@ fn show_overlay(game: &Game<'_>, focused: bool, paused: bool, altitude: Option<f
     let mut cells = [0u8; bridge::OSD_CELLS];
     let mut frame = overlay::Frame { simple: None, grid: None, digital: value(bridge::OPT_VIDEO) == 1, wide: value(bridge::OPT_ASPECT) == 1, props: None, video: None, signal: None, sticks: None, crosshair: false, guides: 0, nav: None, trick: None, osd_warn: None, menu: view };
     let mut signal = alloc::vec::Vec::new();
+    // What analog.dll draws instead of the movie while a video without the OSD records.
+    let mut own_osd = alloc::string::String::new();
     if paused {
         // Hide the FPV OSD, props, and analog video over GTA VI's pause/map menu.
+        if let Some(b) = b {
+            b.set_pilot_osd("");
+        }
         overlay::update(game, frame);
         return;
     }
@@ -1515,8 +1520,7 @@ fn show_overlay(game: &Game<'_>, focused: bool, paused: bool, altitude: Option<f
         frame.grid = Some((-3, &cells, 16));
     } else if let (Some(b), Some(alt)) = (b, altitude) {
         let replay = flight().as_ref().map(|f| f.recorded.track).filter(|t| t.watching());
-        let clean = b.recording_clean();
-        let osd_off = clean || replay.map_or_else(|| b.flags(), |r| r.flags) & bridge::FLAG_OSD_DISABLED != 0;
+        let osd_off = replay.map_or_else(|| b.flags(), |r| r.flags) & bridge::FLAG_OSD_DISABLED != 0;
         let home_pt = flight().as_ref().map(|f| [f.home.x, f.home.y]);
         let pilot_pos_v3 = game.player().ok().and_then(|p| p.position().ok());
         let session_secs = flight().as_ref().map_or(0, |f| ((game.now_ms().saturating_sub(f.started)) / 1000) as u32);
@@ -1709,7 +1713,7 @@ fn show_overlay(game: &Game<'_>, focused: bool, paused: bool, altitude: Option<f
             }
             _ => {}
         }
-        if !clean && replay.is_none() && !matches!(osd_mode, 0 | 1 | 2 if !osd_off) {
+        if replay.is_none() && !matches!(osd_mode, 0 | 1 | 2 if !osd_off) {
             let telem = b.dji_telemetry();
             let upside_down = dji::is_upside_down(&telem);
             if !rc_connected {
@@ -1788,15 +1792,48 @@ fn show_overlay(game: &Game<'_>, focused: bool, paused: bool, altitude: Option<f
             frame.guides = b.camera_grid();
         }
         let notice = record_notice(b, game.now_ms());
-        if b.recording_clean() {
-            frame.osd_warn = None;
-        } else if notice.is_some() {
+        if notice.is_some() {
             frame.osd_warn = notice;
         } else if frame.osd_warn.is_none() {
             frame.osd_warn = flight().as_ref().and_then(|f| f.race.as_ref()).and_then(|r| r.line(game, b));
         }
+        // The movie would be in the video. analog.dll draws the OSD instead, after the recorder has its copy.
+        if b.recording_clean() {
+            own_osd = pilot_osd(&mut frame);
+        }
+    }
+    if let Some(b) = b {
+        b.set_pilot_osd(&own_osd);
     }
     overlay::update(game, frame);
+}
+
+/// Takes the OSD out of the movie's frame, as fpvhost/pilot_styles.h reads it: whether the picture is
+/// 16:9 and digital, the style, its text, its alerts, sticks, crosshair, compass, tricks and the warning.
+fn pilot_osd(frame: &mut overlay::Frame<'_>) -> alloc::string::String {
+    use core::fmt::Write;
+    let (style, fields, alerts) = match (frame.grid.take(), frame.simple.take()) {
+        (Some((_, cells, rows)), _) => {
+            let mut hex = alloc::format!("{rows}\t");
+            for c in cells {
+                let _ = write!(hex, "{c:02x}");
+            }
+            ("grid", hex, Default::default())
+        }
+        (None, Some((kind, fields, alerts))) if kind == "dji" => ("dji", fields, alerts),
+        (None, Some((kind, fields, alerts))) if kind == "a1" => ("a1", fields, alerts),
+        (None, Some((volts, speed, height))) => ("simple", alloc::format!("{volts}\t{speed}\t{height}"), Default::default()),
+        (None, None) => ("", Default::default(), Default::default()),
+    };
+    let sticks = frame.sticks.take().map_or_else(Default::default, |[a, b, c, d]| alloc::format!("{a:.2},{b:.2},{c:.2},{d:.2}"));
+    let crosshair = core::mem::take(&mut frame.crosshair) as u8;
+    let nav = frame.nav.take().unwrap_or_default();
+    let trick = frame.trick.take().unwrap_or_default();
+    let warn = frame.osd_warn.take().unwrap_or_default();
+    alloc::format!(
+        "{}{}\x1e{style}\x1e{fields}\x1e{alerts}\x1e{sticks}\x1e{crosshair}\x1e{nav}\x1e{trick}\x1e{warn}",
+        frame.wide as u8, frame.digital as u8,
+    )
 }
 
 /// A short word when a recording starts, is saved or fails, whatever OSD is on.

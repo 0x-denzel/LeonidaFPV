@@ -22,8 +22,13 @@
 #include <d3d11.h>
 #include <mftransform.h>
 #include <strmif.h>
+#include <string>
+#include <algorithm>
+namespace Gdiplus { using std::min; using std::max; } // NOMINMAX
+#include <gdiplus.h>
 #include "analog.h"
 #include "analog_shader.h"
+#include "osd_icons.h"
 using Microsoft::WRL::ComPtr;
 namespace {
 using Log = void (*)(const char*,...);
@@ -369,6 +374,7 @@ void drawGrid(ID3D12CommandQueue *q,ID3D12Resource *back,unsigned want,bool pq) 
     }
     grid->draw(back,want&3,want&4,pq && d.Format==DXGI_FORMAT_R10G10B10A2_UNORM);
 }
+#include "pilot_osd.h"
 void process(ID3D12CommandQueue *q, ID3D12Resource *back, const AnalogFeed &v) {
     auto d=back->GetDesc();
     if(!drawable(d)) return;
@@ -424,16 +430,18 @@ void renderChain(IDXGISwapChain *chain) {
     const bool receive=mode==2 && readFeed(v);
     Recorder *take=recording.load();
     const unsigned lines=gridNow();
-    if(!receive && !take && !lines) return;
+    const unsigned osd=readText(nullptr);
+    if(!receive && !take && !lines && !osd) return;
     ComPtr<IDXGISwapChain3> sc;
     if(FAILED(chain->QueryInterface(IID_PPV_ARGS(&sc)))) return;
     ComPtr<ID3D12Resource> buffer;
     if(FAILED(sc->GetBuffer(sc->GetCurrentBackBufferIndex(),IID_PPV_ARGS(&buffer)))) return;
     if(receive) process(q.Get(),buffer.Get(),v);
     const bool pq=colourSpace==DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
-    // The video has the analog picture and the OSD as the player sees them, but not the grid.
+    // The video has the analog picture and the OSD as the player sees them, but not the grid or the pilot's own OSD.
     if(take) take->capture(q.Get(),buffer.Get(),pq);
     if(lines) drawGrid(q.Get(),buffer.Get(),lines,pq);
+    if(osd) drawPanel(q.Get(),buffer.Get(),osd,pq);
 }
 // DXGI can't be asked which colour space is in use, only told: remember what the game says.
 HRESULT STDMETHODCALLTYPE space(IDXGISwapChain3 *chain,DXGI_COLOR_SPACE_TYPE type) {
@@ -494,6 +502,22 @@ extern "C" __declspec(dllexport) AnalogPublish analog_start_v2(Log log,int reque
 extern "C" __declspec(dllexport) void overlay_grid(int lines,int wide) {
     gridWanted=unsigned(lines&3)|(wide?4u:0u);
     gridAsked=GetTickCount64();
+}
+extern "C" __declspec(dllexport) void overlay_osd(const char *text) {
+    if(!TryAcquireSRWLockExclusive(&textLock)) return; // the simulation never waits
+    const ULONGLONG now=GetTickCount64();
+    const bool starts=text && *text && (!*textWanted || now-textAsked>=150);
+    lstrcpynA(textWanted,text?text:"",MOST);
+    textAsked=now;
+    textRun+=starts;
+    ReleaseSRWLockExclusive(&textLock);
+    if(!starts) return;
+    if(!textWake) { // one caller, the simulation
+        textWake=CreateEventW(nullptr,FALSE,FALSE,nullptr);
+        HANDLE t=textWake?CreateThread(nullptr,0,paintLoop,nullptr,0,nullptr):nullptr;
+        if(t) CloseHandle(t);
+    }
+    if(textWake) SetEvent(textWake);
 }
 extern "C" __declspec(dllexport) int recorder_start_v3(const RecorderSettings *want) {
     if(!trace || !want || !want->path || lstrlenW(want->path)>=MAX_PATH*2 || !presents.load()) {

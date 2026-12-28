@@ -97,6 +97,13 @@ pub fn find_local() -> Option<PathBuf> {
     None
 }
 
+/// The supported game executable directly in `dir`, if there is one.
+pub fn find_in(dir: &Path) -> Option<PathBuf> {
+    let mut found = Vec::new();
+    candidates(dir, 0, &mut found);
+    found.into_iter().find(|p| check(p).is_ok())
+}
+
 /// Validates a user-chosen file as the supported game executable.
 pub fn validate_game(p: &Path) -> Result<(), String> {
     if !is_exe(p) {

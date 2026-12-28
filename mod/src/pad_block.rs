@@ -6,7 +6,7 @@
 //! Larp's own and then, during a flight, hands the game a controller at rest (only Menu, the pause
 //! button, gets through). The drone is not affected: libfpv reads the radio and the gamepad itself.
 //! Found at run time from the game's own import of `GameInputCreate`, so it follows Larp updates.
-//! Vodka, a relative of Larp, provides GameInput the same way from `vodka.exe`.
+//! Vodka and Tequila, relatives of Larp, provide GameInput the same way from their own programs.
 
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering};
@@ -29,8 +29,9 @@ static LAST_BUTTONS: AtomicU32 = AtomicU32::new(0);
 static LAST_LX: AtomicI32 = AtomicI32::new(0);
 static LAST_LY: AtomicI32 = AtomicI32::new(0);
 const VK_ESCAPE: i32 = 0x1B;
-/// The programs that run the game and hold its GameInput. Larp is looked for first.
-const TRANSLATORS: [&str; 2] = ["larp.exe", "vodka.exe"];
+/// What runs the game and holds its GameInput. Tequila's native renderer keeps it in a library: its
+/// program, also called tequila.exe, is the game itself.
+const TRANSLATORS: [&str; 5] = ["larp.exe", "vodka.exe", "vodka-continued.exe", "tequila_native.dll", "tequila.exe"];
 
 static BLOCKING: AtomicBool = AtomicBool::new(false);
 /// libfpv's settings window is open: Esc and Start are its too (Esc closes it).
@@ -288,7 +289,7 @@ unsafe fn translator() -> Option<(&'static str, *const u8)> {
     TRANSLATORS.iter().find_map(|&name| zrox_rt::win32::find_module(name).map(|base| (name, base)))
 }
 
-/// Whether `addr` lies in the translator's image (larp.exe or vodka.exe), where its GameInput code
+/// Whether `addr` lies in the translator's image, where its GameInput code
 /// and tables are.
 unsafe fn in_translator(addr: usize) -> bool {
     let Some((_, base)) = translator() else { return false };

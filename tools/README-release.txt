@@ -1,4 +1,4 @@
-LeonidaFPV v{VERSION} - Native FPV quads, DJI Goggles 3 / O4 OSD, pilot gear, reflections and flight replay for Vodka and Larp
+LeonidaFPV v{VERSION} - Native FPV quads, DJI Goggles 3 / O4 OSD, pilot gear, reflections and flight replay for Vodka, Vodka Continued, Tequila and Larp
 
 RECORD AND REPLAY
 F4 > Replay > Record flights is on by default. Land and disarm after flying.
@@ -19,7 +19,7 @@ CAMERA MODE
   holds its place, and the picture stays level. "Camera speed" picks Cine, Normal or Sport.
   Your own drone comes back when you pick Angle or Acro, also in the air: it holds its place
   until your throttle is about where it hovers, and the OSD says whether to raise or lower it.
-  Tilt the camera with Page Up / Page Down, the D-pad's right and left, the triggers or your
+  Tilt the camera with Page Up / Page Down, the D-pad's right and left, or your
   gimbal dial. Zoom with + / - or the D-pad's up and down, up to 10x. F12 > RADIO > CONTROL
   moves both to other buttons. F12 > CAMERA > Grid adds lines to frame a shot by, also in FPV
   flying. They stay out of your videos.
@@ -68,9 +68,10 @@ On Larp, any of these works:
   C. If you already have a Larp\mods folder with other mods, copy LeonidaFPV.dll and the
      LeonidaFPV folder (keep everything inside it) into it. Your other mods stay as they are.
 
-On Vodka: copy LeonidaFPV.dll and the LeonidaFPV folder from this zip's Larp\mods folder into the
-"mods" folder beside vodka.exe (make that folder if it isn't there). The files are the same for
-both. Where this file says Larp\mods, read Vodka's mods folder.
+On Vodka, Vodka Continued and Tequila: copy LeonidaFPV.dll and the LeonidaFPV folder from this
+zip's Larp\mods folder into the "mods" folder beside vodka.exe, vodka-continued.exe or
+tequila.exe (make that folder if it isn't there). The files are the same for
+all of them. Where this file says Larp\mods, read your launcher's mods folder.
 
 Updating from an earlier version: replace all the old files. Your settings in leonidafpv.ini,
 your spots (spots.txt) and your radio setup (%APPDATA%\libfpv) are kept. leonida_fpv.toml is
@@ -85,7 +86,7 @@ You should end up with:
   Larp\mods\LeonidaFPV\mods\leonida_fpv.dll
   Larp\mods\LeonidaFPV\mods\leonida_fpv.toml   (settings for how people react to the drone, and the game's sound)
 
-Then start the game with Larp or Vodka as usual.
+Then start the game with your launcher as usual.
 
 CONTROLS (Both F-Keys and top-row 1-5 work simultaneously by default)
   F2 or 1  tap: start flying; while flying, back to your character: the drone hovers

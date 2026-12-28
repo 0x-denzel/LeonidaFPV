@@ -238,6 +238,28 @@ int main(int argc,char**) {
         TEST(lit(1/6.f)>.45f && lit(1/3.f)>.5f && lit(2/3.f)>.5f && lit(5/6.f)>.45f);
         if(grab(3,high,true)) return 1; // the host went quiet
         TEST(count()==0 && !grid->broken && renderer->submitted==9);
+        // The pilot's own OSD, alone and gone again. Painted on another thread: give it a moment.
+        const UINT low=UINT(desc.Height*.93f);
+        std::string osd="?1\x1e""dji\x1e""avata2\tN\t55m\t2m/s\t40m\t2m/s\t\t80\t0\t80\t15'30\"\t4\t4\t24\tok\t20\t75%\t-40\t00:12\t15min\t10min\tL\t2x\x1e\x1e\x1e""0\x1e";
+        osd[0]=test==1?'0':'1';
+        auto shown=[&](UINT y,bool stale) -> int {
+            for(int i=0;i<100;i++) {
+                overlay_osd(osd.c_str());
+                if(grab(0,y,stale)) return -1;
+                if(stale || count()) break;
+                Sleep(20);
+            }
+            return count();
+        };
+        const int inked=shown(low,false);
+        report("pilot osd: %d lit in the row, %ux%u",inked,panel?panel->w:0,panel?panel->h:0);
+        TEST(inked>int(area/40) && inked<int(area/2) && lit(.5f)<.21f && panel && !panel->broken);
+        TEST(test!=1 || (row[int(edge)-4]<.21f && row[int(edge+area)+4]<.21f));
+        TEST(shown(UINT(desc.Height*(test==1?.109f:.145f)),false)>0 && lit(.3f)<.21f); // the recording time
+        TEST(shown(low,true)==0); // the host went quiet
+        overlay_osd(nullptr);
+        if(grab(0,low,false)) return 1;
+        TEST(count()==0);
         overlay_grid(0,1);
         back.Reset();
         publishFrame(nullptr);HR(sc->Present(0,0));TEST(renderer->submitted==9);

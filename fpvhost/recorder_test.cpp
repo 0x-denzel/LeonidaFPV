@@ -93,6 +93,7 @@ int main(int argc,char **argv) {
     HR(list->Close());
     UINT64 value=0;
     // Left red, right a grey, and a white bar that crosses the picture once in two seconds.
+    const char *own="11\x1e""dji\x1e""avata2\tN\t55m\t2m/s\t40m\t2m/s\t\t80\t0\t80\t15'30\"\t4\t4\t24\tok\t20\t75%\t0\t00:12\t15min\t10min\tL\t2x\x1e\tcrit\tNot in the video, however long this warning is\x1e" "0,0,0,0\x1e""1\x1enav:1,0,0,40,0,0,0,1,0.75,0.5,40,1";
     bool menu=false; // the game's pause menu is up: none of it may reach the video
     auto paint=[&](double t) -> int {
         while(sync->GetCompletedValue()+2<value) Sleep(0);
@@ -123,6 +124,7 @@ int main(int argc,char **argv) {
         ID3D12CommandList *ls[]={list.Get()};
         q->ExecuteCommandLists(1,ls);
         overlay_grid(3,1); // on screen, over the places the video is checked at below
+        overlay_osd(own);
         HR(sc->Present(0,0));
         HR(q->Signal(sync.Get(),++value));
         return 0;
@@ -172,7 +174,7 @@ int main(int argc,char **argv) {
         const LONGLONG took=ticks100ns()-a;
         if(t0) { frames++; spent+=took; if(took>slowest) slowest=took; }
         const LONGLONG due=now+(slow?1700000:1000000/9); // 90 fps, like a game, or a stuttering 6
-        while(ticks100ns()<due) Sleep(due-ticks100ns()>25000?1:0);
+        while(ticks100ns()<due) { overlay_osd(own); Sleep(due-ticks100ns()>25000?1:0); } // the host sends it all the time
     }
     recorder_poll(&st);
     const unsigned dropped=st.dropped;
@@ -182,6 +184,7 @@ int main(int argc,char **argv) {
     TEST(st.state==REC_OFF && strstr(st.text,".mp4"));
     TEST(!recording.load());
     TEST(grid && !grid->broken && grid->submitted>UINT64(frames)/2);
+    TEST(panel && !panel->broken && panel->submitted>UINT64(frames)/2);
     if(sounding) { waveOutReset(out); waveOutClose(out); }
 
     // Read it back.
@@ -223,6 +226,8 @@ int main(int argc,char **argv) {
         int bar=-1; // its left edge: the picture must move, and in order
         for(UINT x=0;x<w;x+=2) if(Y(x,h*7/8)>190) { bar=int(x); break; }
         TEST(bar>=0);
+        for(int x=int(w/4);x<int(w/2)-8;x++) // the pilot's own OSD
+            TEST((x>bar-16 && x<bar+int(w/16)+16) || Y(UINT(x),h*93/100)<150);
         if(lastBar>=0 && bar>=lastBar) travel+=bar-lastBar;
         still+=bar==lastBar;
         lastBar=bar;

@@ -1,3 +1,4 @@
+// GPL-3.0-or-later, with additional terms on credit, names and logos: see NOTICE.md.
 // LeonidaFPV cyberpunk menu — 1:1 Scaleform AS3 port of design/menu-prototype/index.html
 // Uses exact Saira Condensed (500/600/700) + Saira (500/600) fonts and 1:1 CSS tokens/padding/spacing.
 

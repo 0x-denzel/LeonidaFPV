@@ -8,7 +8,7 @@ use core::sync::atomic::{AtomicI32, AtomicI64, Ordering};
 use zrox::{Error, Result, Vec3};
 
 const MAGIC: u32 = 0x5650_4C46;
-const VERSION: u32 = 26;
+const VERSION: u32 = 28;
 pub const MAX_SIGNAL_LINES: usize = 320;
 pub const SIGNAL_BYTES: usize = 5;
 pub const MAX_OPTIONS: usize = 20;
@@ -272,7 +272,15 @@ pub struct Bridge {
     splash_velocity: [f32; 3],
     splash_heading: f32,
     water_damage: u32,
+    // Bridge v28: the OSD the pilot sees while a video without it records
+    /// Odd while this writes.
+    pilot_seq: AtomicI32,
+    /// lib.rs `pilot_osd`, UTF-8, ends with a zero.
+    pilot_osd: [u8; PILOT_OSD_BYTES],
 }
+
+/// analog.dll takes 2048 (pilot_osd.h).
+const PILOT_OSD_BYTES: usize = 2044;
 
 pub const LED_NAMES: [&str; 9] = ["Off", "", "Pink", "Cyan", "Blue", "Orange", "Green", "Red", "Purple"];
 
@@ -573,7 +581,8 @@ const _: () = {
     assert!(core::mem::offset_of!(Bridge, rec_osd) == 10096);
     assert!(core::mem::offset_of!(Bridge, zoom_input) == 10352);
     assert!(core::mem::offset_of!(Bridge, water_state) == 10404);
-    assert!(core::mem::size_of::<Bridge>() == 10448);
+    assert!(core::mem::offset_of!(Bridge, pilot_seq) == 10448);
+    assert!(core::mem::size_of::<Bridge>() == 12496);
 };
 
 pub const WATER_SINKS: u32 = 1;
@@ -1366,7 +1375,24 @@ impl Bridge {
         unsafe { read_volatile(addr_of!(self.rec_ready)) & 2 != 0 }
     }
 
-    /// A video without the OSD is being recorded: nothing of ours may be on the screen.
+    /// What analog.dll draws over the picture after the recorder has its copy.
+    pub fn set_pilot_osd(&self, text: &str) {
+        let mut out = [0u8; PILOT_OSD_BYTES];
+        if text.len() < PILOT_OSD_BYTES {
+            out[..text.len()].copy_from_slice(text.as_bytes());
+        }
+        // SAFETY: only the game thread writes these.
+        unsafe {
+            if read_volatile(addr_of!(self.pilot_osd)) == out {
+                return;
+            }
+            self.pilot_seq.fetch_add(1, Ordering::SeqCst);
+            write_volatile(addr_of_mut!((*self.raw()).pilot_osd), out);
+            self.pilot_seq.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    /// A video without the OSD is being recorded: the movie may show none of it.
     pub fn recording_clean(&self) -> bool {
         self.rec_state() == REC_ON && unsafe { read_volatile(addr_of!(self.rec_osd)) } == 0
     }

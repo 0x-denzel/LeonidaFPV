@@ -93,7 +93,7 @@ fn run() -> Result<(), String> {
         return Ok(());
     }
 
-    let game = game_from_command_line().ok_or("no supported game file on the command line (game build 1.0.2.1 needed)")?;
+    let game = find_game().ok_or("no supported game file on the command line, in LARP_GAME_DIR or beside the runner (game build 1.0.2.1 needed)")?;
     log!("game file: {}", game.display());
 
     let mods = zrox_patch::mods::scan(&ours)?;
@@ -224,12 +224,29 @@ fn u32_at(b: &[u8], o: usize) -> u32 {
 
 /// Whether the region at `base` starts with this build's PE headers.
 fn has_headers(base: usize, timestamp: u32, size_of_image: u32) -> bool {
-    let Some(h) = read(base, 0x400) else { return false };
-    let nt = u32_at(&h, 0x3C) as usize;
-    h.starts_with(b"MZ")
-        && h.get(nt..nt + 4) == Some(b"PE\0\0".as_slice())
-        && u32_at(&h, nt + 8) == timestamp
-        && u32_at(&h, nt + 24 + 56) == size_of_image
+    read(base, 0x1000).is_some_and(|h| is_build(&h, timestamp, size_of_image))
+}
+
+/// Whether `h` is the headers of this build, as the game comes or as Tequila's native renderer runs
+/// it: a copy with a `.pcdata` and a `.pctext` section added behind the last one, so a larger image.
+/// Tequila shows the original size only while it loads the mods, too briefly to rely on.
+fn is_build(h: &[u8], timestamp: u32, size_of_image: u32) -> bool {
+    let nt = u32_at(h, 0x3C) as usize;
+    if !h.starts_with(b"MZ") || h.get(nt..nt + 4) != Some(b"PE\0\0".as_slice()) || u32_at(h, nt + 8) != timestamp {
+        return false;
+    }
+    let size = u32_at(h, nt + 24 + 56);
+    if size == size_of_image {
+        return true;
+    }
+    let sections = (u32_at(h, nt + 4) >> 16) as usize;
+    let table = nt + 24 + (u32_at(h, nt + 20) & 0xFFFF) as usize;
+    let grain = u32_at(h, nt + 24 + 32).max(1);
+    size > size_of_image
+        && (0..sections).any(|i| {
+            let s = table + i * 40;
+            h.get(s..s + 8) == Some(b".pcdata\0".as_slice()) && u32_at(h, s + 12) == size_of_image.next_multiple_of(grain)
+        })
 }
 
 /// The game image: a region starting with this build's PE headers. A mapped image (`MEM_IMAGE`, what
@@ -504,8 +521,9 @@ fn rip(thread: HANDLE) -> Option<usize> {
     (unsafe { GetThreadContext(thread, &mut c.0) } != 0).then_some(c.0.Rip as usize)
 }
 
-/// The supported game file named on Larp's command line (`larp.exe run "<game.exe>" ...`).
-fn game_from_command_line() -> Option<PathBuf> {
+/// The supported game file: on Larp's command line (`larp.exe run "<game.exe>" ...`), in the folder
+/// a runner names in `LARP_GAME_DIR` (Tequila's native renderer), or beside the runner.
+fn find_game() -> Option<PathBuf> {
     // SAFETY: the process' own command line, NUL-terminated.
     let line = unsafe {
         let p = GetCommandLineW();
@@ -540,7 +558,58 @@ fn game_from_command_line() -> Option<PathBuf> {
     {
         return Some(found);
     }
+    // Tequila's native program has no arguments and its own copy of the game beside it, which is not
+    // the original: the folder of that one is in the environment.
+    if let Some(found) = std::env::var_os("LARP_GAME_DIR").and_then(|dir| zrox_patch::find::find_in(Path::new(&dir))) {
+        return Some(found);
+    }
     // Darner launches without passing the game path on the command line; find_local()
     // matches any .exe beside the runner or in cwd by PE timestamp + full build signature.
     zrox_patch::find::find_local()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_build;
+
+    fn headers(timestamp: u32, size: u32, sections: &[(&[u8; 8], u32)]) -> Vec<u8> {
+        let mut h = vec![0u8; 0x1000];
+        let nt = 0x180;
+        let mut put = |at: usize, v: u32| h[at..at + 4].copy_from_slice(&v.to_le_bytes());
+        put(0x3C, nt as u32);
+        put(nt + 4, 0x8664 | (sections.len() as u32) << 16);
+        put(nt + 8, timestamp);
+        put(nt + 20, 0xF0);
+        put(nt + 24 + 32, 0x1000);
+        put(nt + 24 + 56, size);
+        for (i, (_, rva)) in sections.iter().enumerate() {
+            put(nt + 24 + 0xF0 + i * 40 + 12, *rva);
+        }
+        for (i, (name, _)) in sections.iter().enumerate() {
+            let at = nt + 24 + 0xF0 + i * 40;
+            h[at..at + 8].copy_from_slice(*name);
+        }
+        h[..2].copy_from_slice(b"MZ");
+        h[nt..nt + 4].copy_from_slice(b"PE\0\0");
+        h
+    }
+
+    #[test]
+    fn the_game_and_tequilas_copy_of_it_are_found() {
+        let text = (b".text\0\0\0", 0x1000);
+        assert!(is_build(&headers(7, 0x9000, &[text]), 7, 0x9000));
+        assert!(is_build(&headers(7, 0xC000, &[text, (b".pcdata\0", 0x9000), (b".pctext\0", 0xB000)]), 7, 0x9000));
+        // Tequila's own program while mods load: the original size, the two sections already there.
+        assert!(is_build(&headers(7, 0x9000, &[text, (b".pcdata\0", 0x9000), (b".pctext\0", 0xB000)]), 7, 0x9000));
+    }
+
+    #[test]
+    fn other_programs_are_not() {
+        let text = (b".text\0\0\0", 0x1000);
+        assert!(!is_build(&headers(8, 0x9000, &[text]), 7, 0x9000));
+        assert!(!is_build(&headers(7, 0xC000, &[text]), 7, 0x9000));
+        assert!(!is_build(&headers(7, 0xC000, &[text, (b".pcdata\0", 0xA000)]), 7, 0x9000));
+        assert!(!is_build(&headers(7, 0x8000, &[text, (b".pcdata\0", 0x9000)]), 7, 0x9000));
+        assert!(!is_build(b"MZ", 7, 0x9000));
+    }
 }
