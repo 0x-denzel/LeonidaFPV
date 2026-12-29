@@ -51,7 +51,8 @@ int publish(const AnalogFeed *v) {
     return active;
 }
 bool readFeed(AnalogFeed &v) {
-    if(!TryAcquireSRWLockShared(&feedLock)) return false;
+    // Held only while one line set is copied. Skipping the picture instead would show it without static.
+    AcquireSRWLockShared(&feedLock);
     v=signalData;
     bool fresh=GetTickCount64()-updated<150;
     ReleaseSRWLockShared(&feedLock);

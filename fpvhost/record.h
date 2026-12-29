@@ -33,15 +33,21 @@ static void record_stop(const char *why) {
 
 /* The game's pause menu holds the recording too, so the video goes straight on after it. The
  * recorder itself leaves out the menu's first moments. The game's blur fades out for up to 0.9 s
- * once it runs again, so the recording waits for that too. */
+ * once it runs again, so the recording waits for that too. A stutter has no blur: it goes on at once. */
 static void record_hold(int on) {
     static int held, was;
-    static double paused_us, started_us;
+    static double paused_us, started_us, since_us;
     int running = g_bridge.rec_state == 1;
     if (running && !was) started_us = qpc_us();
     was = running;
-    if (on) paused_us = qpc_us();
-    else if (held && qpc_us() - paused_us < 1050000.0) on = 1;
+    if (on) {
+        paused_us = qpc_us();
+        if (since_us == 0) since_us = paused_us;
+    } else if (held && paused_us - since_us > 400000.0 && qpc_us() - paused_us < 1050000.0) {
+        on = 1;
+    } else {
+        since_us = 0;
+    }
     /* The game still shows the movie's grid for a frame or two: the video starts without it. */
     if (running && g_bridge.camera_grid && qpc_us() - started_us < 250000.0) on = 1;
     if (!g_rec_pause || g_bridge.rec_state != 1) held = 0; /* each recording starts running */

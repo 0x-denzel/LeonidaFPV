@@ -38,9 +38,12 @@ mod peds;
 mod phone;
 mod preset;
 mod race;
+#[cfg(feature = "jitter-test")]
+mod jitter_test;
 mod race_run;
 mod reflection;
 mod replay;
+mod rest;
 #[cfg(feature = "splash-test")]
 mod splash_test;
 mod spots;
@@ -91,6 +94,9 @@ const TILT_KEYS: [i32; 2] = [0x21, 0x22];
 const ZOOM_KEYS: [[i32; 2]; 2] = [[0xBB, 0x6B], [0xBD, 0x6D]];
 /// The game counts as paused once its timer has stood still this long.
 const PAUSE_AFTER_MS: u64 = 150;
+/// ...and over this many of our ticks. In a stutter the game runs no ticks at all, and the first one
+/// after it can still see the old timer: that was taken for the pause menu.
+const PAUSE_AFTER_TICKS: u32 = 4;
 
 /// Kept from the game during a flight (with every action on the same inputs), so the controller,
 /// keyboard and mouse don't move, turn or act with the character while the drone flies. Pause
@@ -356,6 +362,8 @@ fn register(module: &mut Mod) {
         let mut ctrl_view = false;
         let mut rth_was_down = false;
         let mut record_was_down = false;
+        #[cfg(feature = "jitter-test")]
+        let mut jitter = jitter_test::JitterTest::default();
         #[cfg(feature = "splash-test")]
         let mut splash = splash_test::SplashTest::default();
         let mut last_trick_ms = 0u64;
@@ -363,8 +371,10 @@ fn register(module: &mut Mod) {
         let mut last_touch = (0u32, 0u32);
         let mut saved_best = load_highscore();
         trick_tracker().set_best(saved_best);
-        let (mut last_timer, mut timer_moved, mut was_paused) = (0u32, 0u64, false);
+        let (mut last_timer, mut timer_moved, mut timer_still, mut was_paused) = (0u32, 0u64, 0u32, false);
         game.every(1, move |game| {
+            #[cfg(feature = "jitter-test")]
+            let _tick = jitter_test::Tick::start(flight().is_some());
             // libfpv's settings window (fpvhost) is a window of this process too: while it is
             // open the keys are its, not the game's or ours.
             let settings_open = bridge::get().map(|b| b.overlay_open()).unwrap_or(false);
@@ -494,8 +504,11 @@ fn register(module: &mut Mod) {
             if timer != last_timer {
                 last_timer = timer;
                 timer_moved = now;
+                timer_still = 0;
+            } else {
+                timer_still = timer_still.saturating_add(1);
             }
-            let paused = now.saturating_sub(timer_moved) >= PAUSE_AFTER_MS;
+            let paused = timer_still >= PAUSE_AFTER_TICKS && now.saturating_sub(timer_moved) >= PAUSE_AFTER_MS;
             if paused != was_paused && flight().is_some() {
                 zrox::log!("leonidafpv: game {}", if paused { "paused: drone paused, controller back to the game" } else { "resumed: drone flying again" });
             }
@@ -606,6 +619,8 @@ fn register(module: &mut Mod) {
                 }
             }
             record_was_down = record_down;
+            #[cfg(feature = "jitter-test")]
+            jitter.tick(game, focused && !paused && !watching && !menu_blocking && !menu_typing);
             #[cfg(feature = "splash-test")]
             splash.tick(game, focused && !paused && !watching && !menu_blocking && !menu_typing);
             if altitude.is_some() {
@@ -1307,10 +1322,11 @@ fn keep_flying(game: &Game<'_>, paused: bool, probe_kind: &mut Airframe) -> Opti
     if now >= f.next_focus {
         f.next_focus = now + FOCUS_EVERY_MS;
         // Sideways only: a drone that dived far below the map must not pull the world away
-        // from the player.
+        // from the player. Lower than the player is not enough for that: a drone landed at 22 m
+        // with him on a hill lost its ground this way, and fell through the world.
         let far = player.as_ref().and_then(|p| p.position().ok()).is_some_and(|p| {
             let (dx, dy) = (p.x - drone.x, p.y - drone.y);
-            dx * dx + dy * dy > FOCUS_FROM_M * FOCUS_FROM_M && drone.z > p.z - 30.0
+            dx * dx + dy * dy > FOCUS_FROM_M * FOCUS_FROM_M && drone.z > (p.z - 30.0).min(-30.0)
         });
         if far {
             let _ = game.set_streaming_focus(Some(drone), 2500);

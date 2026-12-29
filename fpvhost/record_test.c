@@ -70,13 +70,23 @@ int main(void) {
     CHECK(!pauses);
     record_toggle("test");
     CHECK(g_bridge.rec_state == 1);
+    Sleep(5);
+    record_hold(0);
     record_hold(1); record_hold(1);
     CHECK(pauses == 1 && !resumes);
+    Sleep(450);
+    record_hold(1);
     record_hold(0);
     CHECK(!resumes); /* the game's blur is still fading */
     Sleep(1100);
     record_hold(0); record_hold(0);
     CHECK(pauses == 1 && resumes == 1);
+    /* A stutter is no menu: no blur, so the recording goes on at once. */
+    record_hold(1);
+    Sleep(150);
+    record_hold(1);
+    record_hold(0);
+    CHECK(pauses == 2 && resumes == 2);
     settle();
     CHECK(g_bridge.rec_ready == 0);
 

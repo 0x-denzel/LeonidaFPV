@@ -30,6 +30,7 @@ foreach ($dll in $built) {
     $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Resolve-Path $dll)))
     if (-not $text.Contains($Version)) { throw "$dll has no '$Version' in it: rebuild it after the version change" }
     if ($text.Contains('splash test: ')) { throw "$dll was built with the splash-test feature; rebuild it without" }
+    if ($text.Contains('jitter test: ')) { throw "$dll was built for the jitter test; rebuild it without" }
 }
 $hostText = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Resolve-Path 'build\fpvhost\fpvhost.dll')))
 if ($hostText.Contains('LEONIDA_PERSONAL_MACROS_BUILD')) {

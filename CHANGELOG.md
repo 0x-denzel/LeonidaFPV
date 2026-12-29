@@ -4,16 +4,24 @@ All notable changes to LeonidaFPV are documented in this file.
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-29
+
 ### Added
-- **Tequila and Vodka Continued:** both are supported now, and Setup finds them. Tequila's experimental native renderer has not been confirmed in the game yet.
+- **Tequila and Vodka Continued:** both are supported now, and Setup finds them. Tequila's experimental native renderer works too.
 
 ### Changed
 - On a gamepad only the D-pad's right and left tilt the camera by default. The triggers no longer tilt in Camera mode on their own; to use them, bind `Tilt up` and `Tilt down` to them in `RADIO → CONTROL`.
 - Tilt and zoom on a trigger, stick or dial follow how far you press it: a light press moves slowly, a full press as fast as before. Buttons and keys keep their full speed.
 - With `OSD in video` off you still see your whole OSD while you record, and the video has none of it. It works in every OSD style, with the sticks, crosshair, direction radar, tricks and warnings you have on. Before, it was hidden from you too.
+- The propellers turn visibly slower at idle than at full throttle in the outside views.
 
 ### Fixed
+- **Shaking on the ground:** a landed drone now stands still with the throttle at zero, also while armed and on rough ground. It used to rock and make small hops, because the flight controller kept correcting and the ground was measured slightly differently for every picture. The props still idle until you disarm.
+- **Falling through the ground:** a drone that landed far away and well below your character no longer drops through the map. The game had stopped loading the ground under it.
 - Circling something at an uneven frame rate no longer adds a shake to the picture. The correction for uneven frames moved the camera without turning it to match.
+- Steady flight looks more even at low frame rates: every picture now shows the drone at evenly spaced moments.
+- `RADIO → ADVANCED → Air mode` works at once. A change used to wait for the next drone change or game start.
+- The analog static no longer cuts to a clean picture when the game stutters, and a short stutter no longer pauses the drone and its sound or cuts a piece out of the recording.
 - The mod looks for the game where Tequila's native renderer says it is, and recognises that renderer's copy of the game.
 - In Tequila and Vodka Continued the controller and the `V` key still reached the game while you flew: the D-pad opened its on-foot actions and `V` its pause menu.
 

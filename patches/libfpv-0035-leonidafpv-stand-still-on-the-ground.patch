@@ -1,0 +1,56 @@
+diff --git a/src/server/core/bf_bridge.c b/src/server/core/bf_bridge.c
+index c0196e1..5bf00c1 100644
+--- a/src/server/core/bf_bridge.c
++++ b/src/server/core/bf_bridge.c
+@@ -364,6 +364,8 @@ void bfb_osd_set_canvas_config(int cols, int rows)
+     osdConfigMutable()->canvas_rows = (uint8_t)rows;
+ }
+ 
++extern bool mixerLanded;
++void bfb_set_landed(int landed) { mixerLanded = landed != 0; }
+ int bfb_osd_disabled(void)
+ {
+     return IS_RC_MODE_ACTIVE(BOXOSD) ? 1 : 0;
+diff --git a/src/server/core/bf_bridge.h b/src/server/core/bf_bridge.h
+index fd4a829..40c550b 100644
+--- a/src/server/core/bf_bridge.h
++++ b/src/server/core/bf_bridge.h
+@@ -77,6 +77,8 @@ int bfb_yaw_motors_reversed(void);
+ int bfb_crash_flip_active(void);
+ /* The OSD DISABLE mode is on: Betaflight clears the OSD. */
+ int bfb_osd_disabled(void);
++// LeonidaFPV: 1 while the quad stands on the ground (mixer.c: no corrections at zero throttle).
++void bfb_set_landed(int landed);
+ /* The BEEPER mode (the pilot's beeper switch) is on. */
+ int bfb_beeper_switch(void);
+ /* Text of OSD custom message element `index` (0..3, "Custom message N" in
+diff --git a/src/server/sim/flight.cpp b/src/server/sim/flight.cpp
+index 4de54c1..57ab662 100644
+--- a/src/server/sim/flight.cpp
++++ b/src/server/sim/flight.cpp
+@@ -1223,6 +1223,13 @@ void Flight::step(float dt, const float channels[kChannelCount], bool radioLost,
+     const bool drain = m_batteryDrain && !hold;
+     const double charge = SimITL::Sim::getInstance().mSimState.batteryState.batCapacity;
+     if (!m_damage) keepMotors();
++    {
++        // LeonidaFPV: a rocking quad leaves the ground for a moment, so contact counts for 0.15 s.
++        const bool stands = m_active && m_lastGroundContact >= 0 && m_simTime - m_lastGroundContact < 0.15 && length(m_vel) < 1.0f;
++        if (!stands) m_landedSince = -1;
++        else if (m_landedSince < 0 || m_landedSince > m_simTime) m_landedSince = m_simTime;
++        bfb_set_landed(stands && m_simTime - m_landedSince > 0.3);
++    }
+     simitl_update(m_input);
+     pushRcLinkStats();
+     if (!drain) {
+diff --git a/src/server/sim/flight.h b/src/server/sim/flight.h
+index e9510ca..c1d5100 100644
+--- a/src/server/sim/flight.h
++++ b/src/server/sim/flight.h
+@@ -194,6 +194,7 @@ private:
+     void keepMotors();   // FPV_SIM_NO_DAMAGE
+     double m_simTime = 0;
+     double m_lastGroundContact = -1;
++    double m_landedSince = -1;  // LeonidaFPV: standing on the ground since then
+     Vec3 m_gravity{0, -9.81f, 0};
+     double m_lastMotorStrike[6] = {-1, -1, -1, -1, -1, -1};  // frame, motors 0..3, cargo
+     Vec3 m_pilotPos;

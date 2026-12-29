@@ -39,7 +39,17 @@ pub fn surroundings(
     game: &Game<'_>, at: Vec3, velocity: Vec3, ignore: Option<&Entity<'_>>, own: usize,
     sweep: Option<(&Props, [Vec3; 3])>,
 ) -> (Vec<Plane>, Option<f32>) {
-    let planes = probe(game, at, velocity, ignore, own, sweep);
+    // SAFETY: home thread only, like TRACKS.
+    let rest = unsafe { &mut *RESTING.0.get() };
+    let floor = f32::from_bits(LAST_FLOOR.load(Ordering::Relaxed));
+    let stand = rest.point([at.x, at.y, at.z], velocity.length(), floor, zrox_rt::sys::now_us());
+    let (from, moving) = stand.map_or((at, velocity), |[x, y, z]| (Vec3::new(x, y, z), Vec3::ZERO));
+    let planes = probe(game, from, moving, ignore, own, sweep);
+    let gap = f32::from_bits(GROUND_CLEARANCE.load(Ordering::Relaxed));
+    // SAFETY: home thread only, like TRACKS.
+    let planes = unsafe { &mut *HELD.0.get() }.keep(stand, gap, planes, |p| {
+        p.object != 0 && [p.velocity, p.angular].iter().any(|v| v.iter().any(|x| !(x.abs() < 0.02)))
+    });
     let water = game.water_height(at).ok().flatten();
     (planes, water)
 }
@@ -402,6 +412,14 @@ pub fn ends_beside(game: &Game<'_>, at: Vec3, normal: Vec3, below: f32, sides: &
         reach > 0.0 && matches!(trace(game, over + side * BESIDE, Vec3::UP * -1.0, reach, ignore, own), Ok(None))
     })
 }
+
+struct HeldSlot(UnsafeCell<crate::rest::Held<Plane>>);
+unsafe impl Sync for HeldSlot {}
+static HELD: HeldSlot = HeldSlot(UnsafeCell::new(crate::rest::Held::new()));
+
+struct RestSlot(UnsafeCell<crate::rest::Rest>);
+unsafe impl Sync for RestSlot {}
+static RESTING: RestSlot = RestSlot(UnsafeCell::new(crate::rest::Rest::new()));
 
 /// When the last probe round started (QPC us), for the published set's time stamp.
 static PROBED_US: AtomicU64 = AtomicU64::new(0);

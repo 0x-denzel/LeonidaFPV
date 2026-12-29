@@ -164,10 +164,11 @@ fn phase_step(rpm: f32, dt: f32) -> f32 {
         return 0.0;
     }
     let r = rpm.abs();
-    let shown = if r <= 120.0 {
+    // Idle (about 2000 rpm) turns at a third of full speed, so the difference shows: 86 and 245 rpm.
+    let shown = if r <= 40.0 {
         r
     } else {
-        120.0 + 165.0 * (r - 120.0) / (r + 3380.0)
+        40.0 + 260.0 * (r - 40.0) / (r + 9000.0)
     };
     (shown * dt * (core::f32::consts::TAU / 60.0)).min(0.94) * rpm.signum()
 }

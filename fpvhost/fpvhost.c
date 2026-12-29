@@ -32,7 +32,7 @@
 #define BRIDGE_MAGIC 0x56504C46u /* "FLPV" */
 #define BRIDGE_VERSION 28u
 /* The release this is (tools/package.ps1 checks it against the Cargo.toml versions). */
-#define FPVHOST_VERSION "1.3.0"
+#define FPVHOST_VERSION "1.3.1"
 /* F4 opens libfpv's own settings window (ui.c) in place of the mod's menu. */
 #define LIBFPV_MENU 1
 #define MAX_SIGNAL_LINES 320  /* FPV_VIDEO_MAX_LINES */
@@ -818,6 +818,10 @@ static int finite3(const float v[3]) {
 }
 
 #include "camera_step.h"
+#include "camera_clock.h"
+#ifdef LEONIDA_JITTER_TEST
+#include "jitter_test.h"
+#endif
 
 /* The game's wind, as the mod reads it (its mean over a few seconds): libfpv flies the drone in
  * it and adds the gusts, the stronger wind higher up and the lee of what the probes found. The
@@ -1180,9 +1184,18 @@ static void start_analog(const wchar_t *folder) {
 }
 
 /* The player looks through the drone's camera, with no menu over it. */
+/* A stutter stops the game for a moment, which pauses the drone like the pause menu does. The analog
+ * picture and the grid stay on through it: without this the static cut to a clean picture. */
+static int paused_for_long(void) {
+    static double since;
+    if (!fpv_is_paused()) since = 0;
+    else if (since == 0) since = qpc_us();
+    return since != 0 && qpc_us() - since > 400000.0;
+}
+
 static int picture_shown(void) {
     return !g_bridge.view && !(g_bridge.overlay_open & 1) && !g_menu_mouse_open && g_bridge.state == STATE_FLYING &&
-           g_bridge.camera && !g_parked && !fpv_is_paused();
+           g_bridge.camera && !g_parked && !paused_for_long();
 }
 
 /* The movie's OSD would be in the video. With OSD in video off, this goes over the picture instead. */
@@ -3453,6 +3466,10 @@ static void handle_host_cmd(void) {
             ShellExecuteW(NULL, L"open", ABOUT_URLS[idx], NULL, NULL, SW_SHOWNORMAL);
             logf_("about: opened link %d", idx);
         }
+#ifdef LEONIDA_JITTER_TEST
+    } else if (cmd == 99) {
+        jitter_test_set(g_bridge.host_cmd_a != 0);
+#endif
     } else if (cmd == 22) {
         g_airmode = !g_airmode;
         apply_airmode();
@@ -4964,8 +4981,11 @@ static DWORD WINAPI host_thread(void *arg) {
                 camera_level(&display, &frame, dt);
                 fpv_pad_tilt(dt);
                 if (g_cam_mode) cam_tilt = g_cam_tilt;
-                adjust_display_lens(&display, &frame, tick_us);
+                if (watching || !steady_lens(&display, &frame, tick_us)) adjust_display_lens(&display, &frame, tick_us);
                 clear_camera(display.position);
+#ifdef LEONIDA_JITTER_TEST
+                jitter_test_pass(&display, sqrtf(dot3(frame.velocity, frame.velocity)), tick_us);
+#endif
                 write_camera(&display);
                 publish_osd(&frame);
                 int gpu_signal = analog_publish && send_analog(&frame);
@@ -5059,6 +5079,9 @@ static DWORD WINAPI host_thread(void *arg) {
             }
         }
 
+#ifdef LEONIDA_JITTER_TEST
+        jitter_test_stall();
+#endif
         if (analog_publish && !g_drone) send_analog(NULL);
         LARGE_INTEGER end;
         QueryPerformanceCounter(&end);

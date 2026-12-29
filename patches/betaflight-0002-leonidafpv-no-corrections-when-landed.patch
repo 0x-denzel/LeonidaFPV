@@ -1,0 +1,30 @@
+diff --git a/src/main/flight/mixer.c b/src/main/flight/mixer.c
+index fff5b4b..f31e869 100644
+--- a/src/main/flight/mixer.c
++++ b/src/main/flight/mixer.c
+@@ -680,6 +680,9 @@ static void applyMixerAdjustment(float *motorMix, const float motorMixMin, const
+ #endif
+ }
+ 
++// LeonidaFPV: set by libfpv while the quad stands on the ground.
++bool mixerLanded = false;
++
+ FAST_CODE_NOINLINE void mixTable(timeUs_t currentTimeUs)
+ {
+     const bool launchControlActive = isLaunchControlActive();
+@@ -816,6 +819,15 @@ FAST_CODE_NOINLINE void mixTable(timeUs_t currentTimeUs)
+     }
+ #endif
+ 
++    // LeonidaFPV: standing on uneven ground with the throttle down, the corrections could not level
++    // the quad, only rock it (Air Mode off still leaves them half their strength). It just idles.
++    if (mixerLanded && !launchControlActive && rcData[THROTTLE] < rxConfig()->mincheck) {
++        for (int i = 0; i < mixerRuntime.motorCount; i++) {
++            motorMix[i] = 0.0f;
++        }
++        motorMixMax = motorMixMin = 0.0f;
++    }
++
+     motorMixRange = motorMixMax - motorMixMin;
+ 
+     // note that here airmodeEnabled is true also when Launch Control is active

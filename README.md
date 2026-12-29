@@ -11,9 +11,9 @@
 By **[DeraFPV](https://derafpv.com/leonidafpv/)** (Chidera Okonkwo)
 
 <p>
-  <a href="https://github.com/0x-denzel/LeonidaFPV/releases/tag/v1.3.0"><img src="https://img.shields.io/badge/Version-v1.3.0-ff3d8b?style=for-the-badge" alt="Version v1.3.0"></a>
+  <a href="https://github.com/0x-denzel/LeonidaFPV/releases/tag/v1.3.1"><img src="https://img.shields.io/badge/Version-v1.3.1-ff3d8b?style=for-the-badge" alt="Version v1.3.1"></a>
   <a href="https://github.com/0x-denzel/LeonidaFPV/releases"><img src="https://img.shields.io/github/downloads/0x-denzel/LeonidaFPV/total?style=for-the-badge&color=ff8a3d&label=Downloads" alt="GitHub Downloads"></a>
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/Changelog-v1.3.0-4fd1c5?style=for-the-badge" alt="Changelog"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/Changelog-v1.3.1-4fd1c5?style=for-the-badge" alt="Changelog"></a>
   <a href="https://derafpv.com/leonidafpv/"><img src="https://img.shields.io/badge/Website-derafpv.com-1c161e?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Official Website"></a>
   <a href="https://derafpv.com/blog/how-to-fly-fpv-drone-in-gta-vi-leonidafpv-mod/"><img src="https://img.shields.io/badge/Setup%20Guide-Read%20Post-ff8a3d?style=for-the-badge" alt="Setup Guide"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-4fd1c5?style=for-the-badge" alt="GPL-3.0 License"></a>
@@ -21,9 +21,9 @@ By **[DeraFPV](https://derafpv.com/leonidafpv/)** (Chidera Okonkwo)
 </p>
 
 <p>
-  <a href="https://github.com/0x-denzel/LeonidaFPV/releases/download/v1.3.0/LeonidaFPV-v1.3.0-Setup.exe"><img src="https://img.shields.io/badge/Download%20v1.3.0-Setup.exe%20(Recommended)-ff3d8b?style=for-the-badge&logo=windows&logoColor=white" alt="Download Setup.exe"></a>
+  <a href="https://github.com/0x-denzel/LeonidaFPV/releases/download/v1.3.1/LeonidaFPV-v1.3.1-Setup.exe"><img src="https://img.shields.io/badge/Download%20v1.3.1-Setup.exe%20(Recommended)-ff3d8b?style=for-the-badge&logo=windows&logoColor=white" alt="Download Setup.exe"></a>
   &nbsp;
-  <a href="https://github.com/0x-denzel/LeonidaFPV/releases/download/v1.3.0/LeonidaFPV-v1.3.0.zip"><img src="https://img.shields.io/badge/Download%20v1.3.0-Portable%20ZIP-1c161e?style=for-the-badge" alt="Download Portable ZIP"></a>
+  <a href="https://github.com/0x-denzel/LeonidaFPV/releases/download/v1.3.1/LeonidaFPV-v1.3.1.zip"><img src="https://img.shields.io/badge/Download%20v1.3.1-Portable%20ZIP-1c161e?style=for-the-badge" alt="Download Portable ZIP"></a>
 </p>
 
 </div>
@@ -73,7 +73,7 @@ Under the hood it runs a real Betaflight flight controller through `libfpv` and 
 
 ## Features
 
-| Category | What's Included in v1.3.0 |
+| Category | What's Included in v1.3.1 |
 | :--- | :--- |
 | **F12 / `2` Menu & Phone App** | Framed 5-tab Scaleform menu (`F12` or `2`) with **7 interface languages** (English, Español, Português BR, Français, Deutsch, Chinese, Japanese), mouse-wheel scrolling across tabs and Saved FPV Spots, direct `FLY -> Flight mode` toggle, and a circular Vice Sunset **LeonidaFPV** tile inside GTA VI's in-game smartphone. |
 | **3D Radio Setup & Controls** | Liftoff-style guided 3D calibration for any USB-HID radio (**ExpressLRS**, **EdgeTX**, **DJI FPV Remote Controller 3**) or Xbox/PlayStation gamepad, Stick Mode 1–4 picker, `Hold 0.8s` arming safety, and plain-English switch binding (`Arm`, `Angle`, `Acro`, `Flip upright`, `Turtle`, `Reset`, `Beeper`, `RTH`, `Toggle OSD`, `Zoom`, `Tilt`, `Gimbal dial`). |
@@ -91,17 +91,17 @@ Under the hood it runs a real Betaflight flight controller through `libfpv` and 
 ## Requirements & Install
 
 - **Game:** Grand Theft Auto VI on PC (Windows)
-- **Launcher:** Works with Vodka (0.7.0 or later), Vodka Continued, Tequila, and compatible Larp-based launchers (Larp, Darner, Victory, CNF), also when AmericasLauncher starts them. Requires game build 1.0.2.1. Vodka Continued and Tequila need the version after v1.3.0: in v1.3.0 the game also reacts to your controller while you fly. Tequila's experimental native renderer has not been confirmed yet.
+- **Launcher:** Works with Vodka (0.7.0 or later), Vodka Continued, Tequila, and compatible Larp-based launchers (Larp, Darner, Victory, CNF), also when AmericasLauncher starts them. Requires game build 1.0.2.1. Vodka Continued and Tequila need v1.3.1 or later. Tequila's experimental native renderer works too, tested on Tequila 0.8.1.
 - **Controller:** A USB-HID FPV radio (ExpressLRS, EdgeTX, DJI RC 3), or an Xbox / PlayStation gamepad
 
 > [!TIP]
-> **Option 1 — Windows Installer (Recommended):** Close GTA VI and your runner, run [`LeonidaFPV-v1.3.0-Setup.exe`](https://github.com/0x-denzel/LeonidaFPV/releases/download/v1.3.0/LeonidaFPV-v1.3.0-Setup.exe), select your detected runner folder(s), and click **Install**. Existing `leonidafpv.ini`, `spots.txt`, `QuadCache`, and radio profiles are preserved automatically.
+> **Option 1 — Windows Installer (Recommended):** Close GTA VI and your runner, run [`LeonidaFPV-v1.3.1-Setup.exe`](https://github.com/0x-denzel/LeonidaFPV/releases/download/v1.3.1/LeonidaFPV-v1.3.1-Setup.exe), select your detected runner folder(s), and click **Install**. Existing `leonidafpv.ini`, `spots.txt`, `QuadCache`, and radio profiles are preserved automatically.
 
 <details>
 <summary><strong>Option 2 — Manual Portable ZIP Install</strong></summary>
 
 1. Close GTA VI and your runner.
-2. Download [`LeonidaFPV-v1.3.0.zip`](https://github.com/0x-denzel/LeonidaFPV/releases/download/v1.3.0/LeonidaFPV-v1.3.0.zip).
+2. Download [`LeonidaFPV-v1.3.1.zip`](https://github.com/0x-denzel/LeonidaFPV/releases/download/v1.3.1/LeonidaFPV-v1.3.1.zip).
 3. Extract `LeonidaFPV.dll` and the `LeonidaFPV/` folder into your runner's `mods/` directory (e.g., `Larp\mods\` or the `mods\` folder beside `vodka.exe`, `vodka-continued.exe` or `tequila.exe`).
 4. Start the game as usual.
 
