@@ -1047,7 +1047,8 @@ class Overlay extends Sprite {
 				menuPanel.onClose();
 			}
 			apply();
-			return w + "x" + h + (menuPanel != null && menuPanel.lastErr != "" ? " " + menuPanel.lastErr : "");
+			return w + "x" + h + (menuPanel != null && menuPanel.lastErr != "" ? " " + menuPanel.lastErr : "")
+				+ (menuPanel != null ? "\t" + menuPanel.hits : "");
 		} catch (e:Dynamic) {
 			var ph = menuPanel != null ? menuPanel.dbgPhase : "null";
 			var id = "";

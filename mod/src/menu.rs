@@ -455,11 +455,16 @@ fn newer_version(b: Option<&Bridge>) -> Option<String> {
     (v > 3).then(|| format!("v{}.{}.{}", v >> 16, (v >> 8) & 255, v & 255))
 }
 
-/// How far from the lit chip of "lit|a,b,c" a click at `x` is; the chips end at `right`.
-fn clicked_chip(val: &str, x: f32, right: f32) -> i32 {
+/// How far from the lit chip of "lit|a,b,c" a click at `x` is. The movie says where it drew the chips of
+/// `row`; without that they are guessed from the English text, ending at `right`.
+fn clicked_chip(row: &str, val: &str, x: f32, right: f32) -> i32 {
     let Some((lit, opts)) = val.split_once('|') else { return 1 };
     let lit: i32 = lit.parse().unwrap_or(0);
     let opts: Vec<&str> = opts.split(',').collect();
+    if let Some(drawn) = crate::overlay::menu_hits(row).filter(|d| d.len() == opts.len()) {
+        let at = drawn.iter().position(|&(a, b)| x >= a && x <= b);
+        return at.map_or(1, |k| (opts.len() - 1 - k) as i32 - lit);
+    }
     let per_letter: f32 = if opts.len() > 4 { 10.5 } else { 11.2 };
     let mut end = right;
     for (j, o) in opts.iter().enumerate().rev() {
@@ -3166,7 +3171,7 @@ impl Menu {
                     if m.clicked {
                         self.input_dev = "kb";
                         if matches!(r.kind, RowKind::Segment) {
-                            let delta = clicked_chip(&r.val, m.sx, 1602.0);
+                            let delta = clicked_chip(&format!("r{i}"), &r.val, m.sx, 1602.0);
                             if delta != 0 {
                                 self.apply_delta(bridge, r.target, delta);
                                 self.sounds.play(game, UiSound::Step);
@@ -3358,7 +3363,7 @@ impl Menu {
                                 self.sounds.play(game, UiSound::Nav);
                             }
                             if matches!(rows[idx].kind, RowKind::Value) {
-                                let left_chev_x = value_left_chev_x(&rows[idx].val);
+                                let left_chev_x = value_left_chev_x(slot, &rows[idx].val);
                                 let right_chev_x = 844.0f32;
                                 if (left_chev_x - 20.0..=left_chev_x + 20.0).contains(&m.sx) {
                                     self.chev_hover_slot = slot as i32;
@@ -3380,7 +3385,7 @@ impl Menu {
                                         }
                                     }
                                     RowKind::Segment => {
-                                        let delta = clicked_chip(&r.val, m.sx, 850.0);
+                                        let delta = clicked_chip(&format!("s{slot}"), &r.val, m.sx, 850.0);
                                         if delta != 0 {
                                             self.apply_delta(bridge, r.target, delta);
                                             self.sounds.play(game, UiSound::Step);
@@ -3396,7 +3401,7 @@ impl Menu {
                                         }
                                     }
                                     RowKind::Value => {
-                                        let left_chev_x = value_left_chev_x(&r.val);
+                                        let left_chev_x = value_left_chev_x(slot, &r.val);
                                         let right_chev_x = 844.0f32;
                                         if matches!(r.target, RowTarget::AuxBind(_)) && m.sx < left_chev_x - 20.0 {
                                             self.activate(bridge, r.target, now);
@@ -5702,7 +5707,11 @@ fn preview_bf_rates(raw: &str) -> (usize, Vec<String>) {
     (valid, lines)
 }
 
-fn value_left_chev_x(val: &str) -> f32 {
+/// The left arrow of a value row: where the movie drew it, or a guess from the English text.
+fn value_left_chev_x(slot: usize, val: &str) -> f32 {
+    if let Some(&(x, _)) = crate::overlay::menu_hits(&format!("v{slot}")).as_deref().and_then(|d| d.first()) {
+        return x;
+    }
     let mut est_w = 10.0f32;
     for ch in val.chars().map(|c| c.to_ascii_uppercase()) {
         est_w += match ch {

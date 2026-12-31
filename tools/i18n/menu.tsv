@@ -54,7 +54,7 @@ Camera tilt	Inclinación de cámara	Inclinação da câmera	Inclinaison caméra	
 Camera tilt ladder	Escala de inclinación	Escala de inclinação	Échelle d'inclinaison	Neigungsleiter	相机仰角刻度	チルト目盛り	Шкала нахилу камери
 Camera uptilt	Ángulo de cámara	Ângulo da câmera	Inclinaison caméra	Kamerawinkel	相机仰角	カメラアップチルト	Кут камери
 Cancel	Cancelar	Cancelar	Annuler	Abbrechen	取消	キャンセル	Скасувати
-Cancel calibration	Cancelar calibración	Cancelar calibração	Annuler la calibration	Kalibrierung abbrechen	取消校准	キャリブレーションを中止	Скасувати калібрування
+Cancel calibration	Cancelar	Cancelar	Annuler	Abbrechen	取消	中止	Скасувати
 Cannot bind menu / directional keys — press another key (Esc cancels)	No se pueden asignar las teclas de menú / dirección. Pulsa otra tecla (Esc cancela)	Não dá para vincular teclas de menu / direção. Pressione outra tecla (Esc cancela)	Impossible d'assigner les touches de menu / direction. Appuie sur une autre touche (Échap annule)	Menü- / Richtungstasten nicht belegbar. Andere Taste drücken (Esc bricht ab)	无法绑定菜单 / 方向键，请按其他键（Esc 取消）	メニュー / 方向キーは割当不可。別のキーを押してください（Esc でキャンセル）	Не можна призначити клавіші меню / напрямків. Натисніть іншу клавішу (Esc скасовує)
 Capture	Capturar	Capturar	Capturer	Erfassen	捕获	取得	Захопити
 Captured {} ({})	Capturado {} ({})	Capturado {} ({})	Capturé {} ({})	Erfasst: {} ({})	已捕获 {}（{}）	取得：{}（{}）	Захоплено {} ({})
@@ -74,7 +74,7 @@ Classic 4:3 analog sensor ratio vs full 16:9 widescreen goggles view	Clásico 4:
 Clipboard is empty. Copy Betaflight 'set ...' rate lines first.	El portapapeles está vacío. Copia primero las líneas 'set ...' de Betaflight.	A área de transferência está vazia. Copie antes as linhas 'set ...' do Betaflight.	Le presse-papiers est vide. Copie d'abord les lignes 'set ...' de Betaflight.	Zwischenablage ist leer. Kopiere zuerst Betaflight-Zeilen 'set ...'.	剪贴板为空，请先复制 Betaflight 的 'set ...' Rates 行。	クリップボードが空です。先に Betaflight の 'set ...' 行をコピーしてください。	Буфер обміну порожній. Спершу скопіюйте рядки 'set ...' з Betaflight.
 Close this menu and keep flying	Cerrar este menú y seguir volando	Fechar este menu e continuar voando	Fermer ce menu et continuer à voler	Menü schließen und weiterfliegen	关闭菜单继续飞行	メニューを閉じて飛行を続ける	Закрити меню й летіти далі
 Configure quick-action hotkeys directly in the right pane, then click Save	Configura los atajos en el panel derecho y pulsa Guardar	Configure os atalhos no painel direito e clique em Salvar	Configure les raccourcis dans le panneau de droite, puis clique sur Enregistrer	Schnelltasten rechts einstellen, dann Speichern klicken	在右侧面板设置快捷键，然后点击保存	右のパネルでショートカットを設定し、保存をクリック	Налаштуйте гарячі клавіші праворуч, потім натисніть Зберегти
-Confirm dial	Confirmar rueda	Confirmar roda	Confirmer la molette	Rad bestätigen	确认拨轮	ダイヤル確定	Підтвердити коліщатко
+Confirm dial	Confirmar	Confirmar	Confirmer	Bestätigen	确认	確定	Підтвердити
 Connect Radio	Conectar radio	Conectar rádio	Connecter la radio	Funke verbinden	连接遥控器	プロポを接続	Підключити пульт
 Connected	Conectado	Conectado	Connecté	Verbunden	已连接	接続済み	Підключено
 Controller status	Estado del control	Status do controle	État de la manette	Controller-Status	控制器状态	コントローラー状態	Стан контролера
@@ -94,7 +94,7 @@ Del	Supr	Del	Suppr	Entf	Del	Del	Del
 Detect freestyle flips, Split-S, Power Loops and display live combo streaks	Detecta flips, Split-S y Power Loops y muestra combos en vivo	Detecta flips, Split-S e Power Loops e mostra combos ao vivo	Détecte flips, Split-S et Power Loops et affiche les combos en direct	Erkennt Flips, Split-S und Power Loops und zeigt Combos live	识别翻滚、Split-S、Power Loop 等花飞动作并实时显示连招	フリップ、スプリットS、パワーループを検出してコンボを表示	Розпізнає фліпи, Split-S, Power Loop і показує комбо наживо
 Dial captured, saving...	Rueda capturada, guardando...	Roda capturada, salvando...	Molette capturée, enregistrement...	Rad erfasst, speichere...	已捕获拨轮，正在保存...	ダイヤル取得、保存中...	Коліщатко захоплено, зберігаю...
 Digital	Digital	Digital	Numérique	Digital	数字	デジタル	Цифра
-Digital / Analog	Digital / Analógico	Digital / Analógico	Numérique / Analogique	Digital / Analog	数字 / 模拟	デジタル / アナログ	Цифра / Аналог
+Digital / Analog	Digital / Analógico	Digital / Analógico	Num. / Analog.	Digital / Analog	数字 / 模拟	デジタル/アナログ	Цифра / Аналог
 Direction radar	Radar de dirección	Radar de direção	Radar de direction	Richtungsradar	方向雷达	方向レーダー	Радар напрямку
 Discard changes and return to Radio menu	Descartar cambios y volver al menú Radio	Descartar alterações e voltar ao menu Rádio	Annuler les changements et revenir au menu Radio	Änderungen verwerfen und zum Funk-Menü zurück	放弃更改并返回遥控器菜单	変更を破棄してプロポメニューに戻る	Скасувати зміни й повернутися до меню Пульт
 Disconnected	Desconectado	Desconectado	Déconnecté	Getrennt	未连接	未接続	Відключено
@@ -176,16 +176,16 @@ MOVE LEFT STICK UP	MUEVE EL STICK IZQUIERDO ARRIBA	MOVA O STICK ESQUERDO PARA CI
 MOVE RIGHT STICK RIGHT	MUEVE EL STICK DERECHO A LA DERECHA	MOVA O STICK DIREITO PARA A DIREITA	POUSSE LE MANCHE DROIT À DROITE	RECHTEN STICK NACH RECHTS	右摇杆推到最右	右スティックを右へ	Правий стік вправо
 MOVE RIGHT STICK UP	MUEVE EL STICK DERECHO ARRIBA	MOVA O STICK DIREITO PARA CIMA	POUSSE LE MANCHE DROIT EN HAUT	RECHTEN STICK NACH OBEN	右摇杆推到最上	右スティックを上へ	Правий стік вгору
 Manual: your sticks move the elevons directly, with no stabilization	Manual: tus sticks mueven los elevones directamente, sin estabilización	Manual: seus sticks movem os elevons diretamente, sem estabilização	Manuel : tes manches bougent directement les élevons, sans stabilisation	Manuell: deine Sticks bewegen die Elevons direkt, ohne Stabilisierung	纯手动：摇杆直接控制升降副翼，无增稳	マニュアル：スティックでエレボンを直接操作、安定化なし	Ручний: стіки рухають елевони напряму, без стабілізації
-Manual	Manual	Manual	Manuel	Manuell	纯手动	マニュアル	Ручний
+Manual	Manual	Manual	Manuel	Manuell	纯手动	手動	Ручний
 Max / Super rate	Max / Super rate	Max / Super rate	Max / Super rate	Max / Super Rate	最大 / Super Rate	最大 / スーパーレート	Max / Super rate
 Minimal GTA-style top compass with custom Home (H) and Waypoint icons	Brújula superior mínima estilo GTA con iconos de Inicio (H) y punto de ruta	Bússola superior mínima estilo GTA com ícones de Casa (H) e waypoint	Boussole minimaliste en haut, style GTA, avec icônes Maison (H) et point de passage	Schlanker Kompass oben im GTA-Stil mit Home- (H) und Wegpunkt-Symbolen	简洁的 GTA 风格顶部罗盘，带返航点（H）和路径点图标	GTA 風のシンプルな上部コンパス。ホーム（H）とウェイポイント表示付き	Мінімальний компас угорі в стилі GTA з іконками Дому (H) і точки маршруту
-Mode 1 (Thr R)	Modo 1 (Acel. D)	Modo 1 (Acel. D)	Mode 1 (Gaz D)	Mode 1 (Gas R)	模式 1（右油门）	モード1（右スロットル）	Режим 1 (газ П)
-Mode 1 (Thr R), Mode 2 (Std FPV Thr L), Mode 3 (Pitch R), Mode 4 (Yaw R)	Modo 1 (acel. D), Modo 2 (FPV estándar, acel. I), Modo 3 (pitch D), Modo 4 (yaw D)	Modo 1 (acel. D), Modo 2 (FPV padrão, acel. E), Modo 3 (pitch D), Modo 4 (yaw D)	Mode 1 (gaz D), Mode 2 (FPV standard, gaz G), Mode 3 (pitch D), Mode 4 (yaw D)	Mode 1 (Gas R), Mode 2 (FPV-Standard, Gas L), Mode 3 (Pitch R), Mode 4 (Yaw R)	模式 1（右油门）、模式 2（标准 FPV，左油门）、模式 3（右俯仰）、模式 4（右偏航）	モード1（右スロットル）、モード2（FPV 標準・左スロットル）、モード3（右ピッチ）、モード4（右ヨー）	Режим 1 (газ П), Режим 2 (стандарт FPV, газ Л), Режим 3 (pitch П), Режим 4 (yaw П)
-Mode 2 (Thr L)	Modo 2 (Acel. I)	Modo 2 (Acel. E)	Mode 2 (Gaz G)	Mode 2 (Gas L)	模式 2（左油门）	モード2（左スロットル）	Режим 2 (газ Л)
-Mode 2 (standard), 1, 3 or 4 layout used by Calibrate	Distribución Modo 2 (estándar), 1, 3 o 4 que usa Calibrar	Layout Modo 2 (padrão), 1, 3 ou 4 usado por Calibrar	Disposition Mode 2 (standard), 1, 3 ou 4 utilisée par Calibrer	Layout Mode 2 (Standard), 1, 3 oder 4 für die Kalibrierung	校准使用的模式 2（标准）、1、3 或 4 布局	キャリブレーションで使うモード2（標準）・1・3・4 の配置	Розкладка Режим 2 (стандарт), 1, 3 або 4 для калібрування
-Mode 3 (Pitch R)	Modo 3 (Pitch D)	Modo 3 (Pitch D)	Mode 3 (Pitch D)	Mode 3 (Pitch R)	模式 3（右俯仰）	モード3（右ピッチ）	Режим 3 (pitch П)
-Mode 4 (Yaw R)	Modo 4 (Yaw D)	Modo 4 (Yaw D)	Mode 4 (Yaw D)	Mode 4 (Yaw R)	模式 4（右偏航）	モード4（右ヨー）	Режим 4 (yaw П)
-Mode {}	Modo {}	Modo {}	Mode {}	Mode {}	模式 {}	モード{}	Режим {}
+Mode 1 (Thr R)	Modo 1 (Acel. D)	Modo 1 (Acel. D)	Mode 1 (Gaz D)	Modus 1 (Gas R)	模式 1（右油门）	モード1（右スロットル）	Режим 1 (газ П)
+Mode 1 (Thr R), Mode 2 (Std FPV Thr L), Mode 3 (Pitch R), Mode 4 (Yaw R)	Modo 1 (acel. D), Modo 2 (FPV estándar, acel. I), Modo 3 (pitch D), Modo 4 (yaw D)	Modo 1 (acel. D), Modo 2 (FPV padrão, acel. E), Modo 3 (pitch D), Modo 4 (yaw D)	Mode 1 (gaz D), Mode 2 (FPV standard, gaz G), Mode 3 (pitch D), Mode 4 (yaw D)	Modus 1 (Gas R), Modus 2 (FPV-Standard, Gas L), Modus 3 (Pitch R), Modus 4 (Yaw R)	模式 1（右油门）、模式 2（标准 FPV，左油门）、模式 3（右俯仰）、模式 4（右偏航）	モード1（右スロットル）、モード2（FPV 標準・左スロットル）、モード3（右ピッチ）、モード4（右ヨー）	Режим 1 (газ П), Режим 2 (стандарт FPV, газ Л), Режим 3 (pitch П), Режим 4 (yaw П)
+Mode 2 (Thr L)	Modo 2 (Acel. I)	Modo 2 (Acel. E)	Mode 2 (Gaz G)	Modus 2 (Gas L)	模式 2（左油门）	モード2（左スロットル）	Режим 2 (газ Л)
+Mode 2 (standard), 1, 3 or 4 layout used by Calibrate	Distribución Modo 2 (estándar), 1, 3 o 4 que usa Calibrar	Layout Modo 2 (padrão), 1, 3 ou 4 usado por Calibrar	Disposition Mode 2 (standard), 1, 3 ou 4 utilisée par Calibrer	Layout Modus 2 (Standard), 1, 3 oder 4 für die Kalibrierung	校准使用的模式 2（标准）、1、3 或 4 布局	キャリブレーションで使うモード2（標準）・1・3・4 の配置	Розкладка Режим 2 (стандарт), 1, 3 або 4 для калібрування
+Mode 3 (Pitch R)	Modo 3 (Pitch D)	Modo 3 (Pitch D)	Mode 3 (Pitch D)	Modus 3 (Pitch R)	模式 3（右俯仰）	モード3（右ピッチ）	Режим 3 (pitch П)
+Mode 4 (Yaw R)	Modo 4 (Yaw D)	Modo 4 (Yaw D)	Mode 4 (Yaw D)	Modus 4 (Yaw R)	模式 4（右偏航）	モード4（右ヨー）	Режим 4 (yaw П)
+Mode {}	Modo {}	Modo {}	Mode {}	Modus {}	模式 {}	モード{}	Режим {}
 Motor volume	Volumen de motores	Volume dos motores	Volume moteurs	Motorlautstärke	电机音量	モーター音量	Гучність моторів
 Move both sticks in full circles for 5 seconds	Mueve ambos sticks en círculos completos durante 5 segundos	Mova os dois sticks em círculos completos por 5 segundos	Fais faire des cercles complets aux deux manches pendant 5 secondes	Beide Sticks 5 Sekunden lang voll im Kreis bewegen	两个摇杆转满圈 5 秒	両スティックを5秒間大きく回す	Обертайте обидва стіки повними колами 5 секунд
 NO CONTROLLER DETECTED	NO SE DETECTA CONTROL	NENHUM CONTROLE DETECTADO	AUCUNE MANETTE DÉTECTÉE	KEIN CONTROLLER ERKANNT	未检测到控制器	コントローラー未検出	Контролер не знайдено
@@ -208,7 +208,7 @@ Off keeps the OSD out of the video. You still see it while you fly	Apagado deja 
 Off: a gamepad can fly, but only while no radio is connected	Apagado: un gamepad puede volar, pero solo si no hay radio conectado	Desligado: um gamepad pode voar, mas só sem rádio conectado	Désactivé : une manette peut voler, mais seulement sans radio connectée	Aus: ein Gamepad kann fliegen, aber nur ohne verbundene Funke	关闭：未连接遥控器时可用手柄飞行	オフ：プロポ未接続のときだけゲームパッドで飛行可	Вимк.: геймпад може літати, але лише без підключеного пульта
 Off	Apagado	Desligado	Désactivé	Aus	关闭	オフ	Вимк.
 Onboard microphone wind rush scaled by airspeed	Ruido de viento del micrófono a bordo según la velocidad	Ruído de vento do microfone a bordo conforme a velocidade	Souffle du vent au micro embarqué selon la vitesse	Windrauschen am Bordmikro je nach Geschwindigkeit	机载麦克风风噪随空速变化	機体マイクの風切り音が速度に応じて変化	Шум вітру в бортовому мікрофоні залежно від швидкості
-One pusher	Un propulsor	Uma hélice traseira	Une hélice propulsive	Ein Druckpropeller	单推进桨	プッシャー1基	Один штовхаючий гвинт
+One pusher	Un propulsor	Hélice traseira	Hélice arrière	Druckpropeller	单推进桨	プッシャー1基	Задній гвинт
 Open	Abrir	Abrir	Ouvrir	Öffnen	打开	開く	Відкрити
 Open folder	Abrir carpeta	Abrir pasta	Ouvrir le dossier	Ordner öffnen	打开文件夹	フォルダーを開く	Відкрити папку
 Open full Betaflight Configurator in your browser	Abrir Betaflight Configurator completo en el navegador	Abrir o Betaflight Configurator completo no navegador	Ouvrir le Betaflight Configurator complet dans ton navigateur	Vollen Betaflight Configurator im Browser öffnen	在浏览器中打开完整的 Betaflight Configurator	ブラウザで Betaflight Configurator を開く	Відкрити повний Betaflight Configurator у браузері
@@ -248,7 +248,7 @@ Ready	Listo	Pronto	Prêt	Bereit	就绪	準備完了	Готово
 Ready to fly	Listo para volar	Pronto para voar	Prêt à voler	Flugbereit	准备起飞	飛行準備OK	Готовий до польоту
 Realistic LiPo voltage sag under throttle — running flat drops power	Caída de voltaje LiPo realista al acelerar; con la batería baja pierde potencia	Queda de tensão LiPo realista no acelerador; com a bateria fraca perde potência	Chute de tension LiPo réaliste sous les gaz ; batterie à plat, moins de puissance	Realistischer LiPo-Spannungseinbruch unter Gas; leerer Akku kostet Leistung	真实的锂电压降，电量低时动力下降	スロットル時のリアルな LiPo 電圧降下。残量が減るとパワーダウン	Реалістичне просідання напруги LiPo під газом; розряджена батарея дає менше потужності
 Record video	Grabar video	Gravar vídeo	Enregistrer une vidéo	Video aufnehmen	录制视频	動画を録画	Записати відео
-Recording settings	Ajustes de grabación	Configurações de gravação	Réglages d'enregistrement	Aufnahme-Einstellungen	录制设置	録画設定	Налаштування запису
+Recording settings	Ajustes de grabación	Ajustes de gravação	Réglages d'enregistrement	Aufnahme-Einstellungen	录制设置	録画設定	Налаштування запису
 Recording without the OSD, because OSD in video is off. You still see it	Grabando sin OSD porque OSD en el video está apagado. Tú lo sigues viendo	Gravando sem OSD porque OSD no vídeo está desligado. Você continua vendo	Enregistrement sans OSD, car OSD dans la vidéo est désactivé. Tu le vois toujours	Aufnahme ohne OSD, weil OSD im Video aus ist. Du siehst es trotzdem	因“视频中的 OSD”已关闭，录制不含 OSD，你仍能看到	「動画に OSD」がオフのため OSD なしで録画中。画面には表示されます	Запис без OSD, бо OSD у відео вимкнено. Ви його бачите
 Release the stick back to center and hold for 3s	Suelta el stick al centro y mantén 3 s	Solte o stick no centro e segure 3 s	Relâche le manche au centre et maintiens 3 s	Stick zur Mitte loslassen und 3 s halten	松开摇杆回中并保持 3 秒	スティックを中央に戻して3秒保持	Відпустіть стік у центр і тримайте 3 с
 Render spinning front propeller tips/ducts along lens edges	Mostrar las puntas de hélice / ductos girando en los bordes de la lente	Mostrar as pontas das hélices / dutos girando nas bordas da lente	Afficher les bouts d'hélices / conduits qui tournent au bord de l'image	Drehende Propellerspitzen / Ducts am Bildrand zeigen	在画面边缘显示转动的前桨尖 / 桨保	画面の端に回転する前側プロペラ / ダクトを表示	Показувати кінчики пропелерів / дакти, що обертаються, на краях кадру
@@ -287,9 +287,9 @@ Show center aiming crosshair across the FPV view	Mostrar una mira central en la 
 Show live dual-stick input boxes along the bottom of your FPV view	Mostrar los sticks en vivo en la parte inferior de la vista FPV	Mostrar os sticks ao vivo na parte de baixo da visão FPV	Afficher les manches en direct en bas de la vue FPV	Live-Sticks unten in der FPV-Ansicht zeigen	在 FPV 画面底部实时显示双摇杆输入	FPV 画面下部にスティック入力をライブ表示	Показувати стіки наживо внизу FPV-вигляду
 Show vertical camera uptilt degree ladder in DJI Avata 2 and DJI O4 OSD	Mostrar la escala vertical del ángulo de cámara en el OSD de DJI Avata 2 y DJI O4	Mostrar a escala vertical do ângulo da câmera no OSD do DJI Avata 2 e DJI O4	Afficher l'échelle verticale d'inclinaison caméra dans l'OSD DJI Avata 2 et DJI O4	Senkrechte Kamerawinkel-Leiter im OSD von DJI Avata 2 und DJI O4 zeigen	在 DJI Avata 2 和 DJI O4 OSD 中显示相机仰角刻度	DJI Avata 2 と DJI O4 の OSD にアップチルト目盛りを表示	Показувати шкалу кута камери в OSD DJI Avata 2 і DJI O4
 Show videos	Ver videos	Ver vídeos	Voir les vidéos	Videos zeigen	查看视频	動画を表示	Показати відео
-Skip (No Dial)	Omitir (sin rueda)	Pular (sem roda)	Passer (pas de molette)	Überspringen (kein Rad)	跳过（无拨轮）	スキップ（ダイヤルなし）	Пропустити (без коліщатка)
+Skip (No Dial)	Omitir (sin rueda)	Pular (sem roda)	Sans molette	Kein Rad	跳过（无拨轮）	ダイヤルなし	Без коліщатка
 Skip current step using fallback axis	Omitir este paso con el eje por defecto	Pular esta etapa com o eixo padrão	Passer cette étape avec l'axe par défaut	Schritt mit Ersatzachse überspringen	用默认轴跳过当前步骤	既定の軸を使ってこの手順をスキップ	Пропустити крок із запасною віссю
-Skip step	Omitir paso	Pular etapa	Passer l'étape	Schritt überspringen	跳过步骤	手順をスキップ	Пропустити крок
+Skip step	Omitir	Pular	Passer	Auslassen	跳过步骤	スキップ	Пропуск
 Skip this step using fallback axis	Omitir este paso con el eje por defecto	Pular esta etapa com o eixo padrão	Passer cette étape avec l'axe par défaut	Schritt mit Ersatzachse überspringen	用默认轴跳过此步骤	既定の軸を使ってこの手順をスキップ	Пропустити цей крок із запасною віссю
 Slider	Slider	Slider	Curseur	Schieber	滑块	スライダー	Слайдер
 Smooth synth motor whine vs raw acoustic propeller tone	Zumbido de motor sintetizado suave o sonido acústico real de hélices	Zumbido de motor sintetizado suave ou som acústico real das hélices	Sifflement moteur synthé doux ou son acoustique brut des hélices	Weiches Synth-Motorsurren oder rauer akustischer Propellerklang	平滑的合成电机声或原始的螺旋桨声	なめらかな合成モーター音か、生のプロペラ音	Плавний синтезований звук моторів або живий звук пропелерів
@@ -327,7 +327,7 @@ Toggle OSD	Mostrar/ocultar OSD	Mostrar/ocultar OSD	Afficher/masquer l'OSD	OSD ei
 Top speed with the stick fully over: about 5, 9 or 12 m/s	Velocidad máxima con el stick a fondo: unos 5, 9 o 12 m/s	Velocidade máxima com o stick no máximo: cerca de 5, 9 ou 12 m/s	Vitesse max manche à fond : environ 5, 9 ou 12 m/s	Höchsttempo bei vollem Stick: etwa 5, 9 oder 12 m/s	摇杆打满时的最高速度：约 5、9 或 12 m/s	スティック最大時の最高速度：約 5・9・12 m/s	Макс. швидкість зі стіком до упору: приблизно 5, 9 або 12 м/с
 Tricks counter	Contador de trucos	Contador de manobras	Compteur de figures	Trick-Zähler	花式计数	トリックカウンター	Лічильник трюків
 Try again	Reintentar	Tentar de novo	Réessayer	Erneut versuchen	重试	再試行	Спробувати знову
-Turn dial and hold 2s · Scroll = DJI RC3 wheel, Slider = pot/slider	Gira la rueda y mantén 2 s · Desplazamiento = rueda DJI RC3, Slider = potenciómetro/slider	Gire a roda e segure 2 s · Rolagem = roda do DJI RC3, Slider = potenciômetro/slider	Tourne la molette et maintiens 2 s · Défilement = molette DJI RC3, Curseur = potentiomètre/curseur	Rad drehen und 2 s halten · Scroll = DJI-RC3-Rad, Schieber = Poti/Schieber	转动拨轮并保持 2 秒 · 滚轮 = DJI RC3 拨轮，滑块 = 电位器/滑块	ダイヤルを回して2秒保持 · スクロール = DJI RC3 ホイール、スライダー = ポット/スライダー	Покрутіть коліщатко й тримайте 2 с · Прокрутка = коліщатко DJI RC3, Слайдер = потенціометр/слайдер
+Turn dial and hold 2s · Scroll = DJI RC3 wheel, Slider = pot/slider	Gira la rueda y mantén 2 s · Rueda = DJI RC3, Slider = potenciómetro	Gire a roda e segure 2 s · Roda = DJI RC3, Slider = potenciômetro	Tourne et maintiens 2 s · Molette = DJI RC3, Curseur = potentiomètre	Rad drehen und 2 s halten · Scroll = DJI-RC3-Rad, Schieber = Poti/Schieber	转动拨轮并保持 2 秒 · 滚轮 = DJI RC3 拨轮，滑块 = 电位器/滑块	ダイヤルを回して2秒保持 · ホイール = DJI RC3、スライダー = ポット	Покрутіть і тримайте 2 с · Прокрутка = DJI RC3, Слайдер = потенціометр
 Turn the dial...	Gira la rueda...	Gire a roda...	Tourne la molette...	Rad drehen...	转动拨轮...	ダイヤルを回す...	Покрутіть коліщатко...
 Turn your dial to bind it automatically...	Gira tu rueda para asignarla automáticamente...	Gire sua roda para vinculá-la automaticamente...	Tourne ta molette pour l'assigner automatiquement...	Rad drehen, um es automatisch zu belegen...	转动拨轮自动绑定...	ダイヤルを回すと自動で割当...	Покрутіть коліщатко для автопризначення...
 Turtle mode	Modo tortuga	Modo tartaruga	Mode tortue	Turtle-Modus	乌龟模式	タートルモード	Режим черепахи
@@ -354,7 +354,7 @@ Zoom out	Alejar	Afastar	Zoom arrière	Herauszoomen	拉远	ズームアウト	В�
 {} is already used for {}. Unbind it there first{}	{} ya se usa para {}. Quítalo primero allí{}	{} já é usado para {}. Desvincule lá primeiro{}	{} est déjà utilisé pour {}. Retire-le d'abord là-bas{}	{} ist schon für {} belegt. Zuerst dort lösen{}	{} 已用于 {}，请先在那里解绑{}	{} は {} に使用中です。先にそちらを解除してください{}	{} вже використовується для {}. Спершу зніміть там{}
 {} is also used for {}. Unbind one of them (Del or Right-click)	{} también se usa para {}. Quita uno de los dos (Supr o clic derecho)	{} também é usado para {}. Desvincule um deles (Del ou clique direito)	{} est aussi utilisé pour {}. Retire l'un des deux (Suppr ou clic droit)	{} ist auch für {} belegt. Eins davon lösen (Entf oder Rechtsklick)	{} 也用于 {}，请解绑其一（Del 或右键）	{} は {} にも使われています。どちらかを解除（Del か右クリック）	{} також використовується для {}. Зніміть одне з них (Del або правий клік)
 {} lines	{} líneas	{} linhas	{} lignes	{} Zeilen	{} 行	{} 行	{} рядків
-{} saved	{} guardado	{} salvo	{} enregistré	{} gespeichert	已保存 {}	{} を保存	Збережено {}
+{} saved	Guardados: {}	Salvos: {}	Enregistrés : {}	{} gespeichert	已保存 {}	{} 件保存	Збережено {}
 {}p, {} fps	{}p, {} fps	{}p, {} fps	{}p, {} fps	{}p, {} fps	{}p，{} fps	{}p、{} fps	{}p, {} fps
 Cine	Cine	Cine	Ciné	Cine	电影	シネ	Кіно
 Normal	Normal	Normal	Normal	Normal	普通	ノーマル	Звичайний
@@ -372,7 +372,7 @@ Balanced	Equilibrado	Equilibrado	Équilibré	Ausgewogen	均衡	バランス	Зб
 Best	Mejor	Melhor	Meilleur	Beste	最佳	最高	Найкраща
 Soft	Suave	Suave	Doux	Weich	柔和	ソフト	М'який
 Natural	Natural	Natural	Naturel	Natürlich	自然	ナチュラル	Природний
-Loiter	Loiter	Loiter	Loiter	Loiter	盘旋	ロイター	Loiter
+Loiter	Loiter	Loiter	Loiter	Loiter	盘旋	旋回	Loiter
 FLY	Volar	Voar	Voler	Flug	飞行	飛行	Політ
 DRONE	Dron	Drone	Drone	Drohne	无人机	機体	Дрон
 CAMERA	Cámara	Câmera	Caméra	Kamera	摄像头	カメラ	Камера
@@ -384,7 +384,7 @@ ADVANCED	Avanzado	Avançado	Avancé	Erweitert	高级	詳細	Додатково
 ABOUT	Acerca	Sobre	À propos	Info	关于	情報	Про мод
 FPV DRONE MOD FOR GRAND THEFT AUTO VI	Mod de dron FPV para Grand Theft Auto VI	Mod de drone FPV para Grand Theft Auto VI	Mod drone FPV pour Grand Theft Auto VI	FPV-Drohnen-Mod für Grand Theft Auto VI	侠盗猎车手 VI FPV 穿越机模组	GRAND THEFT AUTO VI 用 FPV ドローン MOD	FPV-дрон мод для Grand Theft Auto VI
 SUPPORT DEVELOPMENT	Apoyar el desarrollo	Apoiar o desenvolvimento	Soutenir le développement	Entwicklung unterstützen	支持开发	開発を支援	Підтримати розробку
-Enjoying LeonidaFPV, DJI Tools, and my other open-source projects? Donations help cover dev & AI tool costs so I can keep improving and building more.	¿Disfrutas de LeonidaFPV, DJI Tools y mis otros proyectos open-source? Tus donaciones ayudan a cubrir costos de desarrollo y herramientas de IA.	Curtindo o LeonidaFPV, DJI Tools e outros projetos open-source? Doações ajudam a cobrir custos de dev e ferramentas de IA para continuar criando.	Vous aimez LeonidaFPV, DJI Tools et mes projets open-source ? Vos dons couvrent les frais de dev et d'IA pour continuer à les améliorer.	Dir gefallen LeonidaFPV, DJI Tools und weitere Open-Source-Projekte? Spenden decken Entwicklungs- und KI-Kosten für neue Updates.	喜欢 LeonidaFPV、DJI Tools 和我的其他开源项目吗？你的捐助能帮我支付开发和 AI 工具的费用，让我继续改进、做出更多作品。	LeonidaFPV や DJI Tools などのオープンソースを楽しんでいますか？寄付は開発や AI ツールの費用に使われ、改良と新作の励みになります。	Подобаються LeonidaFPV, DJI Tools та інші мої open-source проєкти? Донати покривають витрати на розробку й AI-інструменти, щоб я міг покращувати й робити більше.
+Enjoying LeonidaFPV, DJI Tools, and my other open-source projects? Donations help cover dev & AI tool costs so I can keep improving and building more.	¿Disfrutas de LeonidaFPV, DJI Tools y mis otros proyectos open-source? Tus donaciones ayudan a cubrir costos de desarrollo y herramientas de IA.	Curtindo o LeonidaFPV, DJI Tools e outros projetos open-source? Doações ajudam a cobrir custos de dev e ferramentas de IA para continuar criando.	Vous aimez LeonidaFPV, DJI Tools et mes autres projets ? Vos dons couvrent les frais de dev et d'IA pour continuer à les améliorer.	Dir gefallen LeonidaFPV, DJI Tools und weitere Open-Source-Projekte? Spenden decken Entwicklungs- und KI-Kosten für neue Updates.	喜欢 LeonidaFPV、DJI Tools 和我的其他开源项目吗？你的捐助能帮我支付开发和 AI 工具的费用，让我继续改进、做出更多作品。	LeonidaFPV や DJI Tools などのオープンソースを楽しんでいますか？寄付は開発や AI ツールの費用に使われ、改良と新作の励みになります。	Подобаються LeonidaFPV, DJI Tools та інші мої open-source проєкти? Донати покривають витрати на розробку й AI-інструменти, щоб я міг покращувати й робити більше.
 No radio	Sin radio	Sem rádio	Pas de radio	Keine Funke	无遥控器	プロポなし	Немає пульта
 DRONE MOD	Mod de dron	Mod de drone	Mod drone	Drohnen-Mod	无人机模组	ドローン MOD	Дрон мод
 FPV SETTINGS	Ajustes FPV	Configurações FPV	Réglages FPV	FPV-Einstellungen	FPV 设置	FPV 設定	Налаштування FPV
@@ -416,11 +416,11 @@ USE CURRENT CENTER	Usar centro actual	Usar centro atual	Utiliser le centre actue
 ABORT	Abortar	Abortar	Abandonner	Abbrechen	中止	中止	Перервати
 <- BACK	<- Atrás	<- Voltar	<- Retour	<- Zurück	<- 返回	<- 戻る	<- Назад
 CHOOSE STICK MODE	Elige el modo de sticks	Escolha o modo de sticks	Choisis le mode de manches	Stick-Modus wählen	选择摇杆模式	スティックモードを選択	Оберіть режим стіків
-Pick the stick layout that matches your radio (move sticks to preview on the right).	Elige la distribución de sticks de tu radio (mueve los sticks para verla a la derecha).	Escolha o layout de sticks do seu rádio (mova os sticks para ver à direita).	Choisis la disposition des manches de ta radio (bouge les manches pour l'aperçu à droite).	Wähle das Stick-Layout deiner Funke (Sticks bewegen für die Vorschau rechts).	选择与你遥控器一致的摇杆布局（拨动摇杆在右侧预览）。	プロポに合うスティック配置を選択（スティックを動かすと右でプレビュー）。	Оберіть розкладку стіків вашого пульта (рухайте стіки для перегляду праворуч).
-MODE 1	Modo 1	Modo 1	Mode 1	Mode 1	模式 1	モード1	Режим 1
-MODE 2	Modo 2	Modo 2	Mode 2	Mode 2	模式 2	モード2	Режим 2
-MODE 3	Modo 3	Modo 3	Mode 3	Mode 3	模式 3	モード3	Режим 3
-MODE 4	Modo 4	Modo 4	Mode 4	Mode 4	模式 4	モード4	Режим 4
+Pick the stick layout that matches your radio (move sticks to preview on the right).	Elige el modo de tu radio (mueve los sticks para probarlo).	Escolha o modo do seu rádio (mova os sticks para testar).	Choisis le mode de ta radio (bouge les manches pour tester).	Wähle den Modus deiner Funke (Sticks zum Testen bewegen).	选择与你遥控器一致的摇杆布局（拨动摇杆在右侧预览）。	プロポに合うモードを選択（スティックで動作確認）。	Оберіть режим свого пульта (порухайте стіки для перевірки).
+MODE 1	Modo 1	Modo 1	Mode 1	Modus 1	模式 1	モード 1	Режим 1
+MODE 2	Modo 2	Modo 2	Mode 2	Modus 2	模式 2	モード 2	Режим 2
+MODE 3	Modo 3	Modo 3	Mode 3	Modus 3	模式 3	モード 3	Режим 3
+MODE 4	Modo 4	Modo 4	Mode 4	Modus 4	模式 4	モード 4	Режим 4
 L: PITCH / YAW · R: THR / ROLL	I: pitch / yaw · D: acel. / roll	E: pitch / yaw · D: acel. / roll	G : pitch / yaw · D : gaz / roll	L: Pitch / Yaw · R: Gas / Roll	左：俯仰 / 偏航 · 右：油门 / 横滚	左：ピッチ / ヨー · 右：スロットル / ロール	Л: pitch / yaw · П: газ / roll
 L: THR / YAW · R: PITCH / ROLL	I: acel. / yaw · D: pitch / roll	E: acel. / yaw · D: pitch / roll	G : gaz / yaw · D : pitch / roll	L: Gas / Yaw · R: Pitch / Roll	左：油门 / 偏航 · 右：俯仰 / 横滚	左：スロットル / ヨー · 右：ピッチ / ロール	Л: газ / yaw · П: pitch / roll
 L: THR / ROLL · R: PITCH / YAW	I: acel. / roll · D: pitch / yaw	E: acel. / roll · D: pitch / yaw	G : gaz / roll · D : pitch / yaw	L: Gas / Roll · R: Pitch / Yaw	左：油门 / 横滚 · 右：俯仰 / 偏航	左：スロットル / ロール · 右：ピッチ / ヨー	Л: газ / roll · П: pitch / yaw
@@ -444,8 +444,8 @@ FLIGHT MODE	Modo de vuelo	Modo de voo	Mode de vol	Flugmodus	飞行模式	フラ�
 LIVE PREVIEW ·	Vista previa en vivo ·	Prévia ao vivo ·	Aperçu en direct ·	Live-Vorschau ·	实时预览 ·	ライブプレビュー ·	Перегляд наживо ·
 SIDE VIEW: UPTILT AND FIELD OF VIEW	Vista lateral: ángulo y campo de visión	Vista lateral: ângulo e campo de visão	Vue de côté : inclinaison et champ de vision	Seitenansicht: Kamerawinkel und Sichtfeld	侧视图：仰角和视场角	側面図：アップチルトと視野角	Вигляд збоку: кут камери й поле зору
 ° TILT	° inclinación	° inclinação	° inclinaison	° Neigung	° 俯仰	° チルト	° нахил
-° UPTILT	° de ángulo	° de ângulo	° d'inclinaison	° Kamerawinkel	° 仰角	° アップチルト	° кут камери
-CONTROLLER NOT CALIBRATED	Control sin calibrar	Controle não calibrado	Manette non calibrée	Controller nicht kalibriert	控制器未校准	コントローラー未キャリブレーション	Контролер не відкалібровано
+° UPTILT	° de ángulo	° de ângulo	° d'inclinaison	° NEIGUNG	° 仰角	° チルト	° НАХИЛ
+CONTROLLER NOT CALIBRATED	Control sin calibrar	Controle não calibrado	Manette non calibrée	Controller nicht kalibriert	控制器未校准	プロポ未キャリブレーション	Контролер не відкалібровано
 PLUG IN A DJI RC3 OR USB CONTROLLER TO BEGIN CALIBRATION	Conecta un DJI RC3 o un control USB para calibrar	Conecte um DJI RC3 ou controle USB para calibrar	Branche un DJI RC3 ou une manette USB pour calibrer	DJI RC3 oder USB-Controller anschließen, um zu kalibrieren	连接 DJI RC3 或 USB 控制器开始校准	DJI RC3 か USB コントローラーを接続してキャリブレーション開始	Підключіть DJI RC3 або USB-контролер, щоб почати калібрування
 PRESS START CALIBRATION TO SET UP YOUR RADIO	Pulsa Iniciar calibración para configurar tu radio	Clique em Iniciar calibração para configurar seu rádio	Appuie sur Lancer la calibration pour régler ta radio	Kalibrierung starten drücken, um deine Funke einzurichten	点击“开始校准”设置你的遥控器	「キャリブレーション開始」でプロポを設定	Натисніть Почати калібрування, щоб налаштувати пульт
 PROBLEMS CENTERING STICKS? PICK USE CURRENT CENTER OR INCREASE DEADZONE	¿Sticks descentrados? Elige Usar centro actual o Aumentar zona muerta	Sticks descentralizados? Escolha Usar centro atual ou Aumentar zona morta	Manches décentrés ? Choisis Utiliser le centre actuel ou Augmenter la zone morte	Sticks nicht mittig? Aktuelle Mitte nutzen oder Totzone vergrößern wählen	摇杆不回中？选择“使用当前中位”或“增大死区”	スティックがずれる？「現在の中央を使用」か「デッドゾーン拡大」を選択	Стіки не в центрі? Оберіть Взяти поточний центр або Збільшити мертву зону
@@ -515,3 +515,31 @@ SELECT	Elegir	Selecionar	Choisir	Wählen	选择	選択	Вибір
 CHANGE	Cambiar	Alterar	Changer	Ändern	更改	変更	Змінити
 TABS	Pestañas	Abas	Onglets	Tabs	标签页	タブ	Вкладки
 SUBMENU	Submenú	Submenu	Sous-menu	Untermenü	子菜单	サブメニュー	Підменю
+Home	Regreso	Retorno	Retour	Heimflug	返航	帰還	RTH
+Pink	Rosa	Rosa	Rose	Pink	粉色	ピンク	Рожевий
+Cyan	Cian	Ciano	Cyan	Cyan	青色	シアン	Блакитний
+Blue	Azul	Azul	Bleu	Blau	蓝色	青	Синій
+Orange	Naranja	Laranja	Orange	Orange	橙色	オレンジ	Помаранчевий
+Green	Verde	Verde	Vert	Grün	绿色	緑	Зелений
+Red	Rojo	Vermelho	Rouge	Rot	红色	赤	Червоний
+Purple	Morado	Roxo	Violet	Lila	紫色	紫	Фіолетовий
+Smooth	Suave	Suave	Doux	Sanft	柔和	スムーズ	Плавний
+Freestyle	Freestyle	Freestyle	Freestyle	Freestyle	花飞	フリースタイル	Фристайл
+Racing	Carreras	Corrida	Course	Racing	竞速	レース	Перегони
+Board	Panel	Painel	Panneau	Tafel	面板	ボード	Панель
+Axis {} (Hold)	Eje {} (Mantener)	Eixo {} (Segurar)	Axe {} (Maintien)	Achse {} (Halten)	轴 {}（按住）	軸 {}（長押し）	Вісь {} (Утримання)
+Axis {} (Toggle)	Eje {} (Alternar)	Eixo {} (Alternar)	Axe {} (Bascule)	Achse {} (Umschalten)	轴 {}（切换）	軸 {}（切替）	Вісь {} (Перемикання)
+Axis {} (Switch)	Eje {} (Interruptor)	Eixo {} (Chave)	Axe {} (Interrupteur)	Achse {} (Schalter)	轴 {}（开关）	軸 {}（スイッチ）	Вісь {} (Тумблер)
+Axis {}	Eje {}	Eixo {}	Axe {}	Achse {}	轴 {}	軸 {}	Вісь {}
+Button {} (Hold)	Botón {} (Mantener)	Botão {} (Segurar)	Bouton {} (Maintien)	Taste {} (Halten)	按键 {}（按住）	ボタン {}（長押し）	Кнопка {} (Утримання)
+Button {} (Toggle)	Botón {} (Alternar)	Botão {} (Alternar)	Bouton {} (Bascule)	Taste {} (Umschalten)	按键 {}（切换）	ボタン {}（切替）	Кнопка {} (Перемикання)
+Button {} (Switch)	Botón {} (Interruptor)	Botão {} (Chave)	Bouton {} (Interrupteur)	Taste {} (Schalter)	按键 {}（开关）	ボタン {}（スイッチ）	Кнопка {} (Тумблер)
+Button {}	Botón {}	Botão {}	Bouton {}	Taste {}	按键 {}	ボタン {}	Кнопка {}
+Digital {}	Digital {}	Digital {}	Numérique {}	Digital {}	数字 {}	デジタル {}	Цифра {}
+Analog {}	Analógico {}	Analógico {}	Analogique {}	Analog {}	模拟 {}	アナログ {}	Аналог {}
+SW	INT.	CHAVE	INTER.	SCHALT.	开关	スイッチ	ТУМБ.
+BIND GIMBAL DIAL	ASIGNAR RUEDA DE GIMBAL	VINCULAR RODA DO GIMBAL	ASSIGNER LA MOLETTE	GIMBAL-RAD BELEGEN	绑定云台拨轮	ジンバルダイヤルを割当	ПРИЗНАЧИТИ КОЛІЩАТКО
+Up and down from the horizon (PgUp / PgDn, D-pad or gimbal dial in flight · Enter to level)	Arriba y abajo desde el horizonte (RePág / AvPág, cruceta o rueda de gimbal en vuelo · Enter para nivelar)	Para cima e para baixo a partir do horizonte (PgUp / PgDn, direcional ou roda do gimbal em voo · Enter para nivelar)	Au-dessus et au-dessous de l'horizon (PgUp / PgDn, croix ou molette gimbal en vol · Entrée pour remettre à plat)	Vom Horizont nach oben und unten (Bild auf / ab, Steuerkreuz oder Gimbal-Rad im Flug · Enter für waagerecht)	相对地平线上下倾斜（飞行中用 PgUp / PgDn、十字键或云台拨轮 · Enter 回平）	水平から上下に傾けます（飛行中は PgUp / PgDn、十字キー、ジンバルダイヤル · Enter で水平）	Вгору і вниз від горизонту (PgUp / PgDn, хрестовина або коліщатко підвісу в польоті · Enter вирівнює)
+{} mm span	{} mm enverg.	{} mm enverg.	{} mm enverg.	{} mm Spannw.	翼展 {} mm	翼幅 {} mm	Розмах {} мм
+applied {} line	aplicado: {} línea	aplicado: {} linha	appliqué : {} ligne	{} Zeile angewendet	已应用 {} 行	{} 行を適用	застосовано рядків: {}
+applied {} lines	aplicado: {} líneas	aplicado: {} linhas	appliqué : {} lignes	{} Zeilen angewendet	已应用 {} 行	{} 行を適用	застосовано рядків: {}

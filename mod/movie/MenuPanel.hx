@@ -17,19 +17,19 @@ import flash.text.TextField;
 import flash.text.TextFormat;
 import flash.text.TextFormatAlign;
 
-@:font("SairaCondensed-Medium.ttf", " -~°×·À-ÿ")
+@:font("SairaCondensed-Medium.ttf", " -~°×·¡¿À-ÿ")
 class SairaCond500Font extends Font {}
 
-@:font("SairaCondensed-SemiBold.ttf", " -~°×·À-ÿ")
+@:font("SairaCondensed-SemiBold.ttf", " -~°×·¡¿À-ÿ")
 class SairaCond600Font extends Font {}
 
-@:font("SairaCondensed-Bold.ttf", " -~°×·À-ÿ")
+@:font("SairaCondensed-Bold.ttf", " -~°×·¡¿À-ÿ")
 class SairaCond700Font extends Font {}
 
-@:font("Saira-Medium.ttf", " -~°×·À-ÿ")
+@:font("Saira-Medium.ttf", " -~°×·¡¿À-ÿ")
 class Saira500Font extends Font {}
 
-@:font("Saira-SemiBold.ttf", " -~°×·À-ÿ")
+@:font("Saira-SemiBold.ttf", " -~°×·¡¿À-ÿ")
 class Saira600Font extends Font {}
 
 class MenuPanel extends Sprite {
@@ -277,6 +277,9 @@ class MenuPanel extends Sprite {
 	var animFov:Float = 100;
 	var heroPhase:Float = 0;
 	var dirtyAnim:Bool = false;
+	var folded:haxe.ds.StringMap<String> = new haxe.ds.StringMap();
+	/** Where the last draw put each row's chips (from the last one) and left arrow: " s1=766~850,690~760 v3=640". */
+	public var hits:String = "";
 
 	// GTA VI GPU-uploaded 24-frame 3D turntable sheet (1200x560 = 6x4 @ 200x140 via img://)
 	var heroWrap:Sprite;
@@ -611,11 +614,16 @@ class MenuPanel extends Sprite {
 		return I18n.t(s, langIdx);
 	}
 
+	/** Semi-bold and bold Saira take the bold cut of a language's own font. */
+	function isBold(fontName:String):Bool {
+		return fontName != fHeadMed && fontName != fBody;
+	}
+
 	// Saira has only Latin letters: Chinese, Japanese and Ukrainian text uses that language's own font.
 	function fmt(tf:TextField, fontName:String, size:Int, col:Int, align:TextFormatAlign, alpha = 1.0) {
 		var keep = tf.text;
 		tf.alpha = alpha;
-		var alt = I18n.needsAlt(keep) ? I18n.altFont(langIdx) : null;
+		var alt = I18n.needsAlt(keep) ? I18n.altFont(langIdx, isBold(fontName)) : null;
 		if (alt != null) fontName = alt;
 		var f = new TextFormat(fontName, size, col, false, null, null, null, null, align);
 		if (tf.multiline) f.leading = -Math.round(size * (alt != null ? I18n.altLeading(langIdx) : 0.42));
@@ -637,6 +645,91 @@ class MenuPanel extends Sprite {
 			if (tf.textWidth <= tf.width - 4 || sz == minSize) break;
 			sz -= 2;
 		}
+	}
+
+	/** A translation too long for its box gets smaller. Call it once the text and the width are set; English is left alone. */
+	function refit(tf:TextField, fontName:String, maxSize:Int, minSize:Int, col:Int, align:TextFormatAlign, alpha = 1.0) {
+		if (langIdx > 0) fitText(tf, fontName, maxSize, minSize, col, align, alpha);
+	}
+
+	/**
+	 * Chinese and Japanese have no spaces, so a wrapped text breaks inside words. This breaks it after
+	 * punctuation, or in Japanese where a new word starts. Call it after fmt(), before the height is set.
+	 */
+	function fold(tf:TextField, w:Float) {
+		if (langIdx != 5 && langIdx != 6) return;
+		var src = tf.text;
+		var key = langIdx + "/" + Math.round(w) + "/" + src;
+		var done = folded.get(key);
+		if (done == null) {
+			var out:Array<String> = [];
+			for (par in src.split("\n")) foldLine(tf, par, w - 10.0, out);
+			done = out.join("\n");
+			folded.set(key, done);
+		}
+		tf.text = done;
+	}
+
+	function foldLine(tf:TextField, par:String, w:Float, out:Array<String>) {
+		tf.wordWrap = false;
+		while (true) {
+			tf.text = par;
+			var full = tf.textWidth;
+			if (full <= w) break;
+			var hard = 0, word = 0, stop = 0;
+			var k = 1;
+			while (k < par.length) {
+				var kind = (k > 1 && par.charCodeAt(k - 1) == 32 && par.charCodeAt(k - 2) == 47) ? 1 : breakAt(par.charCodeAt(k - 1), par.charCodeAt(k));
+				if (kind > 0) {
+					tf.text = par.substr(0, k);
+					var lw = tf.textWidth;
+					if (lw > w) break;
+					// Leave at least two or three letters for the next line
+					if (full - lw > 80.0) {
+						hard = k;
+						if (kind > 1 && lw > w * 0.45) word = k;
+						if (kind > 2 && lw > w * 0.55) stop = k;
+					}
+				}
+				k++;
+			}
+			var at = stop > 0 ? stop : (word > 0 ? word : hard);
+			if (at == 0) break;
+			out.push(StringTools.rtrim(par.substr(0, at)));
+			par = StringTools.ltrim(par.substr(at));
+		}
+		out.push(par);
+		tf.wordWrap = true;
+	}
+
+	/** Whether a line can end between two letters: 0 no, 1 if it must, 2 between words, 3 after punctuation. */
+	function breakAt(a:Int, b:Int):Int {
+		if (b == 32 || isCloser(b) || b == 0x30FC || b == 0x30FB || isSmallKana(b)) return 0;
+		if (a == 0xFF08 || a == 0x300C || a == 0x201C || a == 40) return 0;
+		var kanaB = b >= 0x3041 && b <= 0x309F;
+		if (kanaB && (a == 32 || a == 0xFF09 || a == 0x300D)) return 0;
+		if (a == 0x30FB) return 2;
+		if (a == 0xFF1A) return 1;
+		if (isCloser(a)) return (a == 0x201D || a == 0x300D) ? 2 : 3;
+		if (b == 0xFF08 || b == 0x300C || b == 0x201C) return 2;
+		// "·" and "/" stay with the word before them
+		if (a == 32) return (b == 0xB7 || b == 47) ? 0 : 2;
+		if (a < 0x2E80 && b < 0x2E80) return 0;
+		var kanaA = a >= 0x3041 && a <= 0x309F;
+		if (kanaA && !kanaB) return 2;
+		var kataA = a >= 0x30A1 && a <= 0x30FF;
+		var kataB = b >= 0x30A1 && b <= 0x30FF;
+		if ((kataA && kataB) || kanaB) return 0;
+		return 1;
+	}
+
+	function isCloser(c:Int):Bool {
+		return c == 0x3001 || c == 0x3002 || c == 0xFF0C || c == 0xFF1A || c == 0xFF1B || c == 0xFF01 || c == 0xFF1F
+			|| c == 0xFF09 || c == 0x300D || c == 0x201D;
+	}
+
+	function isSmallKana(c:Int):Bool {
+		return c == 0x3063 || c == 0x3083 || c == 0x3085 || c == 0x3087 || c == 0x30C3 || c == 0x30E3 || c == 0x30E5 || c == 0x30E7;
 	}
 
 	public function setStageSize(w:Float, h:Float) {
@@ -935,6 +1028,7 @@ class MenuPanel extends Sprite {
 		fmt(tfRightTitle, fHeadBold, 42, COL_WHITE, TextFormatAlign.LEFT);
 		tfRightTitle.visible = true; tfRightTitle.text = T("RECORDING");
 		tfRightTitle.x = px; tfRightTitle.y = top; tfRightTitle.width = pw;
+		refit(tfRightTitle, fHeadBold, 42, 29, COL_WHITE, TextFormatAlign.LEFT);
 		tfRightTitle.height = tfRightTitle.textHeight + 10;
 		var rh = 50.0;
 		for (i in 0...recRows.length) {
@@ -964,6 +1058,7 @@ class MenuPanel extends Sprite {
 				var active = safeInt(sp[0], 0);
 				var opts = sp.length > 1 ? safeStr(sp[1]).split(",") : [];
 				var j = opts.length - 1;
+				hits += " r" + i + "=";
 				while (j >= 0 && j < 4) {
 					var tf = tfRecChips[i][j];
 					var isOn = j == active;
@@ -971,6 +1066,7 @@ class MenuPanel extends Sprite {
 					tf.text = up(T(safeStr(opts[j])));
 					fmt(tf, fHeadSemi, 22, isOn ? 0x1A1220 : COL_WHITE, TextFormatAlign.CENTER, isOn || focused ? 1.0 : 0.7);
 					var cw = Math.max(44.0, tf.textWidth + 28.0);
+					hits += Math.round(end - cw) + "~" + Math.round(end) + ",";
 					end -= cw;
 					g.beginFill(isOn || !focused ? COL_WHITE : 0x000000, isOn ? 1.0 : (focused ? 0.18 : 0.08));
 					g.drawRoundRect(end, ry + 8, cw, 34, 6, 6);
@@ -984,7 +1080,7 @@ class MenuPanel extends Sprite {
 				var tf = tfRecVal[i];
 				drawChevron(g, px + pw - 28.0, ry + rh * 0.5, 1, COL_WHITE, focused ? 1.0 : 0.62);
 				tf.visible = true;
-				tf.text = up(val);
+				tf.text = up(T(val));
 				tf.width = pw * 0.62;
 				fitText(tf, fHeadSemi, 26, 16, COL_WHITE, TextFormatAlign.RIGHT, focused ? 1.0 : 0.62);
 				var vw = Math.min(pw * 0.62, tf.textWidth + 10.0);
@@ -1035,13 +1131,14 @@ class MenuPanel extends Sprite {
 	// Text set after its fmt() call still holds Saira: give any such Chinese, Japanese or
 	// Ukrainian text its own font so no letter is drawn blank.
 	function altFontPass() {
-		var alt = I18n.altFont(langIdx);
-		if (alt == null) return;
+		var med = I18n.altFont(langIdx, false);
+		if (med == null) return;
+		var bold = I18n.altFont(langIdx, true);
 		for (tf in allTfs) {
 			if (!tf.visible || !I18n.needsAlt(tf.text)) continue;
 			var f = tf.getTextFormat();
-			if (f.font == alt) continue;
-			f.font = alt;
+			if (f.font == med || f.font == bold) continue;
+			f.font = isBold(f.font) ? bold : med;
 			tf.defaultTextFormat = f;
 			tf.setTextFormat(f);
 		}
@@ -1120,6 +1217,7 @@ class MenuPanel extends Sprite {
 		fmt(tfSubBadge, fHeadSemi, 20, COL_WHITE, TextFormatAlign.LEFT, 0.85);
 		tfSubBadge.x = px; tfSubBadge.y = badgeY + badgeH + 4; // gap: 4px
 		tfSubBadge.width = 220; tfSubBadge.height = tfSubBadge.textHeight + 10;
+		refit(tfSubBadge, fHeadSemi, 20, 16, COL_WHITE, TextFormatAlign.LEFT, 0.85);
 
 		// Top-right ABOUT pill button (.about-btn { height: 48px; padding: 0 20px; border-radius: 10px; }) + (i) icon
 		var abW = 132.0; var abH = 48.0;
@@ -1146,6 +1244,7 @@ class MenuPanel extends Sprite {
 		tfAboutBtn.text = T("ABOUT");
 		fmt(tfAboutBtn, fHeadSemi, 22, COL_WHITE, TextFormatAlign.LEFT, aboutOpen ? 1.0 : 0.88);
 		tfAboutBtn.x = abX + 43; tfAboutBtn.width = abW - 50;
+		refit(tfAboutBtn, fHeadSemi, 22, 16, COL_WHITE, TextFormatAlign.LEFT, aboutOpen ? 1.0 : 0.88);
 		centerTf(tfAboutBtn, abY, abH);
 
 		// .tabs { background: rgba(28, 22, 30, 0.62); border-radius: 14px 14px 0 0; padding: 0 12px; height: 76px; }
@@ -1258,6 +1357,7 @@ class MenuPanel extends Sprite {
 		var animating = false;
 		var rg = rowsGfx.graphics;
 		rg.clear();
+		hits = "";
 		// .left { padding: 0 48px 0 52px; } inside 680px column -> lw = 580px
 		var lx = fx + 52;
 		var lw:Float = 580;
@@ -1294,6 +1394,7 @@ class MenuPanel extends Sprite {
 				ptf.text = T(RAD_SUBS[i]);
 				fmt(ptf, fHeadSemi, 20, COL_WHITE, TextFormatAlign.CENTER, on ? 1.0 : 0.72);
 				ptf.x = spx; ptf.width = spw;
+				refit(ptf, fHeadSemi, 20, 14, COL_WHITE, TextFormatAlign.CENTER, on ? 1.0 : 0.72);
 				centerTf(ptf, sy, sh);
 			}
 		}
@@ -1311,7 +1412,10 @@ class MenuPanel extends Sprite {
 		var calSummary = isRad && radSub == 0 && radCalStage == 13;
 		if (calCardMode || calModePick || calSummary) {
 			// Header badge (.cal-badge cyan->pink translucent + 1px #38D9F5@0.45 border) + STEP X / 10
+			tfCalBadge.text = T(radCalStage == 12 ? "GIMBAL DIAL SETUP" : "CALIBRATION MODE");
+			fmt(tfCalBadge, fHeadBold, 18, COL_WHITE, TextFormatAlign.CENTER);
 			var bW = radCalStage == 12 ? 176.0 : 168.0;
+			if (langIdx > 0) bW = Math.max(bW, tfCalBadge.textWidth + 28.0);
 			var bH = 32.0;
 			gradFill(rg, COL_CYAN, COL_PINK, 0.22, 0.24, lx, py + 22, bW, bH);
 			rg.lineStyle(1, COL_CYAN, 0.45);
@@ -1319,16 +1423,15 @@ class MenuPanel extends Sprite {
 			rg.endFill();
 			rg.lineStyle();
 			tfCalBadge.visible = true;
-			tfCalBadge.text = radCalStage == 12 ? "GIMBAL DIAL SETUP" : "CALIBRATION MODE";
-			fmt(tfCalBadge, fHeadBold, 18, COL_WHITE, TextFormatAlign.CENTER);
 			tfCalBadge.x = lx; tfCalBadge.width = bW;
 			centerTf(tfCalBadge, py + 22, bH);
 
 			tfCalStep.visible = true;
 			tfCalStep.text = radCalStage <= 10 ? (T("STEP ") + radCalStage + " / 10")
-				: (radCalStage == 11 ? "STICK MODE" : (radCalStage == 12 ? "GIMBAL DIAL" : "COMPLETE"));
+				: T(radCalStage == 11 ? "STICK MODE" : (radCalStage == 12 ? "GIMBAL DIAL" : "COMPLETE"));
 			fmt(tfCalStep, fHeadSemi, 20, COL_CYAN, TextFormatAlign.RIGHT);
 			tfCalStep.x = lx + lw - 200; tfCalStep.width = 200;
+			refit(tfCalStep, fHeadSemi, 20, 16, COL_CYAN, TextFormatAlign.RIGHT);
 			centerTf(tfCalStep, py + 22, bH);
 		}
 
@@ -1342,15 +1445,17 @@ class MenuPanel extends Sprite {
 			rg.lineStyle();
 
 			tfCalTitle.visible = true;
-			tfCalTitle.text = up(radCalTitle);
+			tfCalTitle.text = up(T(radCalTitle));
 			fmt(tfCalTitle, fHeadBold, 34, COL_WHITE, TextFormatAlign.LEFT);
 			tfCalTitle.x = lx + 24; tfCalTitle.y = cardY + 18; tfCalTitle.width = lw - 48;
+			refit(tfCalTitle, fHeadBold, 34, 24, COL_WHITE, TextFormatAlign.LEFT);
 			tfCalTitle.height = tfCalTitle.textHeight + 8;
 
 			tfCalSub.visible = true;
-			tfCalSub.text = radCalHint;
+			tfCalSub.text = T(radCalHint);
 			fmt(tfCalSub, fBody, 17, COL_WHITE, TextFormatAlign.LEFT, 0.82);
 			tfCalSub.x = lx + 24; tfCalSub.y = cardY + 56; tfCalSub.width = lw - 48;
+			refit(tfCalSub, fBody, 17, 14, COL_WHITE, TextFormatAlign.LEFT, 0.82);
 			tfCalSub.height = tfCalSub.textHeight + 6;
 
 			// .cal-mbar (12px) + borderless .cal-cd (28px bold cyan/teal digit)
@@ -1374,9 +1479,10 @@ class MenuPanel extends Sprite {
 			centerTf(tfCalCd, mY, 28);
 
 			tfCalStatL.visible = true;
-			tfCalStatL.text = up(radCalLiveStatus);
+			tfCalStatL.text = up(T(radCalLiveStatus));
 			fmt(tfCalStatL, fHeadSemi, 17, radCalDone ? COL_TEAL : COL_CYAN, TextFormatAlign.LEFT);
 			tfCalStatL.x = lx + 24; tfCalStatL.y = mY + 34; tfCalStatL.width = lw - 140;
+			refit(tfCalStatL, fHeadSemi, 17, 14, radCalDone ? COL_TEAL : COL_CYAN, TextFormatAlign.LEFT);
 			tfCalStatL.height = tfCalStatL.textHeight + 6;
 
 			tfCalStatR.visible = true;
@@ -1464,6 +1570,7 @@ class MenuPanel extends Sprite {
 					tfUbarLbl[i].text = uLabels[i];
 					fmt(tfUbarLbl[i], fHeadSemi, 15, act ? COL_CYAN : COL_WHITE, TextFormatAlign.LEFT, act ? 1.0 : 0.72);
 					tfUbarLbl[i].x = lx + 24; tfUbarLbl[i].width = 166;
+					refit(tfUbarLbl[i], fHeadSemi, 15, 13, act ? COL_CYAN : COL_WHITE, TextFormatAlign.LEFT, act ? 1.0 : 0.72);
 					centerTf(tfUbarLbl[i], uY, 22);
 
 					var tbX = lx + 196; var tbW = lw - 220;
@@ -1514,6 +1621,7 @@ class MenuPanel extends Sprite {
 						tfCalWarnBtns[i].text = wNames[i];
 						fmt(tfCalWarnBtns[i], fHeadSemi, 17, COL_WHITE, TextFormatAlign.CENTER);
 						tfCalWarnBtns[i].x = wx; tfCalWarnBtns[i].width = wbW;
+						refit(tfCalWarnBtns[i], fHeadSemi, 17, 14, COL_WHITE, TextFormatAlign.CENTER);
 						centerTf(tfCalWarnBtns[i], wy, 38);
 					}
 				}
@@ -1555,9 +1663,10 @@ class MenuPanel extends Sprite {
 					rg.lineStyle();
 					var bt = tfCalBtns[i];
 					bt.visible = true;
-					bt.text = lblU == "BACK" ? "<- BACK" : lblU;
+					bt.text = lblU == "BACK" ? T("<- BACK") : up(T(safeStr(actRows[i][1])));
 					fitText(bt, fHeadSemi, 20, 14, COL_WHITE, TextFormatAlign.CENTER, isCancel && !isFocus ? 0.62 : 0.92);
 					bt.x = bx; bt.width = bw;
+					refit(bt, fHeadSemi, 20, 14, COL_WHITE, TextFormatAlign.CENTER, isCancel && !isFocus ? 0.62 : 0.92);
 					centerTf(bt, by, bh);
 				}
 			}
@@ -1566,6 +1675,7 @@ class MenuPanel extends Sprite {
 			tfCaption.x = lx; tfCaption.y = py + 532; tfCaption.width = lw;
 			tfCaption.text = up(T(captionText));
 			fmt(tfCaption, fHeadMed, 21, COL_WHITE, TextFormatAlign.LEFT, 0.62);
+			fold(tfCaption, lw);
 			tfCaption.height = Math.max(48.0, tfCaption.textHeight + 14);
 			return animating;
 		}
@@ -1584,12 +1694,14 @@ class MenuPanel extends Sprite {
 			tfCalTitle.text = T("CHOOSE STICK MODE");
 			fmt(tfCalTitle, fHeadBold, 34, COL_WHITE, TextFormatAlign.LEFT);
 			tfCalTitle.x = lx + 24; tfCalTitle.y = cardY + 18; tfCalTitle.width = lw - 48;
+			refit(tfCalTitle, fHeadBold, 34, 24, COL_WHITE, TextFormatAlign.LEFT);
 			tfCalTitle.height = tfCalTitle.textHeight + 8;
 
 			tfCalSub.visible = true;
 			tfCalSub.text = T("Pick the stick layout that matches your radio (move sticks to preview on the right).");
 			fmt(tfCalSub, fBody, 17, COL_WHITE, TextFormatAlign.LEFT, 0.82);
 			tfCalSub.x = lx + 24; tfCalSub.y = cardY + 58; tfCalSub.width = lw - 48;
+			refit(tfCalSub, fBody, 17, 14, COL_WHITE, TextFormatAlign.LEFT, 0.82);
 			tfCalSub.height = tfCalSub.textHeight + 8;
 
 			var modes = [
@@ -1633,6 +1745,7 @@ class MenuPanel extends Sprite {
 				tfModeSub[i].text = modes[i][1];
 				fmt(tfModeSub[i], fBody, 15, COL_WHITE, TextFormatAlign.LEFT, isFocus ? 0.94 : 0.76);
 				tfModeSub[i].x = cx + 16; tfModeSub[i].y = cy + 48; tfModeSub[i].width = cw - 32;
+				fold(tfModeSub[i], cw - 32);
 				tfModeSub[i].height = tfModeSub[i].textHeight + 6;
 			}
 
@@ -1663,6 +1776,8 @@ class MenuPanel extends Sprite {
 				bt.text = mBtns[k];
 				fitText(bt, fHeadSemi, 20, 14, COL_WHITE, TextFormatAlign.CENTER, isCancel && !isFocus ? 0.62 : 0.92);
 				bt.x = bx; bt.width = bw;
+
+				refit(bt, fHeadSemi, 20, 14, COL_WHITE, TextFormatAlign.CENTER, isCancel && !isFocus ? 0.62 : 0.92);
 				centerTf(bt, by, bh);
 			}
 
@@ -1670,6 +1785,7 @@ class MenuPanel extends Sprite {
 			tfCaption.x = lx; tfCaption.y = py + 532; tfCaption.width = lw;
 			tfCaption.text = up(T(captionText));
 			fmt(tfCaption, fHeadMed, 21, COL_WHITE, TextFormatAlign.LEFT, 0.62);
+			fold(tfCaption, lw);
 			tfCaption.height = Math.max(48.0, tfCaption.textHeight + 14);
 			return animating;
 		}
@@ -1708,11 +1824,13 @@ class MenuPanel extends Sprite {
 				tfCalSumLbl[i].text = sumPairs[i][0];
 				fmt(tfCalSumLbl[i], fHeadMed, 16, COL_WHITE, TextFormatAlign.LEFT, 0.62);
 				tfCalSumLbl[i].x = cx + 12; tfCalSumLbl[i].y = cy + 8; tfCalSumLbl[i].width = cw - 24; tfCalSumLbl[i].height = 20;
+				refit(tfCalSumLbl[i], fHeadMed, 16, 13, COL_WHITE, TextFormatAlign.LEFT, 0.62);
 
 				tfCalSumVal[i].visible = true;
 				tfCalSumVal[i].text = sumPairs[i][1];
 				fmt(tfCalSumVal[i], fHeadSemi, 22, COL_WHITE, TextFormatAlign.LEFT);
 				tfCalSumVal[i].x = cx + 12; tfCalSumVal[i].y = cy + 28; tfCalSumVal[i].width = cw - 24; tfCalSumVal[i].height = 28;
+				refit(tfCalSumVal[i], fHeadSemi, 22, 16, COL_WHITE, TextFormatAlign.LEFT);
 			}
 		}
 
@@ -1803,6 +1921,7 @@ class MenuPanel extends Sprite {
 					vtf.text = T("SELECTED");
 					fmt(vtf, fHeadSemi, 26, COL_WHITE, TextFormatAlign.RIGHT, focused ? 1.0 : 0.62);
 					vtf.x = lx + lw - 148; vtf.width = 126;
+					refit(vtf, fHeadSemi, 26, 20, COL_WHITE, TextFormatAlign.RIGHT, focused ? 1.0 : 0.62);
 					centerTf(vtf, ry, rh);
 				}
 			} else if (kind == "sld") {
@@ -1853,14 +1972,16 @@ class MenuPanel extends Sprite {
 				var chipH = compact ? 34.0 : 40.0;
 				var cy = ry + (rh - chipH) * 0.5;
 				var j = opts.length - 1;
+				hits += " s" + slot + "=";
 				while (j >= 0 && j < 5) {
 					var o = safeStr(opts[j]);
 					var chTf = tfSegChips[slot][j];
 					var isOn = j == active;
 					chTf.visible = true;
-					chTf.text = up(o);
+					chTf.text = up(T(o));
 					fmt(chTf, fHeadSemi, chipFont, isOn ? 0x1A1220 : COL_WHITE, TextFormatAlign.CENTER, isOn ? 1.0 : (focused ? 1.0 : 0.7));
 					var cw = Math.max(44.0, chTf.textWidth + 28.0);
+					hits += Math.round(cx - cw) + "~" + Math.round(cx) + ",";
 					cx -= cw;
 					rg.beginFill(isOn ? COL_WHITE : (focused ? 0x000000 : COL_WHITE), isOn ? 1.0 : (focused ? 0.18 : 0.08));
 					rg.drawRoundRect(cx, cy, cw, chipH, 6, 6);
@@ -1904,6 +2025,7 @@ class MenuPanel extends Sprite {
 				}
 				if (showArrows) {
 					var lcx = vtf.x - 12.0;
+					hits += " v" + slot + "=" + Math.round(lcx) + "~" + Math.round(lcx) + ",";
 					var lHov = chevHoverSlot == slot && chevHoverDir == -1;
 					if (lHov) {
 						rg.beginFill(COL_WHITE, focused ? 0.22 : 0.14);
@@ -1935,6 +2057,7 @@ class MenuPanel extends Sprite {
 		tfCaption.width = lw;
 		tfCaption.text = up(T(captionText));
 		fmt(tfCaption, fHeadMed, 21, COL_WHITE, TextFormatAlign.LEFT, 0.62);
+			fold(tfCaption, lw);
 		tfCaption.height = Math.max(48.0, tfCaption.textHeight + 14);
 		return animating;
 	}
@@ -1960,7 +2083,9 @@ class MenuPanel extends Sprite {
 
 			tfRightSub.visible = true; tfRightSub.text = T("FPV DRONE MOD FOR GRAND THEFT AUTO VI");
 			fmt(tfRightSub, fHeadMed, 22, COL_WHITE, TextFormatAlign.LEFT, 0.65);
-			tfRightSub.x = px; tfRightSub.y = top + 50; tfRightSub.width = pw; tfRightSub.height = tfRightSub.textHeight + 10;
+			tfRightSub.x = px; tfRightSub.y = top + 50; tfRightSub.width = pw;
+			refit(tfRightSub, fHeadMed, 22, 15, COL_WHITE, TextFormatAlign.LEFT, 0.65);
+			tfRightSub.height = tfRightSub.textHeight + 10;
 
 			var cy = top + 96.0;
 			var ch = 212.0;
@@ -1996,10 +2121,12 @@ class MenuPanel extends Sprite {
 			tfAboutTitle.text = T("SUPPORT DEVELOPMENT");
 			fmt(tfAboutTitle, fHeadBold, 26, COL_WHITE, TextFormatAlign.LEFT);
 			tfAboutTitle.x = bx; tfAboutTitle.y = cy + 26; tfAboutTitle.width = bw; tfAboutTitle.height = 34;
+			refit(tfAboutTitle, fHeadBold, 26, 20, COL_WHITE, TextFormatAlign.LEFT);
 
 			tfAboutBody.visible = true;
 			tfAboutBody.text = T(TIP_BODY);
 			fmt(tfAboutBody, fBody, 15, COL_WHITE, TextFormatAlign.LEFT, 0.85);
+			fold(tfAboutBody, bw);
 			tfAboutBody.x = bx; tfAboutBody.y = cy + 58; tfAboutBody.width = bw; tfAboutBody.height = 80;
 
 			var kHov = aboutHoverId == 1 || selRow == 4;
@@ -2081,12 +2208,14 @@ class MenuPanel extends Sprite {
 			fmt(tfRightTitle, fHeadBold, 42, COL_WHITE, TextFormatAlign.LEFT);
 			tfRightTitle.visible = true; tfRightTitle.text = T("SAVED FPV SPOTS");
 			tfRightTitle.x = px; tfRightTitle.y = top; tfRightTitle.width = pw - 180;
+			refit(tfRightTitle, fHeadBold, 42, 28, COL_WHITE, TextFormatAlign.LEFT);
 			tfRightTitle.height = tfRightTitle.textHeight + 10;
 
 			fmt(tfRightSub, fHeadMed, 20, COL_WHITE, TextFormatAlign.LEFT, 0.62);
 			tfRightSub.visible = true;
 			tfRightSub.text = (spotTotal > 0 ? spotTotal : spotItems.length) + T(" SAVED · HOLD F3 ON FOOT OR MAP");
 			tfRightSub.x = px; tfRightSub.y = top + 48; tfRightSub.width = pw;
+			refit(tfRightSub, fHeadMed, 20, 15, COL_WHITE, TextFormatAlign.LEFT, 0.62);
 			tfRightSub.height = tfRightSub.textHeight + 8;
 
 			// Top-right + SAVE HERE button
@@ -2109,6 +2238,7 @@ class MenuPanel extends Sprite {
 			tfSpotSaveBtn.text = T("+ SAVE HERE");
 			fmt(tfSpotSaveBtn, fHeadBold, 19, COL_WHITE, TextFormatAlign.CENTER);
 			tfSpotSaveBtn.x = sbX; tfSpotSaveBtn.width = sbW;
+			refit(tfSpotSaveBtn, fHeadBold, 19, 14, COL_WHITE, TextFormatAlign.CENTER);
 			centerTf(tfSpotSaveBtn, sbY, sbH);
 
 			var sy = top + 96.0;
@@ -2119,8 +2249,9 @@ class MenuPanel extends Sprite {
 				g.endFill();
 				g.lineStyle();
 				tfSpotEmpty.visible = true;
-				tfSpotEmpty.text = T("NO FPV SPOTS SAVED YET\nCLICK + SAVE HERE OR HOLD F3 ON FOOT / MAP");
+				tfSpotEmpty.text = up(T("NO FPV SPOTS SAVED YET\nCLICK + SAVE HERE OR HOLD F3 ON FOOT / MAP"));
 				fmt(tfSpotEmpty, fHeadMed, 20, COL_WHITE, TextFormatAlign.CENTER, 0.68);
+			fold(tfSpotEmpty, pw - 48);
 				tfSpotEmpty.x = px + 24; tfSpotEmpty.y = sy + 36; tfSpotEmpty.width = pw - 48;
 				tfSpotEmpty.height = tfSpotEmpty.textHeight + 10;
 			} else {
@@ -2258,11 +2389,15 @@ class MenuPanel extends Sprite {
 			// FLY SUMMARY
 			fmt(tfRightTitle, fHeadBold, 44, COL_WHITE, TextFormatAlign.LEFT);
 			tfRightTitle.visible = true; tfRightTitle.text = up(droneTitle);
-			tfRightTitle.x = px; tfRightTitle.y = top; tfRightTitle.width = pw; tfRightTitle.height = tfRightTitle.textHeight + 10;
+			tfRightTitle.x = px; tfRightTitle.y = top; tfRightTitle.width = pw;
+			refit(tfRightTitle, fHeadBold, 44, 30, COL_WHITE, TextFormatAlign.LEFT);
+			tfRightTitle.height = tfRightTitle.textHeight + 10;
 
 			fmt(tfRightSub, fHeadMed, 22, COL_WHITE, TextFormatAlign.LEFT, 0.62);
 			tfRightSub.visible = true; tfRightSub.text = up(T(flightState));
-			tfRightSub.x = px; tfRightSub.y = top + 50; tfRightSub.width = pw; tfRightSub.height = tfRightSub.textHeight + 10;
+			tfRightSub.x = px; tfRightSub.y = top + 50; tfRightSub.width = pw;
+			refit(tfRightSub, fHeadMed, 22, 15, COL_WHITE, TextFormatAlign.LEFT, 0.62);
+			tfRightSub.height = tfRightSub.textHeight + 10;
 
 			var sumRows = [
 				[T("FLIGHT MODE"), up(T(modeLabel))],
@@ -2314,7 +2449,7 @@ class MenuPanel extends Sprite {
 				tfStatSmall[i].visible = true; tfStatSmall[i].text = lbl;
 				tfStatSmall[i].x = cx + 16; tfStatSmall[i].y = cy; tfStatSmall[i].width = cw - 16; tfStatSmall[i].height = tfStatSmall[i].textHeight + 8;
 
-				tfStatBig[i].visible = true; tfStatBig[i].text = up(val);
+				tfStatBig[i].visible = true; tfStatBig[i].text = up(T(val));
 				tfStatBig[i].x = cx + 16; tfStatBig[i].y = cy + 25; tfStatBig[i].width = cw - 16;
 				fitText(tfStatBig[i], fHeadSemi, 32, 20, COL_WHITE, TextFormatAlign.LEFT);
 				tfStatBig[i].height = tfStatBig[i].textHeight + 10;
@@ -2323,11 +2458,15 @@ class MenuPanel extends Sprite {
 			// OSD LIVE PREVIEW (1:1 HUD OVER SHARED BG-4.PNG BACKDROP)
 			fmt(tfRightTitle, fHeadBold, 44, COL_WHITE, TextFormatAlign.LEFT);
 			tfRightTitle.visible = true; tfRightTitle.text = up(osdLabel);
-			tfRightTitle.x = px; tfRightTitle.y = top; tfRightTitle.width = pw; tfRightTitle.height = tfRightTitle.textHeight + 10;
+			tfRightTitle.x = px; tfRightTitle.y = top; tfRightTitle.width = pw;
+			refit(tfRightTitle, fHeadBold, 44, 30, COL_WHITE, TextFormatAlign.LEFT);
+			tfRightTitle.height = tfRightTitle.textHeight + 10;
 
 			fmt(tfRightSub, fHeadMed, 22, COL_WHITE, TextFormatAlign.LEFT, 0.62);
 			tfRightSub.visible = true; tfRightSub.text = T("LIVE PREVIEW · ") + up(T(videoSummary));
-			tfRightSub.x = px; tfRightSub.y = top + 50; tfRightSub.width = pw; tfRightSub.height = tfRightSub.textHeight + 10;
+			tfRightSub.x = px; tfRightSub.y = top + 50; tfRightSub.width = pw;
+			refit(tfRightSub, fHeadMed, 22, 15, COL_WHITE, TextFormatAlign.LEFT, 0.62);
+			tfRightSub.height = tfRightSub.textHeight + 10;
 
 			var frameX = px; var oy = top + 106; var frameW = pw; var oh = pw * 9.0 / 16.0;
 			var isDigital = safeStr(videoSummary).toLowerCase().indexOf("digital") >= 0;
@@ -2531,11 +2670,15 @@ class MenuPanel extends Sprite {
 			// CAMERA: SIDE VIEW UPTILT & FOV CONE
 			fmt(tfRightTitle, fHeadBold, 44, COL_WHITE, TextFormatAlign.LEFT);
 			tfRightTitle.visible = true; tfRightTitle.text = T("CAMERA");
-			tfRightTitle.x = px; tfRightTitle.y = top; tfRightTitle.width = pw; tfRightTitle.height = tfRightTitle.textHeight + 10;
+			tfRightTitle.x = px; tfRightTitle.y = top; tfRightTitle.width = pw;
+			refit(tfRightTitle, fHeadBold, 44, 30, COL_WHITE, TextFormatAlign.LEFT);
+			tfRightTitle.height = tfRightTitle.textHeight + 10;
 
 			fmt(tfRightSub, fHeadMed, 22, COL_WHITE, TextFormatAlign.LEFT, 0.62);
 			tfRightSub.visible = true; tfRightSub.text = T("SIDE VIEW: UPTILT AND FIELD OF VIEW");
-			tfRightSub.x = px; tfRightSub.y = top + 50; tfRightSub.width = pw; tfRightSub.height = tfRightSub.textHeight + 10;
+			tfRightSub.x = px; tfRightSub.y = top + 50; tfRightSub.width = pw;
+			refit(tfRightSub, fHeadMed, 22, 15, COL_WHITE, TextFormatAlign.LEFT, 0.62);
+			tfRightSub.height = tfRightSub.textHeight + 10;
 
 			var gx = px; var gy = top + 106; var gw = pw; var gh = 356.0;
 			g.beginFill(0x000000, 0.20);
@@ -2690,7 +2833,8 @@ class MenuPanel extends Sprite {
 
 			fmt(tfCamAngle, fHeadSemi, 38, COL_WHITE, TextFormatAlign.RIGHT);
 			tfCamAngle.visible = true; tfCamAngle.text = Math.round(uptilt) + (uptilt < 0 ? T("° TILT") : T("° UPTILT"));
-			tfCamAngle.x = gx + gw - 245; tfCamAngle.y = gy + gh - 96; tfCamAngle.width = 220; tfCamAngle.height = tfCamAngle.textHeight + 8;
+			tfCamAngle.x = gx + gw - 245; tfCamAngle.y = gy + gh - 96; tfCamAngle.width = 220;
+			refit(tfCamAngle, fHeadSemi, 38, 28, COL_WHITE, TextFormatAlign.RIGHT); tfCamAngle.height = tfCamAngle.textHeight + 8;
 
 			fmt(tfCamFov, fHeadMed, 30, COL_WHITE, TextFormatAlign.RIGHT, 0.65);
 			tfCamFov.visible = true; tfCamFov.text = "FOV " + Math.round(fov) + "° / " + (isWide ? "16:9" : "4:3");
@@ -2718,14 +2862,17 @@ class MenuPanel extends Sprite {
 			fmt(tfRadMeta[0], fHeadSemi, 20, COL_CYAN, TextFormatAlign.RIGHT, 0.95);
 			tfRadMeta[0].visible = true;
 			tfRadMeta[0].text = T("MODE ") + radStickMode + " · DZ " + radDzPct + "%";
-			tfRadMeta[0].x = px + pw - 190; tfRadMeta[0].y = top + 12; tfRadMeta[0].width = 190; tfRadMeta[0].height = tfRadMeta[0].textHeight + 8;
+			tfRadMeta[0].x = px + pw - 190; tfRadMeta[0].y = top + 12; tfRadMeta[0].width = 190;
+			refit(tfRadMeta[0], fHeadSemi, 20, 16, COL_CYAN, TextFormatAlign.RIGHT, 0.95); tfRadMeta[0].height = tfRadMeta[0].textHeight + 8;
 
 			fmt(tfRightSub, fHeadMed, 21, COL_WHITE, TextFormatAlign.LEFT, 0.68);
 			tfRightSub.visible = true;
 			tfRightSub.text = up(!radioConn
 				? T("PLUG IN A DJI RC3 OR USB CONTROLLER TO BEGIN CALIBRATION")
-				: (radNeedSetup && radCalStage == 0 ? "PRESS START CALIBRATION TO SET UP YOUR RADIO" : radCalHint));
-			tfRightSub.x = px; tfRightSub.y = top + 48; tfRightSub.width = pw; tfRightSub.height = tfRightSub.textHeight + 8;
+				: (radNeedSetup && radCalStage == 0 ? T("PRESS START CALIBRATION TO SET UP YOUR RADIO") : T(radCalHint)));
+			tfRightSub.x = px; tfRightSub.y = top + 48; tfRightSub.width = pw;
+			refit(tfRightSub, fHeadMed, 21, 15, COL_WHITE, TextFormatAlign.LEFT, 0.68);
+			tfRightSub.height = tfRightSub.textHeight + 8;
 
 			// Borderless full-bleed controller viewport below header (strictly clipped above center_alert)
 			var vx = px - 14; var vy = top + 88; var vw = pw + 28; var vh = radCalAlert ? 394.0 : 454.0;
@@ -2763,17 +2910,21 @@ class MenuPanel extends Sprite {
 			tfRightTitle.visible = true;
 			tfRightTitle.text = rtName + T(" RATES");
 			tfRightTitle.x = px; tfRightTitle.y = top; tfRightTitle.width = pw - 180;
+			refit(tfRightTitle, fHeadBold, 42, 28, COL_WHITE, TextFormatAlign.LEFT);
 			tfRightTitle.height = tfRightTitle.textHeight + 10;
 
 			fmt(tfRadMeta[0], fHeadSemi, 20, axCols[curAx], TextFormatAlign.RIGHT);
 			tfRadMeta[0].visible = true;
 			tfRadMeta[0].text = T("EDITING: ") + axNames[curAx];
-			tfRadMeta[0].x = px + pw - 180; tfRadMeta[0].y = top + 12; tfRadMeta[0].width = 180; tfRadMeta[0].height = tfRadMeta[0].textHeight + 6;
+			tfRadMeta[0].x = px + pw - 180; tfRadMeta[0].y = top + 12; tfRadMeta[0].width = 180;
+			refit(tfRadMeta[0], fHeadSemi, 20, 16, axCols[curAx], TextFormatAlign.RIGHT); tfRadMeta[0].height = tfRadMeta[0].textHeight + 6;
 
 			fmt(tfRightSub, fHeadMed, 21, COL_WHITE, TextFormatAlign.LEFT, 0.65);
 			tfRightSub.visible = true;
 			tfRightSub.text = radRatesValid ? T("LIVE BETAFLIGHT TUNING SYNCED") : T("PRESET PREVIEW (SPAWN QUAD TO EDIT LIVE)");
-			tfRightSub.x = px; tfRightSub.y = top + 48; tfRightSub.width = pw; tfRightSub.height = tfRightSub.textHeight + 8;
+			tfRightSub.x = px; tfRightSub.y = top + 48; tfRightSub.width = pw;
+			refit(tfRightSub, fHeadMed, 21, 15, COL_WHITE, TextFormatAlign.LEFT, 0.65);
+			tfRightSub.height = tfRightSub.textHeight + 8;
 
 			var gx = px; var gy = top + 86; var gw = pw; var gh = 330.0;
 			g.beginFill(0x000000, 0.24);
@@ -2824,7 +2975,8 @@ class MenuPanel extends Sprite {
 			fmt(tfCurveMax, fHeadSemi, 22, COL_WHITE, TextFormatAlign.LEFT);
 			tfCurveMax.visible = true;
 			tfCurveMax.text = axNames[curAx] + T(" MAX ") + Math.round(radMaxDps[curAx]) + T("°/S · LIVE ") + Math.round(curDps) + "°/S";
-			tfCurveMax.x = gx + 18; tfCurveMax.y = gy + 14; tfCurveMax.width = 400; tfCurveMax.height = tfCurveMax.textHeight + 8;
+			tfCurveMax.x = gx + 18; tfCurveMax.y = gy + 14; tfCurveMax.width = 400;
+			refit(tfCurveMax, fHeadSemi, 22, 18, COL_WHITE, TextFormatAlign.LEFT); tfCurveMax.height = tfCurveMax.textHeight + 8;
 
 			// 4-column summary cards below chart (Roll / Pitch / Yaw / Throttle)
 			var cardY = gy + gh + 16.0;
@@ -2841,13 +2993,14 @@ class MenuPanel extends Sprite {
 				fmt(tfRadMeta[i + 1], fHeadSemi, 18, i < 3 ? axCols[i] : COL_TEAL, TextFormatAlign.LEFT);
 				tfRadMeta[i + 1].visible = true;
 				tfRadMeta[i + 1].text = i < 3 ? (axNames[i] + " " + Math.round(radMaxDps[i]) + "°") : T("THROTTLE");
-				tfRadMeta[i + 1].x = kx + 12; tfRadMeta[i + 1].y = cardY + 10; tfRadMeta[i + 1].width = cardW - 24; tfRadMeta[i + 1].height = tfRadMeta[i + 1].textHeight + 6;
+				tfRadMeta[i + 1].x = kx + 12; tfRadMeta[i + 1].y = cardY + 10; tfRadMeta[i + 1].width = cardW - 24;
+				refit(tfRadMeta[i + 1], fHeadSemi, 18, 14, i < 3 ? axCols[i] : COL_TEAL, TextFormatAlign.LEFT); tfRadMeta[i + 1].height = tfRadMeta[i + 1].textHeight + 6;
 
 				fmt(tfRadRaw[i], fHeadMed, 17, COL_WHITE, TextFormatAlign.LEFT, 0.82);
 				tfRadRaw[i].visible = true;
 				tfRadRaw[i].text = i < 3
-					? ("RC " + Std.int(radRcRate[i]) + " · SR " + Std.int(radSrate[i]) + "\nEXPO " + Std.int(radExpo[i]) + "%")
-					: (T("MID ") + Std.int(radThrMid) + "%\nEXPO " + Std.int(radThrExpo) + "%");
+					? ("RC " + Std.int(radRcRate[i]) + " · SR " + Std.int(radSrate[i]) + "\n" + T("EXPO ") + Std.int(radExpo[i]) + "%")
+					: (T("MID ") + Std.int(radThrMid) + "%\n" + T("EXPO ") + Std.int(radThrExpo) + "%");
 				tfRadRaw[i].wordWrap = true;
 				tfRadRaw[i].multiline = true;
 				tfRadRaw[i].x = kx + 12; tfRadRaw[i].y = cardY + 38; tfRadRaw[i].width = cardW - 24; tfRadRaw[i].height = 46;
@@ -2858,6 +3011,7 @@ class MenuPanel extends Sprite {
 			tfRightTitle.visible = true;
 			tfRightTitle.text = up(radioConn ? T("   CONTROLLER BINDINGS") : T("   NO CONTROLLER DETECTED"));
 			tfRightTitle.x = px; tfRightTitle.y = top; tfRightTitle.width = pw;
+			refit(tfRightTitle, fHeadBold, 40, 28, COL_WHITE, TextFormatAlign.LEFT);
 			tfRightTitle.height = tfRightTitle.textHeight + 10;
 			var dotY2 = tfRightTitle.y + 4.0 + tfRightTitle.textHeight * 0.52;
 			g.beginFill(!radioConn ? COL_RED : (radNeedSetup ? COL_AMBER : COL_GREEN), 1.0);
@@ -2869,7 +3023,9 @@ class MenuPanel extends Sprite {
 			tfRightSub.text = radioConn
 				? (up(T(radioName)) + (radNeedSetup ? " · " + T("NOT CALIBRATED") : T(" LIVE")))
 				: T("NO CONTROLLER DETECTED · CLICK ANY CONTROL ON LEFT");
-			tfRightSub.x = px; tfRightSub.y = top + 48; tfRightSub.width = pw; tfRightSub.height = tfRightSub.textHeight + 8;
+			tfRightSub.x = px; tfRightSub.y = top + 48; tfRightSub.width = pw;
+			refit(tfRightSub, fHeadMed, 20, 15, COL_WHITE, TextFormatAlign.LEFT, 0.62);
+			tfRightSub.height = tfRightSub.textHeight + 8;
 
 			var ctrlW = 244.0;
 			var vx = px; var vy = top + 82.0; var vh = 212.0;
@@ -2892,7 +3048,8 @@ class MenuPanel extends Sprite {
 				var frac = Math.max(0.0, Math.min(1.0, (chVals[i] + 1.0) * 0.5));
 				fmt(tfRadioBarsLbl[i], fHeadMed, 18, COL_WHITE, TextFormatAlign.LEFT, 0.72);
 				tfRadioBarsLbl[i].visible = true; tfRadioBarsLbl[i].text = chNames[i];
-				tfRadioBarsLbl[i].x = chX; tfRadioBarsLbl[i].y = by; tfRadioBarsLbl[i].width = 140; tfRadioBarsLbl[i].height = tfRadioBarsLbl[i].textHeight + 6;
+				tfRadioBarsLbl[i].x = chX; tfRadioBarsLbl[i].y = by; tfRadioBarsLbl[i].width = 140;
+				refit(tfRadioBarsLbl[i], fHeadMed, 18, 14, COL_WHITE, TextFormatAlign.LEFT, 0.72); tfRadioBarsLbl[i].height = tfRadioBarsLbl[i].textHeight + 6;
 
 				fmt(tfRadioBarsVal[i], fHeadSemi, 19, COL_WHITE, TextFormatAlign.RIGHT);
 				tfRadioBarsVal[i].visible = true; tfRadioBarsVal[i].text = Std.string(Math.round(1000 + frac * 1000));
@@ -2950,10 +3107,11 @@ class MenuPanel extends Sprite {
 				g.lineStyle();
 				tfRadAux[i].visible = true;
 				var auxMode = i < radAuxTgl.length ? radAuxTgl[i] : 0;
-				var modeTag = auxMode == 2 ? "HOLD" : (auxMode == 1 ? "TGL" : "SW");
-				tfRadAux[i].text = auxRole[i] + "  ·  " + (waiting ? "WAIT..." : (bTag == "-" ? "NONE" : (bTag + " " + modeTag)));
+				var modeTag = T(auxMode == 2 ? "HOLD" : (auxMode == 1 ? "TGL" : "SW"));
+				tfRadAux[i].text = auxRole[i] + "  ·  " + (waiting ? T("WAIT...") : (bTag == "-" ? T("NONE") : (bTag + " " + modeTag)));
 				fitText(tfRadAux[i], fHeadSemi, 17, 13, active ? COL_TEAL : (waiting ? COL_AMBER : COL_WHITE), TextFormatAlign.LEFT, active || waiting ? 1.0 : 0.80);
 				tfRadAux[i].x = ax + 10; tfRadAux[i].width = aw - 20;
+				refit(tfRadAux[i], fHeadSemi, 17, 13, active ? COL_TEAL : (waiting ? COL_AMBER : COL_WHITE), TextFormatAlign.LEFT, active || waiting ? 1.0 : 0.80);
 				centerTf(tfRadAux[i], ay, ah);
 			}
 		} else if (ratesUiFocused) {
@@ -2962,12 +3120,15 @@ class MenuPanel extends Sprite {
 			tfRightTitle.visible = true;
 			tfRightTitle.text = T("PASTE BETAFLIGHT CLI RATES");
 			tfRightTitle.x = px; tfRightTitle.y = top; tfRightTitle.width = pw;
+			refit(tfRightTitle, fHeadBold, 40, 28, COL_WHITE, TextFormatAlign.LEFT);
 			tfRightTitle.height = tfRightTitle.textHeight + 10;
 
 			fmt(tfRightSub, fHeadMed, 19, COL_WHITE, TextFormatAlign.LEFT, 0.68);
 			tfRightSub.visible = true;
 			tfRightSub.text = T("COPY BETAFLIGHT 'SET ...' RATE LINES · PRESS CTRL+V OR PASTE · CLICK APPLY");
-			tfRightSub.x = px; tfRightSub.y = top + 46; tfRightSub.width = pw; tfRightSub.height = tfRightSub.textHeight + 8;
+			tfRightSub.x = px; tfRightSub.y = top + 46; tfRightSub.width = pw;
+			refit(tfRightSub, fHeadMed, 19, 15, COL_WHITE, TextFormatAlign.LEFT, 0.68);
+			tfRightSub.height = tfRightSub.textHeight + 8;
 
 			// Dark monospace editable pasteboard box
 			var bx = px; var by = top + 84.0; var bw = pw; var bh = 252.0;
@@ -3016,7 +3177,7 @@ class MenuPanel extends Sprite {
 
 			tfRatesStatus.visible = true;
 			var statusMsg = ratesUiFb != ""
-				? ((ratesUiFbKind == 1 ? "OK  ·  " : (ratesUiFbKind == 2 ? "!  ·  " : "")) + up(ratesUiFb))
+				? ((ratesUiFbKind == 1 ? "OK  ·  " : (ratesUiFbKind == 2 ? "!  ·  " : "")) + up(T(ratesUiFb)))
 				: T("READY  ·  PRESS CTRL+V OR CLICK PASTE TO LOAD FROM CLIPBOARD");
 			tfRatesStatus.text = statusMsg;
 			tfRatesStatus.x = bx + 16; tfRatesStatus.width = bw - 32;
@@ -3081,6 +3242,7 @@ class MenuPanel extends Sprite {
 				cd.tf.text = cd.lbl;
 				fmt(cd.tf, fHeadBold, 16, COL_WHITE, TextFormatAlign.CENTER, cd.act || cd.hov ? 1.0 : 0.72);
 				cd.tf.x = cd.x; cd.tf.width = cd.w;
+				refit(cd.tf, fHeadBold, 16, 12, COL_WHITE, TextFormatAlign.CENTER, cd.act || cd.hov ? 1.0 : 0.72);
 				centerTf(cd.tf, top, 38.0);
 			}
 
@@ -3093,7 +3255,9 @@ class MenuPanel extends Sprite {
 					: (hotkeysDirty
 						? T("UNSAVED CHANGES  ·  CLICK SAVE BELOW TO APPLY")
 						: T("CLICK ANY ROW TO REBIND  ·  RIGHT-CLICK SLOT FOR F-KEY DEFAULT")));
-			tfRightSub.x = px; tfRightSub.y = top + 46; tfRightSub.width = pw; tfRightSub.height = tfRightSub.textHeight + 8;
+			tfRightSub.x = px; tfRightSub.y = top + 46; tfRightSub.width = pw;
+			refit(tfRightSub, fHeadMed, 19, 15, hotkeysWaitIdx >= 0 ? COL_AMBER : (hotkeysSaved ? COL_TEAL : COL_WHITE), TextFormatAlign.LEFT, hotkeysWaitIdx >= 0 || hotkeysSaved ? 0.96 : 0.68);
+			tfRightSub.height = tfRightSub.textHeight + 8;
 
 			var hkNames = [
 				T("FLY / PARK DRONE"),
@@ -3125,12 +3289,14 @@ class MenuPanel extends Sprite {
 				tfRadRaw[k].visible = true;
 				tfRadRaw[k].text = hkNames[k];
 				fmt(tfRadRaw[k], fHeadSemi, 21, waitLocked ? 0xFF7B85 : (waiting ? COL_AMBER : COL_WHITE), TextFormatAlign.LEFT, 0.96);
-				tfRadRaw[k].x = px + 18; tfRadRaw[k].y = cy + 5; tfRadRaw[k].width = pw - 180; tfRadRaw[k].height = tfRadRaw[k].textHeight + 6;
+				tfRadRaw[k].x = px + 18; tfRadRaw[k].y = cy + 5; tfRadRaw[k].width = pw - 180;
+				refit(tfRadRaw[k], fHeadSemi, 21, 17, waitLocked ? 0xFF7B85 : (waiting ? COL_AMBER : COL_WHITE), TextFormatAlign.LEFT, 0.96); tfRadRaw[k].height = tfRadRaw[k].textHeight + 6;
 
 				tfSumLeft[k].visible = true;
 				tfSumLeft[k].text = waitLocked ? T("CANNOT BIND MENU / DIRECTIONAL KEYS (WASD, ARROWS, Q/E, TAB)") : hkDescs[k];
 				fmt(tfSumLeft[k], fHeadMed, 14, waitLocked ? 0xFF9EA6 : COL_WHITE, TextFormatAlign.LEFT, waitLocked ? 0.95 : 0.58);
-				tfSumLeft[k].x = px + 18; tfSumLeft[k].y = cy + 30; tfSumLeft[k].width = pw - 180; tfSumLeft[k].height = tfSumLeft[k].textHeight + 4;
+				tfSumLeft[k].x = px + 18; tfSumLeft[k].y = cy + 30; tfSumLeft[k].width = pw - 180;
+				refit(tfSumLeft[k], fHeadMed, 14, 12, waitLocked ? 0xFF9EA6 : COL_WHITE, TextFormatAlign.LEFT, waitLocked ? 0.95 : 0.58); tfSumLeft[k].height = tfSumLeft[k].textHeight + 4;
 
 				var keyTxt = waitLocked ? T("KEY RESERVED") : (waiting ? T("PRESS KEY...") : up(k < hotkeysKeys.length ? hotkeysKeys[k] : "?"));
 				tfRadMeta[k].visible = true;
@@ -3201,6 +3367,7 @@ class MenuPanel extends Sprite {
 			tfRightTitle.visible = true;
 			tfRightTitle.text = up(radioConn ? T("   RAW HID DIAGNOSTICS") : "   " + T("No radio"));
 			tfRightTitle.x = px; tfRightTitle.y = top; tfRightTitle.width = pw;
+			refit(tfRightTitle, fHeadBold, 42, 29, COL_WHITE, TextFormatAlign.LEFT);
 			tfRightTitle.height = tfRightTitle.textHeight + 10;
 			var dotY3 = tfRightTitle.y + 4.0 + tfRightTitle.textHeight * 0.52;
 			g.beginFill(radioConn ? COL_GREEN : COL_RED, 1.0);
@@ -3212,7 +3379,9 @@ class MenuPanel extends Sprite {
 			tfRightSub.text = radioConn
 				? (up(T(radioName)) + " · " + radRawCnt + T(" AXES · ") + radBtnCnt + T(" BTNS · DZ ") + radDzPct + "%")
 				: T("PLUG IN DJI RC3 OR EDGETX RADIO OVER USB");
-			tfRightSub.x = px; tfRightSub.y = top + 48; tfRightSub.width = pw; tfRightSub.height = tfRightSub.textHeight + 8;
+			tfRightSub.x = px; tfRightSub.y = top + 48; tfRightSub.width = pw;
+			refit(tfRightSub, fHeadMed, 21, 15, COL_WHITE, TextFormatAlign.LEFT, 0.65);
+			tfRightSub.height = tfRightSub.textHeight + 8;
 
 			var ay = top + 88.0;
 			var roleName = function(ax:Int):String {
@@ -3245,9 +3414,10 @@ class MenuPanel extends Sprite {
 					g.endFill();
 				}
 				tfRadRaw[i].visible = true;
-				tfRadRaw[i].text = axisName(i) + " · " + role;
+				tfRadRaw[i].text = axisName(i) + " · " + T(role);
 				fmt(tfRadRaw[i], fHeadSemi, 18, driftWarn ? COL_AMBER : COL_WHITE, TextFormatAlign.LEFT, activeAx ? 0.92 : 0.35);
-				tfRadRaw[i].x = px; tfRadRaw[i].y = ay; tfRadRaw[i].width = 142; tfRadRaw[i].height = tfRadRaw[i].textHeight + 6;
+				tfRadRaw[i].x = px; tfRadRaw[i].y = ay; tfRadRaw[i].width = 142;
+				refit(tfRadRaw[i], fHeadSemi, 18, 14, driftWarn ? COL_AMBER : COL_WHITE, TextFormatAlign.LEFT, activeAx ? 0.92 : 0.35); tfRadRaw[i].height = tfRadRaw[i].textHeight + 6;
 
 				fmt(tfRadMeta[i], fHeadSemi, 18, driftWarn ? COL_AMBER : COL_WHITE, TextFormatAlign.RIGHT, activeAx ? 0.95 : 0.35);
 				tfRadMeta[i].visible = true;
@@ -3258,9 +3428,11 @@ class MenuPanel extends Sprite {
 
 			fmt(tfRightNote, fHeadMed, 20, radStatusMsg != "" ? COL_TEAL : COL_WHITE, TextFormatAlign.LEFT, 0.78);
 			tfRightNote.visible = true;
-			var gTxt = radGimbalInfo[0] >= 0 ? (axisName(radGimbalInfo[0]) + (radGimbalInfo[2] == 1 ? " SLIDER" : " SCROLL")) : "UNBOUND";
-			tfRightNote.text = (radGimbalInfo[5] > 0 ? "" : "GIMBAL DIAL: " + gTxt) + (radStatusMsg != "" ? ("   ·   CLI: " + up(radStatusMsg)) : "");
-			tfRightNote.x = px; tfRightNote.y = ay + 16; tfRightNote.width = pw; tfRightNote.height = tfRightNote.textHeight + 8;
+			var gTxt = radGimbalInfo[0] >= 0 ? (axisName(radGimbalInfo[0]) + T(radGimbalInfo[2] == 1 ? " SLIDER" : " SCROLL")) : T("UNBOUND");
+			tfRightNote.text = (radGimbalInfo[5] > 0 ? "" : T("GIMBAL DIAL: ") + gTxt) + (radStatusMsg != "" ? ("   ·   CLI: " + up(T(radStatusMsg))) : "");
+			tfRightNote.x = px; tfRightNote.y = ay + 16; tfRightNote.width = pw;
+			refit(tfRightNote, fHeadMed, 20, 15, radStatusMsg != "" ? COL_TEAL : COL_WHITE, TextFormatAlign.LEFT, 0.78);
+			tfRightNote.height = tfRightNote.textHeight + 8;
 		}
 	}
 
@@ -3349,9 +3521,10 @@ class MenuPanel extends Sprite {
 		var cg = chrome.graphics;
 		var barH = 38.0;
 		// A new release is said here, on every tab
-		tfFootLeft.text = newVer != "" ? newVer + " IS OUT: SEE ABOUT" : "LEONIDAFPV // " + verStr;
+		tfFootLeft.text = newVer != "" ? newVer + T(" IS OUT: SEE ABOUT") : "LEONIDAFPV // " + verStr;
 		fmt(tfFootLeft, fHeadMed, 22, newVer != "" ? COL_CYAN : COL_WHITE, TextFormatAlign.LEFT, newVer != "" ? 1.0 : 0.75);
 		tfFootLeft.x = fx + 4; tfFootLeft.width = 400;
+		refit(tfFootLeft, fHeadMed, 22, 16, newVer != "" ? COL_CYAN : COL_WHITE, TextFormatAlign.LEFT, newVer != "" ? 1.0 : 0.75);
 		centerTf(tfFootLeft, fy, barH);
 
 		var closeLbl = aboutOpen ? T("BACK") : T("CLOSE");
