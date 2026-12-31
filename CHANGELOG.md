@@ -4,6 +4,9 @@ All notable changes to LeonidaFPV are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **Simplified Chinese (简体中文):** pick `Chinese (Simplified)` under `ABOUT → Language`. It translates the same parts as the other languages: the tab names, the About button, the subtitle and the support card. Chinese text is drawn with a small subset of Noto Sans SC, because the menu fonts have no Chinese characters.
+
 ## [1.3.1] - 2026-12-29
 
 ### Added

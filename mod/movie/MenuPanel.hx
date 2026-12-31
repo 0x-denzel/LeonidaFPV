@@ -32,6 +32,14 @@ class Saira500Font extends Font {}
 @:font("Saira-SemiBold.ttf", " -~°×·À-ÿ")
 class Saira600Font extends Font {}
 
+// Simplified Chinese: subsets of Noto Sans SC (OFL) holding ASCII plus only the CJK characters the
+// zh strings below use. Adding a zh string with a new character means re-subsetting these files.
+@:font("NotoSansSC-LFPV-Medium.ttf", " -~、。中于人他付体作你侠做像关其具出助发吗和品喜器多头工帮开我手持捐控摄支改文无更机模欢源猎用的盗目穿简组继续能行让费越车进遥项飞，？")
+class NotoSc500Font extends Font {}
+
+@:font("NotoSansSC-LFPV-Bold.ttf", " -~、。中于人他付体作你侠做像关其具出助发吗和品喜器多头工帮开我手持捐控摄支改文无更机模欢源猎用的盗目穿简组继续能行让费越车进遥项飞，？")
+class NotoSc700Font extends Font {}
+
 class MenuPanel extends Sprite {
 	static inline var COL_PINK = 0xFF3D8B;
 	static inline var COL_ORANGE = 0xFF8A3D;
@@ -47,24 +55,24 @@ class MenuPanel extends Sprite {
 	static var TABS = ["FLY", "DRONE", "OSD", "CAMERA", "RADIO"];
 	static var TAB_WIDTHS = [124.0, 154.0, 124.0, 174.0, 154.0];
 	static var RAD_SUBS = ["CALIBRATE", "RATES", "CONTROL", "ADVANCED"];
-	static var LANG_NAMES = ["English", "Español", "Português (BR)", "Français", "Deutsch", "Chinese (ZH)", "Japanese (JA)"];
+	static var LANG_NAMES = ["English", "Español", "Português (BR)", "Français", "Deutsch", "简体中文", "Japanese (JA)"];
 	static var LANG_TABS:Array<Array<String>> = [
 		["FLY", "DRONE", "OSD", "CAMERA", "RADIO"],
 		["VOLAR", "DRON", "OSD", "CÁMARA", "RADIO"],
 		["VOAR", "DRONE", "OSD", "CÂMERA", "RÁDIO"],
 		["VOLER", "DRONE", "OSD", "CAMÉRA", "RADIO"],
 		["FLUG", "DROHNE", "OSD", "KAMERA", "FUNK"],
-		["FLY", "DRONE", "OSD", "CAMERA", "RADIO"],
+		["飞行", "无人机", "OSD", "摄像头", "遥控器"],
 		["FLY", "DRONE", "OSD", "CAMERA", "RADIO"],
 	];
-	static var LANG_ABOUT = ["ABOUT", "ACERCA", "SOBRE", "À PROPOS", "INFO", "ABOUT", "ABOUT"];
+	static var LANG_ABOUT = ["ABOUT", "ACERCA", "SOBRE", "À PROPOS", "INFO", "关于", "ABOUT"];
 	static var LANG_SUB = [
 		"FPV DRONE MOD FOR GRAND THEFT AUTO VI",
 		"MOD DE DRON FPV PARA GRAND THEFT AUTO VI",
 		"MOD DE DRONE FPV PARA GRAND THEFT AUTO VI",
 		"MOD DRONE FPV POUR GRAND THEFT AUTO VI",
 		"FPV-DROHNEN-MOD FÜR GRAND THEFT AUTO VI",
-		"FPV DRONE MOD FOR GRAND THEFT AUTO VI",
+		"侠盗猎车手 VI FPV 穿越机模组",
 		"FPV DRONE MOD FOR GRAND THEFT AUTO VI",
 	];
 	static var LANG_TIP_TITLE = [
@@ -73,7 +81,7 @@ class MenuPanel extends Sprite {
 		"APOIAR O DESENVOLVIMENTO",
 		"SOUTENIR LE DÉVELOPPEMENT",
 		"ENTWICKLUNG UNTERSTÜTZEN",
-		"SUPPORT DEVELOPMENT",
+		"支持开发",
 		"SUPPORT DEVELOPMENT",
 	];
 	static var LANG_TIP_BODY = [
@@ -82,6 +90,7 @@ class MenuPanel extends Sprite {
 		"Curtindo o LeonidaFPV, DJI Tools e outros projetos open-source? Doacoes ajudam a cobrir custos de dev e ferramentas de IA para continuar criando.",
 		"Vous aimez LeonidaFPV, DJI Tools et mes projets open-source ? Vos dons couvrent les frais de dev et d'IA pour continuer a les ameliorer.",
 		"Dir gefallen LeonidaFPV, DJI Tools und weitere Open-Source-Projekte? Spenden decken Entwicklungs- und KI-Kosten fur neue Updates.",
+		"喜欢 LeonidaFPV、DJI Tools 和我的其他开源项目吗？你的捐助能帮我支付开发和 AI 工具的费用，让我继续改进、做出更多作品。",
 		"Enjoying LeonidaFPV, DJI Tools, and my other open-source projects? Donations help cover dev & AI tool costs so I can keep improving and building more.",
 		"Enjoying LeonidaFPV, DJI Tools, and my other open-source projects? Donations help cover dev & AI tool costs so I can keep improving and building more.",
 	];
@@ -94,6 +103,8 @@ class MenuPanel extends Sprite {
 	var fBody:String;     // Saira 500
 	var fOsd:String;      // Saira 600
 	var fMono:String;     // DejaVuSans-Bold fallback (analog / betaflight)
+	var fCjk500:String;   // Noto Sans SC 500 (zh text)
+	var fCjk700:String;   // Noto Sans SC 700 (zh text)
 
 	var veil:Shape;
 	var stageRoot:Sprite;
@@ -432,6 +443,10 @@ class MenuPanel extends Sprite {
 		fHeadBold = new SairaCond700Font().fontName;
 		fBody = new Saira500Font().fontName;
 		fOsd = new Saira600Font().fontName;
+		Font.registerFont(NotoSc500Font);
+		Font.registerFont(NotoSc700Font);
+		fCjk500 = new NotoSc500Font().fontName;
+		fCjk700 = new NotoSc700Font().fontName;
 		fMono = monoFont;
 
 		veil = new Shape();
@@ -639,11 +654,23 @@ class MenuPanel extends Sprite {
 		return tf;
 	}
 
+	// Saira has no CJK glyphs, so text holding any CJK character is drawn with Noto Sans SC instead.
+	static function hasCjk(t:String):Bool {
+		if (t == null) return false;
+		for (i in 0...t.length) {
+			var c = t.charCodeAt(i);
+			if (c >= 0x3000 && c <= 0x9FFF || c >= 0xFF00 && c <= 0xFFEF) return true;
+		}
+		return false;
+	}
+
 	function fmt(tf:TextField, fontName:String, size:Int, col:Int, align:TextFormatAlign, alpha = 1.0) {
 		var keep = tf.text;
 		tf.alpha = alpha;
+		var cjk = hasCjk(keep);
+		if (cjk) fontName = (fontName == fHeadBold || fontName == fOsd) ? fCjk700 : fCjk500;
 		var f = new TextFormat(fontName, size, col, false, null, null, null, null, align);
-		if (tf.multiline) f.leading = -Math.round(size * 0.42);
+		if (tf.multiline) f.leading = -Math.round(size * (cjk ? 0.25 : 0.42));
 		tf.defaultTextFormat = f;
 		tf.text = keep;
 	}
@@ -1962,8 +1989,8 @@ class MenuPanel extends Sprite {
 			tfRadMeta[0].visible = true; tfRadMeta[0].text = verStr + " · DERAFPV";
 			tfRadMeta[0].x = px + pw - 190; tfRadMeta[0].y = top + 12; tfRadMeta[0].width = 190; tfRadMeta[0].height = tfRadMeta[0].textHeight + 8;
 
-			fmt(tfRightSub, fHeadMed, 22, COL_WHITE, TextFormatAlign.LEFT, 0.65);
 			tfRightSub.visible = true; tfRightSub.text = LANG_SUB[langIdx];
+			fmt(tfRightSub, fHeadMed, 22, COL_WHITE, TextFormatAlign.LEFT, 0.65);
 			tfRightSub.x = px; tfRightSub.y = top + 50; tfRightSub.width = pw; tfRightSub.height = tfRightSub.textHeight + 10;
 
 			var cy = top + 96.0;

@@ -4292,7 +4292,7 @@ impl Menu {
         let (g_ax, g_inv, g_ana, g_step, g_live) = bridge.map_or((-1, false, false, 5.0, 25.0), |b| b.gimbal_info());
 
         if self.about_open {
-            const LANG_NAMES: [&str; 7] = ["English", "Espanol", "Portugues (BR)", "Francais", "Deutsch", "Chinese (ZH)", "Japanese (JA)"];
+            const LANG_NAMES: [&str; 7] = ["English", "Espanol", "Portugues (BR)", "Francais", "Deutsch", "Chinese (Simplified)", "Japanese (JA)"];
             return alloc::vec![
                 RowDef {
                     kind: RowKind::Value,

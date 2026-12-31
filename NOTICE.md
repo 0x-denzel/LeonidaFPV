@@ -38,6 +38,7 @@ https://github.com/0x-denzel/LeonidaFPV. The source for each release is the matc
 | Saira, Saira Condensed | SIL OFL 1.1 | `mod/movie/Saira-OFL.txt` | `Saira-OFL.txt` |
 | Chakra Petch | SIL OFL 1.1 | `mod/movie/ChakraPetch-OFL.txt` | `ChakraPetch-OFL.txt` |
 | Open Sans | SIL OFL 1.1 | `mod/movie/OpenSans-OFL.txt` | `OpenSans-OFL.txt` |
+| Noto Sans SC (subset to the characters the Simplified Chinese menu text uses, renamed "Noto Sans SC LFPV") | SIL OFL 1.1 | `mod/movie/NotoSansSC-OFL.txt` | `NotoSansSC-OFL.txt` |
 
 ## Additional terms: credit, names and logos
 

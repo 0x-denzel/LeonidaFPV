@@ -77,6 +77,7 @@ Copy-Item NOTICE.md "$root\licenses\NOTICE.txt"
 Copy-Item refs\libfpv\LICENSE "$root\licenses\libfpv-GPL-3.0.txt"
 Copy-Item zrox\LICENSE "$root\licenses\Z-ROX-LICENSE.txt"
 Copy-Item mod\movie\OpenSans-OFL.txt "$root\licenses\OpenSans-OFL.txt"
+Copy-Item mod\movie\NotoSansSC-OFL.txt "$root\licenses\NotoSansSC-OFL.txt"
 Copy-Item mod\movie\BFONT-README.md "$root\licenses\Betaflight-font.md"
 (Get-Content tools\README-release.txt -Raw).Replace('{VERSION}', $Version) | Set-Content "$root\README.txt" -Encoding utf8 -NoNewline
 
