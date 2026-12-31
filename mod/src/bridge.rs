@@ -315,6 +315,8 @@ pub struct RawRadio {
     pub deadzone: f32,
     pub radio_only: bool,
     pub airmode: bool,
+    /// 1 to 4: a gamepad flies with it, and the calibration starts with it.
+    pub stick_mode: u8,
     /// The gamepad flies, not a radio: these are its buttons.
     pub pad: bool,
     /// A radio is connected, but the gamepad has the drone armed and keeps it until it disarms.
@@ -1097,6 +1099,7 @@ impl Bridge {
                 deadzone: read_volatile(addr_of!(self.stick_deadzone)),
                 radio_only: (ro & 1) != 0,
                 airmode: (ro & 2) != 0,
+                stick_mode: ((ro >> 6) & 3) as u8 + 1,
                 pad: (ro & 4) != 0,
                 pad_holds: (ro & 8) != 0,
                 swap_hold: ((ro >> 4) & 3) as usize,
@@ -1334,6 +1337,10 @@ impl Bridge {
 
     pub fn check_for_update(&self) {
         self.send_host_cmd(37);
+    }
+
+    pub fn set_stick_mode(&self, mode: u8) {
+        self.send_host_cmd_args(41, mode as i32, 0, 0, 0, [0.0; 4]);
     }
 
     pub fn set_camera_grid(&self, lines: i32) {

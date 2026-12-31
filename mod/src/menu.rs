@@ -2218,6 +2218,9 @@ impl Menu {
             self.open = !self.open;
             if self.open {
                 self.sounds.play(game, UiSound::Open);
+                if let Some(b) = bridge {
+                    self.stick_mode = b.raw_radio().stick_mode;
+                }
                 if !self.auto_cal_prompted {
                     if let Some(b) = bridge {
                         let (rc_src, rc_needs_setup, _, _, _) = b.rc_live();
@@ -3560,7 +3563,7 @@ impl Menu {
             let mut cal_min = [-1.0f32; 4];
             let mut cal_center = [0.0f32; 4];
             let mut cal_max = [1.0f32; 4];
-            let mut mask = 0u32;
+            let mut mask = (self.stick_mode as u32) << 8; // saved along with it
             for k in 0..4 {
                 if inv[k] {
                     mask |= 1u32 << k;
@@ -3759,6 +3762,8 @@ impl Menu {
                 self.stick_mode = m;
                 if self.cal.stage == 11 {
                     self.cal.mode_preview = m;
+                } else {
+                    b.set_stick_mode(m);
                 }
             }
             RowTarget::OpenHotkeys => {}
@@ -3979,6 +3984,9 @@ impl Menu {
                         self.cal.status_hint = "Plug in a USB controller or RC3 first".into();
                         return;
                     }
+                    if rr.pad {
+                        return; // it would fly as a radio, with no button to arm
+                    }
                     b.send_host_cmd_args(10, 1, 0, 0, 0, [0.0; 4]);
                     self.cal.start_full(&rr, now, self.stick_mode);
                     self.sel[4] = 0;
@@ -4184,6 +4192,9 @@ impl Menu {
                     if rr.axis_count <= 0 {
                         self.cal.status_hint = "Plug in a USB controller or RC3 first".into();
                         return;
+                    }
+                    if rr.pad {
+                        return; // it would fly as a radio, with no button to arm
                     }
                     b.send_host_cmd_args(10, 1, 0, 0, 0, [0.0; 4]);
                     self.cal.start_full(&rr, now, self.stick_mode);
@@ -4680,8 +4691,10 @@ impl Menu {
                             RowDef {
                                 kind: RowKind::Action,
                                 label: "Start calibration",
-                                val: if rr.axis_count > 0 { "Guided" } else { "Connect Radio" }.into(),
-                                caption: if rr.axis_count > 0 {
+                                val: if rr.pad { "Not needed" } else if rr.axis_count > 0 { "Guided" } else { "Connect Radio" }.into(),
+                                caption: if rr.pad {
+                                    "A gamepad needs no calibration. Pick its layout with Stick mode below"
+                                } else if rr.axis_count > 0 {
                                     "Liftoff guided wizard: maps stick axes, endpoints, deadband, mode & dial"
                                 } else {
                                     "Plug in a DJI RC3 or USB controller first to start calibration"
@@ -4719,7 +4732,7 @@ impl Menu {
                                 kind: RowKind::Action,
                                 label: "Controller status",
                                 val: if rc_conn { "Connected" } else { "Disconnected" }.into(),
-                                caption: "Press Enter to start calibration or use [ / ] to switch sections",
+                                caption: if rr.pad { "Ready to fly" } else { "Press Enter to start calibration or use [ / ] to switch sections" },
                                 target: RowTarget::RadioStatusInfo,
                             },
                         ],
@@ -4871,7 +4884,7 @@ impl Menu {
                                 kind: if is_bound { RowKind::Value } else { RowKind::Action },
                                 label,
                                 val,
-                                caption: desc,
+                                caption: if i == 0 && !is_bound && !waiting && !rr.pad { "No switch needed: throttle down + yaw right for 1 s arms, yaw left disarms" } else { desc },
                                 target: RowTarget::AuxBind(i),
                             });
                         }
@@ -4970,7 +4983,7 @@ impl Menu {
                         v
                     }
                     _ => alloc::vec![
-                        RowDef { kind: RowKind::Value, label: "Stick mode", val: format!("Mode {}", self.stick_mode), caption: "Mode 2 (standard), 1, 3 or 4 layout used by Calibrate", target: RowTarget::StickModeSelect },
+                        RowDef { kind: RowKind::Value, label: "Stick mode", val: format!("Mode {}", self.stick_mode), caption: if rr.pad { "Which stick does what on your gamepad. It changes at once and is saved" } else { "Mode 2 (standard), 1, 3 or 4 layout used by Calibrate" }, target: RowTarget::StickModeSelect },
                         RowDef { kind: RowKind::Value, label: "Stick deadzone", val: format!("{}%", (rr.deadzone * 100.0 + 0.5) as i32), caption: "Deadband applied around center on Roll, Pitch and Yaw (0..15%)", target: RowTarget::DeadzoneStep },
                         RowDef { kind: RowKind::Toggle, label: "Radio-only flying", val: if rr.radio_only { "1" } else { "0" }.into(), caption: "Off: a gamepad can fly, but only while no radio is connected", target: RowTarget::HostCmd(14) },
                         RowDef { kind: RowKind::Toggle, label: "Air mode", val: if rr.airmode { "1" } else { "0" }.into(), caption: "Keeps flips and dives steady with the throttle at zero (Betaflight AIRMODE)", target: RowTarget::HostCmd(22) },

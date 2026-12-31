@@ -283,7 +283,7 @@ pub fn dji_text_with_hotkeys(inp: DjiOsdInput<'_>, hotkeys: [&str; 5]) -> (Strin
     );
 
     let arm_reason = if (flags & FLAG_ARMED == 0) && !t.arming_disable.is_empty() {
-        format_arming_reason(&t.arming_disable, hotkeys)
+        format_arming_reason(&t.arming_disable, hotkeys, !inp.arm_bound && !inp.gamepad)
     } else {
         None
     };
@@ -347,7 +347,8 @@ pub fn dji_text_with_hotkeys(inp: DjiOsdInput<'_>, hotkeys: [&str; 5]) -> (Strin
 
 /// Turns raw Betaflight arming-disable flags (e.g. "THROTTLE CMS ARM_SWITCH") into a single
 /// plain-English DJI-style pilot prompt. Ignores internal "CMS" noise when no real blocker exists.
-pub(crate) fn format_arming_reason(raw: &str, hotkeys: [&str; 5]) -> Option<String> {
+/// `sticks`: a radio with nothing bound to Arm, which arms with its sticks.
+pub(crate) fn format_arming_reason(raw: &str, hotkeys: [&str; 5], sticks: bool) -> Option<String> {
     let mut has_rxloss = false;
     let mut has_throttle = false;
     let mut has_angle = false;
@@ -376,10 +377,14 @@ pub(crate) fn format_arming_reason(raw: &str, hotkeys: [&str; 5]) -> Option<Stri
 
     if has_rxloss {
         Some(String::from("No RC signal. Check controller connection"))
+    } else if has_throttle && sticks {
+        Some(sticks_low(hotkeys[4]))
     } else if has_throttle {
         Some(format!("Lower throttle & press Arm to take off\n({} > RADIO > CONTROL)", hotkeys[4]))
     } else if has_angle || has_crash {
         Some(format!("Upside down - Press {} to flip upright, or hold {} for fresh drone", hotkeys[1], hotkeys[0]))
+    } else if has_arm_switch && sticks {
+        Some(String::from("Let go of the sticks, then arm again"))
     } else if has_arm_switch {
         Some(String::from("Toggle arm switch off, then arm again"))
     } else if has_prearm {
@@ -393,13 +398,19 @@ pub(crate) fn format_arming_reason(raw: &str, hotkeys: [&str; 5]) -> Option<Stri
     }
 }
 
-/// How to arm with what is flying. A gamepad arms with its lower face button and needs no binding.
+/// The throttle is up on a radio that arms with its sticks.
+pub fn sticks_low(menu_key: &str) -> String {
+    format!("Throttle down + yaw right to arm, or bind Arm in {menu_key} > RADIO")
+}
+
+/// How to arm with what is flying. A gamepad arms with its lower face button and needs no binding,
+/// a radio without an Arm switch with its sticks.
 pub fn arm_hint(arm_bound: bool, gamepad: bool, menu_key: &str) -> String {
     if gamepad {
-        String::from("Ready: Press Cross (A) to arm, then push the left stick up")
+        String::from("Ready: Press Cross (A) to arm, then push the throttle stick up")
     } else if arm_bound {
         format!("Ready: Press Arm button to take off ({menu_key} > RADIO > CONTROL)")
     } else {
-        format!("Bind Arm switch in {menu_key} > RADIO > CONTROL to take off")
+        format!("Ready: Throttle down + yaw right 1 s, or bind Arm in {menu_key} > RADIO")
     }
 }

@@ -289,7 +289,7 @@ pub fn a1_text_with_hotkeys(inp: A1OsdInput<'_>, hotkeys: [&str; 5]) -> (String,
 
     let armed = (flags & FLAG_ARMED) != 0;
     let arm_reason = if !armed && !t.arming_disable.is_empty() {
-        format_arming_reason(&t.arming_disable, hotkeys)
+        format_arming_reason(&t.arming_disable, hotkeys, !inp.arm_bound && !inp.gamepad)
     } else {
         None
     };

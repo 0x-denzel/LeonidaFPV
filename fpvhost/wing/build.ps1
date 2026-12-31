@@ -38,7 +38,7 @@ foreach ($model in 'chupito','mojito') {
 Copy-Item -Path "$dir\fcbuild\INAV-*.txt","$dir\dynbuild\licenses\*.txt" -Destination $notices -Force
 Copy-Item -LiteralPath "$fpv\libfpv.dll" -Destination $bin -Force
 $flags = @('-O2','-Wall','-Wextra','-Wno-format-truncation',"-I$lib\include","-I$hostDir","-L$fpv",
-           '-lfpv','-lwinmm','-lshell32','-lole32','-lws2_32','-lgdi32','-static-libgcc')
+           '-lfpv','-lwinmm','-lshell32','-lole32','-lws2_32','-lgdi32','-luser32','-lwinhttp','-static-libgcc')
 gcc -shared -o "$bin\fpvhost.dll" "$hostDir\fpvhost.c" @flags
 if ($LASTEXITCODE) { throw 'Could not build host' }
 

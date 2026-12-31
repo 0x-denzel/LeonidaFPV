@@ -534,3 +534,16 @@ fn a_radio_that_waits_for_the_gamepad_says_how_to_take_over() {
     t.flags |= FLAG_CRASHED;
     assert!(!alerts(&t, true).contains(dji::PAD_HOLDS), "a crash matters more");
 }
+
+#[test]
+fn a_radio_without_an_arm_switch_says_how_to_arm() {
+    let keys = ["F2", "F3", "F1", "R", "F12"];
+    for hint in [dji::arm_hint(false, false, "F12"), dji::sticks_low("F12")] {
+        assert!(hint.contains("yaw right") && hint.contains("bind Arm in F12"));
+        assert!(hint.len() <= 66, "as long as the other hints: {hint}");
+    }
+    assert!(dji::arm_hint(true, false, "F12").contains("Arm button"));
+    assert!(dji::arm_hint(false, true, "F12").contains("Cross"));
+    assert!(dji::format_arming_reason("THROTTLE", keys, true).unwrap().contains("yaw right"));
+    assert!(dji::format_arming_reason("THROTTLE", keys, false).unwrap().contains("press Arm"));
+}

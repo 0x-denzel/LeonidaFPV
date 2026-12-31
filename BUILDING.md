@@ -12,7 +12,7 @@ Rust (MSVC target, rust-lld), MinGW-w64 gcc and g++ with D3D12 headers, CMake, N
 
 ## 1. libfpv 1.10.0 (patched)
 
-LeonidaFPV uses [libfpv v1.10.0](https://github.com/hammerill/libfpv/releases/tag/v1.10.0) with the patches in `patches/`. Patches 0001 to 0023 come from LarpFPV; 0024 to 0036 are LeonidaFPV's own. 0028 (LED strip) is ported from [bwcon's libfpv fork](https://github.com/bwcon/libfpv).
+LeonidaFPV uses [libfpv v1.10.0](https://github.com/hammerill/libfpv/releases/tag/v1.10.0) with the patches in `patches/`. Patches 0001 to 0023 come from LarpFPV; 0024 to 0037 are LeonidaFPV's own. 0028 (LED strip) is ported from [bwcon's libfpv fork](https://github.com/bwcon/libfpv).
 
 ```powershell
 git clone --depth 1 --branch v1.10.0 --recurse-submodules --shallow-submodules https://github.com/hammerill/libfpv.git refs/libfpv

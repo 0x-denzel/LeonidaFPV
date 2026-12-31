@@ -32,7 +32,7 @@
 #define BRIDGE_MAGIC 0x56504C46u /* "FLPV" */
 #define BRIDGE_VERSION 28u
 /* The release this is (tools/package.ps1 checks it against the Cargo.toml versions). */
-#define FPVHOST_VERSION "1.3.1"
+#define FPVHOST_VERSION "1.4.0"
 /* F4 opens libfpv's own settings window (ui.c) in place of the mod's menu. */
 #define LIBFPV_MENU 1
 #define MAX_SIGNAL_LINES 320  /* FPV_VIDEO_MAX_LINES */
@@ -1291,6 +1291,7 @@ static int g_battery_drain; /* larpfpv.ini battery_drain = 1: the pack empties, 
  * pad_block.rs in the mod.) */
 static int g_radio_only = 1;
 static int g_airmode = 1;
+static int g_stick_mode = 2; /* 1 to 4: how a gamepad flies, and what the calibration starts with */
 static volatile LONG g_menu_wheel_delta;
 static int16_t g_menu_wheel_seq;
 static const char *const DEFAULT_PRESET = "Freestyler (5\" 6S)";
@@ -1301,7 +1302,7 @@ static int g_pad_holds; /* a radio is connected, but the gamepad has the drone a
 static void sync_radio_flags_bridge(void) {
     LONG w = InterlockedExchange(&g_menu_wheel_delta, 0);
     if (w != 0) g_menu_wheel_seq = (int16_t)(g_menu_wheel_seq + (int16_t)(w / WHEEL_DELTA));
-    g_bridge.radio_only = (uint32_t)((g_radio_only != 0) | ((g_airmode != 0) << 1) | (g_pad_flies << 2) | (g_pad_holds << 3) | (g_swap_hold << 4) | (((uint32_t)(uint16_t)g_menu_wheel_seq) << 16));
+    g_bridge.radio_only = (uint32_t)((g_radio_only != 0) | ((g_airmode != 0) << 1) | (g_pad_flies << 2) | (g_pad_holds << 3) | (g_swap_hold << 4) | ((g_stick_mode - 1) << 6) | (((uint32_t)(uint16_t)g_menu_wheel_seq) << 16));
 }
 
 static int opt_count(int i) {
@@ -1825,6 +1826,8 @@ static void save_settings(void) {
     WritePrivateProfileStringW(L"settings", L"battery_drain", g_battery_drain ? L"1" : L"0", g_ini);
     WritePrivateProfileStringW(L"settings", L"radio_only_flying", g_radio_only ? L"1" : L"0", g_ini);
     WritePrivateProfileStringW(L"settings", L"airmode", g_airmode ? L"1" : L"0", g_ini);
+    wchar_t stick_mode[2] = {(wchar_t)(L'0' + g_stick_mode), 0};
+    WritePrivateProfileStringW(L"settings", L"stick_mode", stick_mode, g_ini);
     WritePrivateProfileStringW(L"settings", L"moving_surfaces", g_moving_surfaces ? L"1" : L"0", g_ini);
     wchar_t model[16];
     _snwprintf(model, 16, L"%u", g_bridge.drone_model);
@@ -1897,6 +1900,9 @@ static void load_settings(void) {
     g_battery_drain = GetPrivateProfileIntW(L"settings", L"battery_drain", 0, g_ini) != 0;
     g_radio_only = GetPrivateProfileIntW(L"settings", L"radio_only_flying", 1, g_ini) != 0;
     g_airmode = GetPrivateProfileIntW(L"settings", L"airmode", 1, g_ini) != 0;
+    g_stick_mode = (int)GetPrivateProfileIntW(L"settings", L"stick_mode", 2, g_ini);
+    if (g_stick_mode < 1 || g_stick_mode > 4) g_stick_mode = 2;
+    fpv_input_set_pad_stick_mode(g_stick_mode);
     sync_radio_flags_bridge();
     g_moving_surfaces = GetPrivateProfileIntW(L"settings", L"moving_surfaces", 1, g_ini) != 0;
     int margin = (int)GetPrivateProfileIntW(L"settings", L"surface_margin_mm", 20, g_ini);
@@ -2462,6 +2468,15 @@ static void apply_airmode(void) {
     logf_("airmode: %s", g_airmode ? "ON" : "OFF");
 }
 
+static void set_stick_mode(int mode) {
+    if (mode < 1 || mode > 4 || mode == g_stick_mode) return;
+    g_stick_mode = mode;
+    fpv_input_set_pad_stick_mode(mode);
+    sync_radio_flags_bridge();
+    save_settings();
+    logf_("stick mode %d", mode);
+}
+
 /* Sample live radio/gamepad axes and buttons for the menu gimbals (works on foot too). */
 static void poll_menu_sticks(const fpv_frame *f) {
     static double next_hw_us, next_scan_us;
@@ -2569,6 +2584,11 @@ static void poll_menu_sticks(const fpv_frame *f) {
         ax[1] = f->channels[1];
         ax[2] = f->channels[2];
         ax[3] = f->channels[3];
+    } else if (g_pad_flies && g_bridge.raw_axis_count >= 4) { /* its sticks in the chosen mode; up is negative */
+        for (int k = 0; k < 4; k++) {
+            int from = g_bridge.stick_axes[k];
+            if (from >= 0 && from < 4) ax[k] = from & 1 ? -g_bridge.raw_axes[from] : g_bridge.raw_axes[from];
+        }
     }
     for (int k = 0; k < 4; k++) {
         if (ax[k] < -1.0f) ax[k] = -1.0f;
@@ -3386,6 +3406,7 @@ static void handle_host_cmd(void) {
         cal.gimbal_center = g_bridge.host_cmd_f[1];
         cal.gimbal_min = g_bridge.host_cmd_f[2];
         cal.gimbal_max = g_bridge.host_cmd_f[3];
+        set_stick_mode((int)((mask >> 8) & 7u)); /* 0: the dial alone */
         fpv_result rr = fpv_input_apply_calibration(&cal);
         fpv_input_set_wizard_active(0);
         g_bridge.wizard_active = 0;
@@ -3539,6 +3560,8 @@ static void handle_host_cmd(void) {
         fpv_result dial = fpv_input_apply_calibration(&cal);
         poll_menu_sticks(NULL);
         logf_("gimbal dial binding: axis %d: %s", cal.gimbal_axis, dial == FPV_OK ? "ok" : fpv_last_error());
+    } else if (cmd == 41) {
+        set_stick_mode(g_bridge.host_cmd_a);
     } else if (cmd == 40) { /* water damage */
         g_bridge.water_damage = g_bridge.host_cmd_a != 0;
         WritePrivateProfileStringW(L"settings", L"water_damage", g_bridge.water_damage ? L"1" : L"0", g_ini);

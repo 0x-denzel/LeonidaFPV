@@ -1753,7 +1753,11 @@ fn show_overlay(game: &Game<'_>, focused: bool, paused: bool, altitude: Option<f
             } else if rr.pad_holds && replay.is_none() {
                 frame.osd_warn = Some(alloc::string::String::from(dji::PAD_HOLDS));
             } else if !armed_now && telem.arming_disable.split_whitespace().any(|t| t == "THROTTLE") {
-                frame.osd_warn = Some(alloc::format!("Lower throttle & press Arm to take off ({} > RADIO > CONTROL)", hk_names[4]));
+                frame.osd_warn = Some(if !arm_bound && rc_src != 2 {
+                    dji::sticks_low(&hk_names[4])
+                } else {
+                    alloc::format!("Lower throttle & press Arm to take off ({} > RADIO > CONTROL)", hk_names[4])
+                });
             } else if !armed_now && rc_connected && !rc_needs_setup && telem.arming_disable.split_whitespace().all(|t| matches!(t, "CMS" | "OSD_MENU" | "CLI" | "MSP")) {
                 frame.osd_warn = Some(dji::arm_hint(arm_bound, rc_src == 2, &hk_names[4]));
             }

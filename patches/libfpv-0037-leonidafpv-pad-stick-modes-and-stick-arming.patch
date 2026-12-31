@@ -1,0 +1,370 @@
+diff --git a/include/libfpv.h b/include/libfpv.h
+index 4d0d27b..39fe502 100644
+--- a/include/libfpv.h
++++ b/include/libfpv.h
+@@ -1667,6 +1667,10 @@ FPV_API void fpv_input_clear_channels(void);
+  * at once, or, while the gamepad has the drone armed, once the pilot arms on it. */
+ FPV_API void fpv_input_set_radio_only(int on);
+ 
++/* LeonidaFPV: a gamepad's stick mode, 1 to 4 (default 2). Radios have theirs in
++ * their calibration. */
++FPV_API void fpv_input_set_pad_stick_mode(int mode);
++
+ /* Keys, as forwarded by the host. Letters/digits use their ASCII uppercase
+  * code ('A', '0'); the rest use these values. Letters and digits name a
+  * physical key position on a US QWERTY keyboard, not the label on the key:
+diff --git a/src/client/api.cpp b/src/client/api.cpp
+index a0b1da6..d164ad5 100644
+--- a/src/client/api.cpp
++++ b/src/client/api.cpp
+@@ -1746,6 +1746,8 @@ FPV_API int fpv_input_get_pad_holds(void) { return lib().input.padHolds() ? 1 :
+ 
+ FPV_API void fpv_input_set_pad_muted(int all, uint32_t reserved) { lib().input.setPadMuted(all, reserved); }
+ 
++FPV_API void fpv_input_set_pad_stick_mode(int mode) { lib().input.setPadStickMode(mode); }
++
+ FPV_API void fpv_input_set_radio_only(int on) {
+     lib().input.setRadioOnly(on != 0);
+     lib().input.setPadFillsIn(on == 0);
+diff --git a/src/client/input/input.cpp b/src/client/input/input.cpp
+index 0205425..84840da 100644
+--- a/src/client/input/input.cpp
++++ b/src/client/input/input.cpp
+@@ -117,6 +117,8 @@ void InputManager::key(int key, bool down) {
+ 
+ // --- persistence ---------------------------------------------------------
+ 
++static bool knownGamepad(const std::string &guid);
++
+ void InputManager::loadMappings() {
+     m_mappings.clear();
+     if (m_dataDir.empty()) return;
+@@ -158,6 +160,17 @@ void InputManager::loadMappings() {
+     } catch (const std::exception &e) {
+         FPV_LOGW("radio_mappings.json ignored: %s", e.what());
+     }
++    // LeonidaFPV: a gamepad that went through the radio calibration flew as a radio: no button armed
++    // it, and its centred throttle stick was half throttle. Without an Arm it never flew, so nothing
++    // is lost by making it a gamepad again.
++    auto stuck = std::remove_if(m_mappings.begin(), m_mappings.end(), [](const DeviceMapping &m) {
++        return m.complete && knownGamepad(m.guid) && m.channels[kAux1].axis < 0 && m.channels[kAux1].button < 0;
++    });
++    if (stuck != m_mappings.end()) {
++        m_mappings.erase(stuck, m_mappings.end());
++        FPV_LOGI("input: a gamepad calibrated as a radio is a gamepad again");
++        saveMappings();
++    }
+ }
+ 
+ void InputManager::saveMappings() {
+@@ -385,6 +398,10 @@ bool InputManager::mapRadio(const RawDevice &d, const DeviceMapping &m, float dt
+         m_holdTime.fill(0.0f);
+     }
+     for (int c = 0; c < kChannelCount; c++) {
++        if (c == kAux1 && m.channels[c].axis < 0 && m.channels[c].button < 0) {
++            out[c] = stickArm(dt, out[kThrottle], out[kYaw]) ? 1.0f : -1.0f;
++            continue;
++        }
+         const ChannelBinding &b = m.channels[c];
+         float v = (c == kThrottle || c >= kAux1) ? -1.0f : 0.0f;
+         if (b.axis >= 0 && b.axis < (int)d.axes.size()) {
+@@ -430,6 +447,42 @@ bool InputManager::mapRadio(const RawDevice &d, const DeviceMapping &m, float dt
+     return true;
+ }
+ 
++// LeonidaFPV: a radio with nothing bound to Arm arms with its sticks, like many real quads:
++// throttle down and yaw right, held. Yaw left disarms, on the ground only: in the air a cut
++// throttle with full left yaw is a manoeuvre.
++bool InputManager::stickArm(float dt, float throttle, float yaw) {
++    bool &on = m_toggleOn[kAux1], &fired = m_holdFired[kAux1];
++    float &held = m_holdTime[kAux1];
++    const bool low = throttle < -0.9f;
++    const bool right = low && yaw > 0.9f, left = low && yaw < -0.9f && !m_hover.airborne;
++    if (!right && !left) {
++        held = 0.0f;
++        fired = false;
++    } else if (!fired && (held += dt) >= kHoldTime) {
++        on = right;
++        fired = true;
++    }
++    // Betaflight refused, or disarmed by itself: there is no switch to flip back, so let go.
++    m_stickArmWait = on && !m_hover.armed ? m_stickArmWait + dt : 0.0f;
++    if (m_stickArmWait >= 1.0f) {
++        on = false;
++        m_stickArmWait = 0.0f;
++    }
++    return on;
++}
++
++// LeonidaFPV: a PlayStation or Xbox gamepad by its USB vendor.
++static bool knownGamepad(const std::string &guid) {
++    return guid.size() == 32 && (guid.compare(8, 4, "4c05") == 0 || guid.compare(8, 4, "5e04") == 0);
++}
++
++// LeonidaFPV: a gamepad's axes for roll, pitch, throttle and yaw in stick mode 1 to 4
++// (0 left X, 1 left Y, 2 right X, 3 right Y).
++static const int *padSticks(int mode) {
++    static const int kSticks[4][4] = {{2, 1, 3, 0}, {2, 3, 1, 0}, {0, 3, 1, 2}, {0, 1, 3, 2}};
++    return kSticks[std::clamp(mode, 1, 4) - 1];
++}
++
+ // LeonidaFPV: the gamepad's own bindings, once the pilot changed any.
+ const DeviceMapping *InputManager::padBindings() const {
+     for (auto &m : m_mappings)
+@@ -447,16 +500,17 @@ ChannelBinding InputManager::padBinding(int aux) const {
+     return b;
+ }
+ 
+-// Gamepad (degraded): mode 2 sticks, throttle from the left stick where the
+-// centre is idle, and the switches on its buttons (padBinding). ANGLE is on
++// Gamepad (degraded): sticks in the pilot's stick mode (setPadStickMode), the
++// throttle stick's centre is idle, and the switches on its buttons (padBinding). ANGLE is on
+ // until its button is pressed. B / Circle is left to the game (flip upright).
+ void InputManager::mapGamepad(const RawDevice &d, float dt, float out[kChannelCount]) {
+     const float db = 0.08f;
+-    float thr = std::max(0.0f, deadband(-d.pad[1], db));
++    const int *stick = padSticks(m_padStickMode);
++    float thr = std::max(0.0f, deadband(-d.pad[stick[kThrottle]], db));
+     out[kThrottle] = thr * 2.0f - 1.0f;
+-    out[kYaw] = deadband(d.pad[0], db);
+-    out[kRoll] = deadband(d.pad[2], db);
+-    out[kPitch] = deadband(-d.pad[3], db);
++    out[kYaw] = deadband(d.pad[stick[kYaw]], db);
++    out[kRoll] = deadband(d.pad[stick[kRoll]], db);
++    out[kPitch] = deadband(-d.pad[stick[kPitch]], db);
+     for (int i = 0; i < 6; i++) {
+ #if defined(LIBFPV_KAMIKAZE)
+         if (i == 1) {  // WEST is the bomb's here
+@@ -626,6 +680,14 @@ static const DeviceMapping *sameNameMapping(const std::vector<DeviceMapping> &ma
+     return nullptr;
+ }
+ 
++// LeonidaFPV: a radio that arms with its sticks has no switch to say what the pilot wants after the
++// host flew: it goes on as the host left the drone. Every other binding keeps its own state.
++bool InputManager::stickArmAfterHost() const {
++    for (const DeviceMapping &m : m_mappings)
++        if (m.guid == m_toggleGuid && m.channels[kAux1].axis < 0 && m.channels[kAux1].button < 0) return m_host[kAux1] > 0.0f;
++    return m_toggleOn[kAux1];
++}
++
+ // LeonidaFPV: the host flies (the drone is parked, or it comes home by itself). The pilot still
+ // holds a controller, and a menu has to name, show and bind that one: the same choice as in
+ // update(), without letting it fly.
+@@ -727,6 +789,7 @@ void InputManager::update(double wallTime, float dt, float out[kChannelCount], b
+         std::copy(m_host, m_host + kChannelCount, ch);
+         st.source = InputSource::Host;
+         st.deviceName = "host";
++        m_toggleOn[kAux1] = stickArmAfterHost();
+         pilotWhileHosted(st);
+     } else {
+         // A mapped radio, then any unmapped radio (needs setup), then a gamepad.
+@@ -885,7 +948,7 @@ void InputManager::update(double wallTime, float dt, float out[kChannelCount], b
+                 m_padGuid = pad->guid;
+                 mapGamepad(*pad, dt, ch);
+                 wingButtons = pad->padButtons;
+-                climb = deadband(-pad->pad[1], 0.08f);  // mapGamepad drops the lower half
++                climb = deadband(-pad->pad[padSticks(m_padStickMode)[kThrottle]], 0.08f);  // mapGamepad drops the lower half
+                 st.source = InputSource::Gamepad;
+                 st.deviceName = pad->name;
+             } else if (padsOut && m_radioOnly) {
+@@ -1118,7 +1181,7 @@ bool InputManager::rawRadioSnapshot(RawRadioSnapshot &out) {
+         for (int i = 0; i < 6; i++) out.rawAxes[i] = d.padSeen[i];
+         out.rawButtons = d.padButtonsSeen;
+         out.complete = true;
+-        out.stickAxes[0] = 2, out.stickAxes[1] = 3, out.stickAxes[2] = 1, out.stickAxes[3] = 0;
++        std::copy_n(padSticks(m_padStickMode), 4, out.stickAxes);
+         for (int a = 0; a < 6; a++) {
+             const ChannelBinding b = padBinding(a);
+             out.auxKind[a] = b.button >= 0 ? 2 : b.axis >= 0 ? 1 : 0;
+diff --git a/src/client/input/input.h b/src/client/input/input.h
+index b73d484..c6d306a 100644
+--- a/src/client/input/input.h
++++ b/src/client/input/input.h
+@@ -356,6 +356,8 @@ public:
+     // drone armed, when the pilot arms on the radio or the drone disarms.
+     void setPadFillsIn(bool on) { m_padFillsIn = on; }
+     bool padHolds() const { return m_padHolds; }
++    // LeonidaFPV: which stick does what on a gamepad, 1 to 4 (2: throttle and yaw on the left).
++    void setPadStickMode(int mode) { m_padStickMode = mode; }
+     // LeonidaFPV: keeps gamepads from the drone. `all`: sticks at rest and no
+     // buttons (a menu has the pad); a button held then counts once released. 2: disarmed
+     // too (no drone flies, and the pad is the character's).
+@@ -418,6 +420,7 @@ private:
+     std::atomic<bool> m_radioOnly{false};  // LarpFPV, see setRadioOnly
+     std::atomic<bool> m_padHolds{false};  // LeonidaFPV, see fpv_input_get_pad_holds
+     std::atomic<bool> m_padFillsIn{false};  // LeonidaFPV, see setPadFillsIn
++    std::atomic<int> m_padStickMode{2};  // LeonidaFPV, see setPadStickMode
+     std::atomic<int> m_padMuted{0};    // LeonidaFPV, see setPadMuted
+     std::atomic<uint32_t> m_padReserved{0};
+     uint32_t m_padBlocked = 0;       // buttons held since the pad was muted
+@@ -442,6 +445,9 @@ private:
+     std::array<float, 6> m_padHeld{};
+     ChannelBinding padBinding(int aux) const;
+     void pilotWhileHosted(InputStatus &st);  // LeonidaFPV
++    bool stickArm(float dt, float throttle, float yaw);  // LeonidaFPV
++    bool stickArmAfterHost() const;
++    float m_stickArmWait = 0.0f;  // armed with the sticks, but Betaflight is not
+     void padDisarm() { m_padOn[0] = m_padOn[3] = false; }
+     const DeviceMapping *padBindings() const;
+ #if defined(LIBFPV_KAMIKAZE)
+diff --git a/src/server/sim/runner.cpp b/src/server/sim/runner.cpp
+index c3280bd..54f3da3 100644
+--- a/src/server/sim/runner.cpp
++++ b/src/server/sim/runner.cpp
+@@ -217,6 +217,7 @@ void Runner::stepOnce(double wall, int periods) {
+         hf.climbRate = dot(s.vel, up);
+         hf.upright = dot(rotate(s.rot, {0, 1, 0}), up);
+         hf.airborne = s.active && !s.onGround;
++        hf.armed = s.armed;
+         m_input.setHoverFeedback(hf);
+     }
+     m_input.update(wall, dt, ch, radioLost);
+diff --git a/src/shared/input/channels.h b/src/shared/input/channels.h
+index 54c095c..0461fa3 100644
+--- a/src/shared/input/channels.h
++++ b/src/shared/input/channels.h
+@@ -31,6 +31,7 @@ struct HoverFeedback {
+     float climbRate = 0;    // m/s, up positive
+     float upright = 1;      // cosine of the tilt from level (< 0 upside down)
+     bool airborne = false;  // a drone exists and nothing touches the ground
++    bool armed = false;     // LeonidaFPV: as Betaflight has it
+ };
+ 
+ // Where the simulation gets its channels each step. The simulation calls it
+diff --git a/src/shared/simapi/wire.cpp b/src/shared/simapi/wire.cpp
+index 77c6d8d..6f976c7 100644
+--- a/src/shared/simapi/wire.cpp
++++ b/src/shared/simapi/wire.cpp
+@@ -95,8 +95,8 @@ void get(Reader &r, ServerConfig &c) {
+ void put(Writer &w, const WindState &s) { pack(w, s.on, s.mean, s.convection, s.sigma, s.lengthScale, s.sources); }
+ void get(Reader &r, WindState &s) { unpack(r, s.on, s.mean, s.convection, s.sigma, s.lengthScale, s.sources); }
+ 
+-void put(Writer &w, const HoverFeedback &f) { pack(w, f.preset, f.climbRate, f.upright, f.airborne); }
+-void get(Reader &r, HoverFeedback &f) { unpack(r, f.preset, f.climbRate, f.upright, f.airborne); }
++void put(Writer &w, const HoverFeedback &f) { pack(w, f.preset, f.climbRate, f.upright, f.airborne, f.armed); }
++void get(Reader &r, HoverFeedback &f) { unpack(r, f.preset, f.climbRate, f.upright, f.airborne, f.armed); }
+ 
+ namespace {
+ constexpr uint32_t kMaxMessage = 1u << 30;
+diff --git a/tests/test_input.cpp b/tests/test_input.cpp
+index c4457b7..f2f6b37 100644
+--- a/tests/test_input.cpp
++++ b/tests/test_input.cpp
+@@ -737,6 +737,117 @@ int main() {
+         t += 0.01; gim.update(t, 0.01f, out, lost);
+         CHECK(lost && !gim.pilotSticks(own), "a lost radio fails safe through the assist");
+     }
++    {
++        // LeonidaFPV: stick modes on a gamepad. Each stick pushed alone: left X, left up, right X, right up.
++        InputManager im;
++        im.setBackend(std::make_unique<FakeBackend>(&devices));
++        double t = 40.0;
++        const int want[4][4] = {{kYaw, kPitch, kRoll, kThrottle}, {kYaw, kThrottle, kRoll, kPitch},
++                                {kRoll, kThrottle, kYaw, kPitch}, {kRoll, kPitch, kYaw, kThrottle}};
++        for (int mode = 1; mode <= 4; mode++) {
++            im.setPadStickMode(mode);
++            for (int axis = 0; axis < 4; axis++) {
++                RawDevice p = pad;
++                p.pad[axis] = axis % 2 ? -1.0f : 1.0f;  // up is negative
++                devices = {p};
++                im.update(t += 0.01, 0.01f, out, lost);
++                for (int c = 0; c < 4; c++) {
++                    const float rest = c == kThrottle ? -1.0f : 0.0f;
++                    CHECK(std::fabs(out[c] - (c == want[mode - 1][axis] ? 1.0f : rest)) < 1e-4f,
++                          "mode %d, stick axis %d: channel %d is %.2f", mode, axis, c, out[c]);
++                }
++                float own[4] = {};
++                CHECK(im.pilotSticks(own) && (want[mode - 1][axis] != kThrottle || own[kThrottle] > 0.99f), "mode %d: climb", mode);
++            }
++        }
++        RawRadioSnapshot snap;
++        CHECK(im.rawRadioSnapshot(snap) && snap.stickAxes[0] == 0 && snap.stickAxes[1] == 1 && snap.stickAxes[2] == 3 &&
++                  snap.stickAxes[3] == 2, "the menu sees mode 4");
++    }
++    {
++        // LeonidaFPV: a gamepad calibrated as a radio without an Arm is a gamepad again after a restart.
++        fs::create_directories(dir / "calpad");
++        const std::string sony = "030000004c050000e60c000000000000", elrs = "03000000091200004f54000000000000";
++        {
++            InputManager im;
++            im.setDataDir((dir / "calpad").string());
++            DeviceMapping m;
++            m.complete = true;
++            for (int c = 0; c < 4; c++) m.channels[c].axis = c;
++            m.guid = sony, m.name = "DualSense Wireless Controller";
++            im.setMapping(m);
++            m.guid = elrs, m.name = "A radio";
++            im.setMapping(m);
++            m.guid = "030000005e0400008e02000000000000", m.name = "Xbox with an Arm button";
++            m.channels[kAux1].button = 4;
++            im.setMapping(m);
++        }
++        InputManager im;
++        im.setDataDir((dir / "calpad").string());
++        DeviceMapping back;
++        CHECK(!im.getMapping(sony, back), "the gamepad's calibration is gone");
++        CHECK(im.getMapping(elrs, back), "a radio without an Arm keeps its own");
++        CHECK(im.getMapping("030000005e0400008e02000000000000", back) && back.channels[kAux1].button == 4,
++              "so does a gamepad that can arm");
++    }
++    {
++        // LeonidaFPV: arming with the sticks when nothing is bound to Arm.
++        InputManager im;
++        im.setBackend(std::make_unique<FakeBackend>(&devices));
++        DeviceMapping m;
++        m.guid = radio.guid, m.name = radio.name, m.complete = true;
++        for (int c = 0; c < 4; c++) m.channels[c].axis = c;
++        im.setMapping(m);
++        double t = 50.0;
++        HoverFeedback hover;
++        auto fly = [&](float throttle, float yaw, float seconds) {
++            RawDevice r = radio;
++            r.axes[kThrottle] = throttle, r.axes[kYaw] = yaw;
++            devices = {r};
++            for (int i = 0, n = (int)(seconds * 100 + 0.5f); i < n; i++) {
++                im.setHoverFeedback(hover);
++                im.update(t += 0.01, 0.01f, out, lost);
++            }
++            return out[kAux1] > 0.0f;
++        };
++        CHECK(!fly(-1, 0, 1.0f), "starts disarmed");
++        CHECK(!fly(-0.5f, 1, 2.0f), "not with the throttle up");
++        CHECK(!fly(-1, 1, 0.6f), "a short push does nothing");
++        fly(-1, 0, 0.1f);
++        CHECK(fly(-1, 1, 0.9f), "throttle down and yaw right arms");
++        hover.armed = true;
++        CHECK(fly(-1, 0, 2.0f) && fly(1, 0, 0.5f), "and stays armed");
++        hover.airborne = true;
++        CHECK(fly(-1, -1, 3.0f), "yaw left with the throttle cut does not disarm in the air");
++        hover.airborne = false;
++        fly(-1, 0, 0.1f);
++        CHECK(!fly(-1, -1, 0.9f), "on the ground it does");
++        hover.armed = false;
++        CHECK(!fly(-1, 0, 1.0f), "and it stays off");
++        fly(-1, 1, 0.9f);
++        CHECK(!fly(-1, 1, 1.2f), "refused by Betaflight: let go, and no second try while held");
++        fly(-1, 0, 0.1f);
++        CHECK(fly(-1, 1, 0.9f), "the next push arms");
++        hover.armed = true;
++        fly(-1, 0, 0.1f);
++        // the host brings it home and lands it, or gives it back in the air
++        float host[kChannelCount];
++        setIdleChannels(host);
++        host[kAux1] = 1.0f;
++        im.setHostChannels(host, kChannelCount, t);
++        fly(-1, 0, 0.1f);
++        im.clearHostChannels();
++        CHECK(fly(-1, 0, 0.1f), "given back in the air: still armed");
++        im.setHostChannels(host, 0, t);
++        fly(-1, 0, 0.1f);
++        im.clearHostChannels();
++        CHECK(!fly(-1, 0, 0.1f), "parked or landed: disarmed");
++        // a bound switch is the only way again
++        m.channels[kAux1].button = 5;
++        im.setMapping(m);
++        hover.armed = false;
++        CHECK(!fly(-1, 1, 2.0f), "with an Arm switch the sticks do not arm");
++    }
+     fs::remove_all(dir);
+     std::printf("%d checks, %d failures\n", g_checks, g_failures);
+     return g_failures ? 1 : 0;
