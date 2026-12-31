@@ -101,7 +101,7 @@ fn main() {
             ("Saira-OFL.txt", "mod/movie/Saira-OFL.txt"),
             ("ChakraPetch-OFL.txt", "mod/movie/ChakraPetch-OFL.txt"),
             ("OpenSans-OFL.txt", "mod/movie/OpenSans-OFL.txt"),
-            ("NotoSansSC-OFL.txt", "mod/movie/NotoSansSC-OFL.txt"),
+            ("NotoSansCJK-OFL.txt", "mod/movie/NotoSansCJK-OFL.txt"),
             ("Betaflight-font.md", "mod/movie/BFONT-README.md"),
             ("INAV-LICENSE.txt", "build/wing/build/wing/licenses/INAV-LICENSE.txt"),
             ("INAV-AUTHORS.txt", "build/wing/build/wing/licenses/INAV-AUTHORS.txt"),

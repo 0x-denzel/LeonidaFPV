@@ -563,6 +563,9 @@ fn flight_mode(b: &Bridge) -> i32 {
     if b.camera_mode().is_some() { 2 } else { ((b.flags() & bridge::FLAG_MODE_ANGLE) == 0) as i32 }
 }
 
+/// Menu languages: English, Spanish, Portuguese (BR), French, German, Simplified Chinese, Japanese, Ukrainian.
+const LANG_COUNT: usize = 8;
+
 struct RowDef {
     kind: RowKind,
     label: &'static str,
@@ -3667,7 +3670,7 @@ impl Menu {
         let Some(b) = bridge else { return };
         match target {
             RowTarget::LangStep => {
-                self.lang = (self.lang as i32 + delta).rem_euclid(7) as usize;
+                self.lang = (self.lang as i32 + delta).rem_euclid(LANG_COUNT as i32) as usize;
             }
             RowTarget::FlightMode if b.wing_mode().is_some() => {
                 let mode = b.wing_mode().unwrap_or(0);
@@ -4292,13 +4295,14 @@ impl Menu {
         let (g_ax, g_inv, g_ana, g_step, g_live) = bridge.map_or((-1, false, false, 5.0, 25.0), |b| b.gimbal_info());
 
         if self.about_open {
-            const LANG_NAMES: [&str; 7] = ["English", "Espanol", "Portugues (BR)", "Francais", "Deutsch", "Chinese (Simplified)", "Japanese (JA)"];
+            // Each name in its own language; the overlay translates the rest of the menu (mod/movie/I18n.hx).
+            const LANG_NAMES: [&str; LANG_COUNT] = ["English", "Español", "Português (BR)", "Français", "Deutsch", "简体中文", "日本語", "Українська"];
             return alloc::vec![
                 RowDef {
                     kind: RowKind::Value,
                     label: "Language",
-                    val: LANG_NAMES[self.lang.min(6)].into(),
-                    caption: "Switch menu language across 7 supported locales",
+                    val: LANG_NAMES[self.lang.min(LANG_COUNT - 1)].into(),
+                    caption: "Switch menu language across 8 supported languages",
                     target: RowTarget::LangStep,
                 },
                 RowDef {

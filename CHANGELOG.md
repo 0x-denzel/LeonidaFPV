@@ -5,7 +5,9 @@ All notable changes to LeonidaFPV are documented in this file.
 ## [Unreleased]
 
 ### Added
-- **Simplified Chinese (简体中文):** pick `Chinese (Simplified)` under `ABOUT → Language`. It translates the same parts as the other languages: the tab names, the About button, the subtitle and the support card. Chinese text is drawn with a small subset of Noto Sans SC, because the menu fonts have no Chinese characters.
+- **The whole menu in 8 languages:** every row, value, hint and panel now follows `ABOUT → Language`, not only the tabs and the About page. English, Spanish, Portuguese (BR), French and German are joined by **Simplified Chinese (简体中文)**, **Japanese (日本語)** and the new **Ukrainian (Українська)**. Names, keys and controller buttons stay as they are.
+- Chinese, Japanese and Ukrainian text is drawn with small cut-down copies of Noto Sans SC, Noto Sans JP and Open Sans, because the menu fonts have only Latin letters.
+- Translations live in `tools/i18n/menu.tsv`; `tools/gen_i18n.py` turns them into the overlay's table.
 
 ## [1.3.1] - 2026-12-29
 
