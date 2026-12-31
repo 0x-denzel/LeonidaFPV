@@ -1,0 +1,70 @@
+name: Bug report
+description: Something is broken or doesn't work as it should.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead. A short video helps if it is something you see.
+    validations:
+      required: true
+  - type: dropdown
+    id: often
+    attributes:
+      label: How often does it happen?
+      options:
+        - Every time
+        - Sometimes
+        - Only once so far
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: LeonidaFPV version
+      description: It is on the menu's ABOUT page.
+      placeholder: "1.4.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: launcher
+    attributes:
+      label: Launcher
+      options:
+        - Vodka
+        - Vodka Continued
+        - Tequila (classic)
+        - Tequila (native renderer)
+        - Larp
+        - Darner
+        - Victory
+        - CNF
+        - Another one (name it below)
+    validations:
+      required: true
+  - type: input
+    id: launcher_version
+    attributes:
+      label: Launcher version
+      placeholder: "Tequila 0.8.1"
+  - type: input
+    id: pc
+    attributes:
+      label: Graphics card, resolution and frame rate
+      description: Say whether frame generation is on.
+      placeholder: "RTX 3060, 1920x1080, about 30 fps, frame generation off"
+    validations:
+      required: true
+  - type: input
+    id: controls
+    attributes:
+      label: Drone, flight mode and controller
+      placeholder: "Avata 2, Acro, DJI RC 3"
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: |
+        Drag in `LeonidaFPV.log`, `fpvhost.log` and `zrox.log` from your launcher's `mods\LeonidaFPV` folder. Copy them before you start the game again.
+        This page is public, and the logs can contain folder paths with your Windows user name, so look through them first.

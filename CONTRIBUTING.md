@@ -4,7 +4,7 @@ You don't have to write code to help. Flying the mod and describing exactly what
 
 ## Report a problem
 
-Open an [issue](https://github.com/0x-denzel/LeonidaFPV/issues) with:
+Send a [bug report](https://github.com/0x-denzel/LeonidaFPV/issues/new?template=bug.yml). The form asks for:
 
 - the LeonidaFPV version from the menu's `ABOUT` page
 - how you run the game: Vodka, Vodka Continued, Tequila (classic or native), Larp or another launcher, and its version
@@ -17,9 +17,13 @@ Copy the logs before you start the game again, because a new start can replace t
 
 Questions, ideas and flying talk go in [Discussions](https://github.com/0x-denzel/LeonidaFPV/discussions).
 
-## Where help is wanted
+## Fly a playtest
 
-- **Launchers:** test the mod in Tequila's native renderer, and in launchers and versions we don't use ourselves.
+[PLAYTESTING.md](PLAYTESTING.md) lists flights we can't do ourselves or that need a second opinion, such as the drone races, the wings and the shaking in orbit shots. Pick one, fly it and send a [playtest report](https://github.com/0x-denzel/LeonidaFPV/issues/new?template=playtest.yml) with your logs.
+
+## Where else help is wanted
+
+- **Launchers:** test the mod in launchers and versions we don't use ourselves.
 - **Radios and gamepads:** tell us which ones work, and what their switches and dials show up as in `RADIO`.
 - **Flight feel:** Betaflight blackbox logs from a real 5" quad, above all with throttle cuts from fast level flight. We want to tune the default 5" against a real one.
 - **Frame rate:** compare the same flight on different graphics cards, with frame generation off and on.

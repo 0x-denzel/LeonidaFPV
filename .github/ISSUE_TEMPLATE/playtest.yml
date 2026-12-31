@@ -1,0 +1,83 @@
+name: Playtest report
+description: You flew one of the tests in PLAYTESTING.md. "It worked" counts too.
+title: "Playtest: "
+body:
+  - type: markdown
+    attributes:
+      value: The tests and their steps are in [PLAYTESTING.md](https://github.com/0x-denzel/LeonidaFPV/blob/main/PLAYTESTING.md).
+  - type: dropdown
+    id: test
+    attributes:
+      label: Which test did you fly?
+      multiple: true
+      options:
+        - P1. Freeze without the mod
+        - P2. Orbit
+        - P3. Straight flight
+        - P4. Drone races
+        - P5. Gamepad stick modes
+        - P6. Arming with the sticks
+        - P7. HDR
+        - P8. Other PCs and launchers
+        - P9. Real 5" quad
+        - P10. Wings
+        - P11. Menu languages
+        - P12. Tequila native
+        - P13. Air mode
+        - P14. Landing on a car
+        - P15. Hard tricks
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: How did it go?
+      options:
+        - It worked
+        - Partly
+        - It didn't work
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: What did you see?
+      description: Answer the questions from the test. Add a short video if it is something you see.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: LeonidaFPV version
+      description: It is on the menu's ABOUT page.
+      placeholder: "1.4.0"
+    validations:
+      required: true
+  - type: input
+    id: launcher
+    attributes:
+      label: Launcher and its version
+      description: For Tequila, say whether it was classic or native.
+      placeholder: "Tequila 0.8.1, native"
+    validations:
+      required: true
+  - type: input
+    id: pc
+    attributes:
+      label: Graphics card, resolution and frame rate
+      description: Say whether frame generation is on.
+      placeholder: "RTX 3060, 1920x1080, about 30 fps, frame generation off"
+    validations:
+      required: true
+  - type: input
+    id: controls
+    attributes:
+      label: Drone, flight mode and controller
+      placeholder: "Avata 2, Acro, DJI RC 3"
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: |
+        Drag in `LeonidaFPV.log`, `fpvhost.log` and `zrox.log` from your launcher's `mods\LeonidaFPV` folder. Copy them before you start the game again.
+        This page is public, and the logs can contain folder paths with your Windows user name, so look through them first.

@@ -146,7 +146,7 @@ Under the hood it runs a real Betaflight flight controller through `libfpv` and 
 
 ## Contributing
 
-Bug reports, test flights and code are all welcome. [CONTRIBUTING.md](CONTRIBUTING.md) says how to help and where help is wanted.
+Bug reports, test flights and code are all welcome. [PLAYTESTING.md](PLAYTESTING.md) lists flights you can pick and report on, and [CONTRIBUTING.md](CONTRIBUTING.md) covers everything else.
 
 ## Support LeonidaFPV
 
