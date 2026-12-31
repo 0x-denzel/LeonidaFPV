@@ -565,7 +565,7 @@ class I18n {
 		M.set("ABORT", ["ABORTAR", "ABORTAR", "ABANDONNER", "ABBRECHEN", "中止", "中止", "ПЕРЕРВАТИ"]);
 		M.set("<- BACK", ["<- ATRÁS", "<- VOLTAR", "<- RETOUR", "<- ZURÜCK", "<- 返回", "<- 戻る", "<- НАЗАД"]);
 		M.set("CHOOSE STICK MODE", ["ELIGE EL MODO DE STICKS", "ESCOLHA O MODO DE STICKS", "CHOISIS LE MODE DE MANCHES", "STICK-MODUS WÄHLEN", "选择摇杆模式", "スティックモードを選択", "ОБЕРІТЬ РЕЖИМ СТІКІВ"]);
-		M.set("Pick the stick layout that matches your radio (move sticks to preview on the right).", ["Elige el modo de tu radio (mueve los sticks para probarlo).", "Escolha o modo do seu rádio (mova os sticks para testar).", "Choisis le mode de ta radio (bouge les manches pour tester).", "Wähle den Modus deiner Funke (Sticks zum Testen bewegen).", "选择与你遥控器一致的摇杆布局（拨动摇杆在右侧预览）。", "プロポに合うモードを選択（スティックで動作確認）。", "Оберіть режим свого пульта (порухайте стіки для перевірки)."]);
+		M.set("Pick the layout that matches your radio (move the sticks to test it).", ["Elige el modo de tu radio (mueve los sticks para probarlo).", "Escolha o modo do seu rádio (mova os sticks para testar).", "Choisis le mode de ta radio (bouge les manches pour tester).", "Wähle den Modus deiner Funke (Sticks zum Testen bewegen).", "选择与你遥控器一致的摇杆布局（拨动摇杆在右侧预览）。", "プロポに合うモードを選択（スティックで動作確認）。", "Оберіть режим свого пульта (порухайте стіки для перевірки)."]);
 		M.set("MODE 1", ["MODO 1", "MODO 1", "MODE 1", "MODUS 1", "模式 1", "モード 1", "РЕЖИМ 1"]);
 		M.set("MODE 2", ["MODO 2", "MODO 2", "MODE 2", "MODUS 2", "模式 2", "モード 2", "РЕЖИМ 2"]);
 		M.set("MODE 3", ["MODO 3", "MODO 3", "MODE 3", "MODUS 3", "模式 3", "モード 3", "РЕЖИМ 3"]);

@@ -17,19 +17,19 @@ import flash.text.TextField;
 import flash.text.TextFormat;
 import flash.text.TextFormatAlign;
 
-@:font("SairaCondensed-Medium.ttf", " -~°×·¡¿À-ÿ")
+@:font("SairaCondensed-Medium.ttf", " -~°×·¡¿À-ÿ–—")
 class SairaCond500Font extends Font {}
 
-@:font("SairaCondensed-SemiBold.ttf", " -~°×·¡¿À-ÿ")
+@:font("SairaCondensed-SemiBold.ttf", " -~°×·¡¿À-ÿ–—")
 class SairaCond600Font extends Font {}
 
-@:font("SairaCondensed-Bold.ttf", " -~°×·¡¿À-ÿ")
+@:font("SairaCondensed-Bold.ttf", " -~°×·¡¿À-ÿ–—")
 class SairaCond700Font extends Font {}
 
-@:font("Saira-Medium.ttf", " -~°×·¡¿À-ÿ")
+@:font("Saira-Medium.ttf", " -~°×·¡¿À-ÿ–—")
 class Saira500Font extends Font {}
 
-@:font("Saira-SemiBold.ttf", " -~°×·¡¿À-ÿ")
+@:font("Saira-SemiBold.ttf", " -~°×·¡¿À-ÿ–—")
 class Saira600Font extends Font {}
 
 class MenuPanel extends Sprite {
@@ -1698,7 +1698,7 @@ class MenuPanel extends Sprite {
 			tfCalTitle.height = tfCalTitle.textHeight + 8;
 
 			tfCalSub.visible = true;
-			tfCalSub.text = T("Pick the stick layout that matches your radio (move sticks to preview on the right).");
+			tfCalSub.text = T("Pick the layout that matches your radio (move the sticks to test it).");
 			fmt(tfCalSub, fBody, 17, COL_WHITE, TextFormatAlign.LEFT, 0.82);
 			tfCalSub.x = lx + 24; tfCalSub.y = cardY + 58; tfCalSub.width = lw - 48;
 			refit(tfCalSub, fBody, 17, 14, COL_WHITE, TextFormatAlign.LEFT, 0.82);
@@ -3142,10 +3142,10 @@ class MenuPanel extends Sprite {
 			g.lineStyle();
 
 			tfRatesBoard.visible = true;
-			tfRatesBoard.x = bx + 18; tfRatesBoard.y = by + 14;
-			tfRatesBoard.width = bw - 36; tfRatesBoard.height = bh - 28;
+			tfRatesBoard.x = bx + 18; tfRatesBoard.y = by + 10;
+			tfRatesBoard.width = bw - 36; tfRatesBoard.height = bh - 16;
 			var rfmt = new TextFormat(fBody, 16, hasLines ? 0xEEF6FF : COL_WHITE);
-			rfmt.leading = 6;
+			rfmt.leading = -5; // the mod sends up to 11 lines, and all of them have to fit
 			var ratesCaret = (ratesUiEditing && (Std.int(flash.Lib.getTimer() / 500) % 2 == 0)) ? "|" : "";
 			if (hasLines) {
 				tfRatesBoard.text = ratesUiLines.join("\n") + ratesCaret;

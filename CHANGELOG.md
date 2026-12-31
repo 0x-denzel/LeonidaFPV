@@ -10,6 +10,9 @@ All notable changes to LeonidaFPV are documented in this file.
 - Long translations shrink to fit their box, Chinese and Japanese hints break between words, and clicks on option chips and arrows land where they are drawn in every language.
 - Translations live in `tools/i18n/menu.tsv`; `tools/gen_i18n.py` turns them into the overlay's table.
 
+### Fixed
+- The dash (—) shows in menu hints again, the stick mode sentence in calibration is no longer cut off, and the Betaflight rates board shows its whole example and up to 11 pasted lines instead of 7.
+
 ## [1.3.1] - 2026-12-29
 
 ### Added
