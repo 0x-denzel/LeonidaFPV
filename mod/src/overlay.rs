@@ -66,6 +66,8 @@ struct State {
     trick: Option<String>,
     video: i32,
     signal: i32,
+    /// Where the movie last drew the rows' chips and left arrows (MenuPanel.hx, hits).
+    menu_hits: String,
     menu: Option<(String, i32, String)>,
     notice_until: u64,
     notice: Option<(bool, String)>,
@@ -96,6 +98,7 @@ static STATE: Slot = Slot(UnsafeCell::new(State {
     trick: None,
     video: -2,
     signal: -2,
+    menu_hits: String::new(),
     menu: None,
     notice_until: 0,
     notice: None,
@@ -181,6 +184,18 @@ fn call_props(
         _ => {}
     }
     res
+}
+
+/// Where the movie drew something in a menu row, left and right edge on the 1920 wide stage, from the last
+/// one back: the chips of row "s2" in the left list or "r2" in the recording panel, the left arrow of "v2".
+/// Their widths depend on the language, so only the movie knows them. None before the first draw.
+pub fn menu_hits(row: &str) -> Option<alloc::vec::Vec<(f32, f32)>> {
+    let s = unsafe { &*STATE.0.get() };
+    let (_, at) = s.menu_hits.split(' ').filter_map(|p| p.split_once('=')).find(|(k, _)| *k == row)?;
+    at.split(',').filter(|p| !p.is_empty()).map(|p| {
+        let (a, b) = p.split_once('~')?;
+        Some((a.parse().ok()?, b.parse().ok()?))
+    }).collect()
 }
 
 pub fn update(game: &Game<'_>, f: Frame<'_>) {
@@ -409,6 +424,9 @@ pub fn update(game: &Game<'_>, f: Frame<'_>) {
         // Retry on the next frame if Scaleform hasn't finished initializing the movie root yet.
         match &r {
             Ok(val) => {
+                if let zrox::MovieValue::Str(txt) = val {
+                    s.menu_hits = txt.split_once('\t').map(|(_, h)| h.into()).unwrap_or_default();
+                }
                 if menu_key.is_some() && s.menu.is_none() {
                     zrox::log!("leonidafpv: menu opened: {val:?}");
                 } else if menu_key.is_some() && s.menu_err_logs < 5 {

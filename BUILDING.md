@@ -69,6 +69,8 @@ Build the movie **before** the mod, because the mod embeds it:
 .\tools\build-movie.ps1
 ```
 
+Menu translations are in `tools/i18n/menu.tsv`. After editing it, run `python tools\gen_i18n.py` before building the movie; it rewrites `mod\movie\I18n.hx` and says when a Chinese, Japanese or Ukrainian cell needs a character the cut-down fonts lack. Then run it once with `--fonts` and the three full fonts (see the script's header).
+
 ## 4. Mod
 
 Build from inside `mod\`, not with `--manifest-path`:
